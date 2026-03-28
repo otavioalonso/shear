@@ -40,3 +40,14 @@
 .read-the-docs {
   color: #888;
 }
+
+.hud {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  color: #fff;
+  font-family: system-ui, sans-serif;
+  background: rgba(0,0,0,0.3);
+  padding: 8px 12px;
+  border-radius: 6px;
+}
