@@ -1,16 +1,40 @@
-# React + Vite
+# shear
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A game about being born on an asteroid, building up instruments, and working
+all the way from raw images to a measurement of dark energy.
 
-Currently, two official plugins are available:
+The current prototype is the asteroid itself: a procedural body you can walk
+on, jetpack off and put into orbit, with live orbital telemetry.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Running
 
-## React Compiler
+```bash
+npm install
+npm run dev      # development server
+npm test         # simulation unit tests
+npm run lint
+npm run build
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Controls
 
-## Expanding the ESLint configuration
+| Input | Action |
+| --- | --- |
+| Click | capture the mouse for looking around |
+| Mouse / arrow keys | look |
+| W A S D | walk on the ground; lateral thrust in the air |
+| Space | jetpack |
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Layout
+
+- `src/sim/` — simulation with no React or rendering (only three.js math
+  types): the asteroid and its terrain function, player physics at a fixed
+  120 Hz step, trajectory prediction and orbital elements. Unit-tested with
+  Vitest (`*.test.js`).
+- `src/scene/` — React Three Fiber view: terrain LOD meshes, the player camera
+  and prediction markers, the HUD. It reads the simulation and never owns
+  physics state.
+
+Conventions: +Y is the asteroid's north pole; longitude increases eastward,
+the direction of right-handed rotation about +Y (from +X towards −Z).
+Gravity is currently a constant-magnitude radial field.

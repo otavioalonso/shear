@@ -19,13 +19,8 @@ function mulberry32(a) {
   }
 }
 function seedRandom(seedStr) {
-  try {
-    const seedFn = xmur3(seedStr)
-    const seed = seedFn()
-    return mulberry32(seed)
-  } catch (e) {
-    return Math.random
-  }
+  const seed = xmur3(seedStr)()
+  return mulberry32(seed)
 }
 
 export { seedRandom }

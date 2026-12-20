@@ -117,7 +117,6 @@ export function buildChunkGeometry(node, resolution, getAltitude) {
 
   const vertices = []
   const indices = []
-  const normals = []
 
   // Generate grid of vertices on the cube face, project to sphere, displace
   for (let j = 0; j <= resolution; j++) {
