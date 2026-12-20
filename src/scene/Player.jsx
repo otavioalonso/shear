@@ -13,13 +13,20 @@ const upThrust = 50
 const tangentialThrust = 25
 const maxUpwardSpeed = 5
 
+// Player coordinates: LAT, LON
+
+// Player orbital stats: ALT, INC, LAN
+// while on orbit, add: APO, PER, ARL
+
+// Satellite orbit stats: ALT, INC, LAN
+
 // Orbit prediction (base values for planetRadius=200, scaled at runtime)
 // Use Rapier's default timestep (1/60s) so prediction matches actual physics
 const RAPIER_DT = 1 / 60
-const baseOrbitSteps = 200
-const baseFullOrbitSteps = 2000
+const baseOrbitSteps = 2000
+const baseFullOrbitSteps = 20000
 
-export default function Player({ radius = 1, getAltitude, planetRadius = 200 }) {
+export default function Player({ radius = 1, getAltitude, planetRadius = 200, hudRef }) {
   const { camera, gl } = useThree()
   const rb = useRef()
   const keys = useRef({})
@@ -504,6 +511,89 @@ export default function Player({ radius = 1, getAltitude, planetRadius = 200 }) 
       inOrbitMode.current = false
       modeStableTime.current = 0
       pendingMode.current = false
+    }
+
+    // --- HUD Stats ---
+    if (hudRef?.current) {
+      const posNorm = normal
+      const lat = Math.asin(THREE.MathUtils.clamp(posNorm.y, -1, 1)) * 180 / Math.PI
+      const lon = Math.atan2(posNorm.z, posNorm.x) * 180 / Math.PI
+
+      const hudStats = { lat, lon, isGrounded }
+
+      if (!isGrounded && surfacePosition) {
+        const alt = position.distanceTo(surfacePosition) - radius
+
+        const vv = rb.current.linvel()
+        const vel = new THREE.Vector3(vv.x, vv.y, vv.z)
+        const mass = rb.current.mass()
+        const gA = gravityStrength / mass
+
+        // Angular momentum vector h = r × v
+        const hVec = new THREE.Vector3().crossVectors(position, vel)
+        const hLen = hVec.length()
+        const hNorm = hLen > 1e-6
+          ? hVec.clone().divideScalar(hLen)
+          : new THREE.Vector3(0, 1, 0)
+
+        // Inclination: angle between h and north pole (Y axis)
+        const inc = Math.acos(THREE.MathUtils.clamp(hNorm.y, -1, 1)) * 180 / Math.PI
+
+        // Longitude of Ascending Node: direction of (Y × h) projected onto equatorial plane
+        // Y × (hx, hy, hz) = (hz, 0, -hx)
+        const nodeVec = new THREE.Vector3(hVec.z, 0, -hVec.x)
+        const nodeLen = nodeVec.length()
+        const nodeNorm = nodeLen > 1e-6
+          ? nodeVec.clone().divideScalar(nodeLen)
+          : new THREE.Vector3(1, 0, 0)
+        let lan = Math.atan2(nodeNorm.z, nodeNorm.x) * 180 / Math.PI
+        if (lan < 0) lan += 360
+
+        // Argument of Latitude: signed angle from ascending node to current position in orbital plane
+        const sinARL = new THREE.Vector3().crossVectors(nodeNorm, posNorm).dot(hNorm)
+        const cosARL = nodeNorm.dot(posNorm)
+        let arl = Math.atan2(sinARL, cosARL) * 180 / Math.PI
+        if (arl < 0) arl += 360
+
+        // APO / PER via constant-g orbital mechanics
+        // At turning points (radial vel = 0): g*r³ − E*r² + L²/2 = 0
+        // where E = v²/2 + g*r  (specific energy for linear gravity potential)
+        const L2 = hLen * hLen
+        const r  = position.length()
+        const E  = vel.lengthSq() / 2 + gA * r
+        let apo = null, per = null
+
+        if (L2 > planetRadius) {
+          const g   = gA
+          const ff  = (rr) => g * rr * rr * rr - E * rr * rr + L2 / 2
+          // r_eq: circular orbit radius for this angular momentum (L² = g*r_eq³)
+          const r_eq = Math.cbrt(L2 / g)
+
+          // PER: bisect on [tiny, r_eq]  — ff(tiny)>0, ff(r_eq)≤0
+          let pLo = r_eq * 0.001, pHi = r_eq
+          for (let i = 0; i < 52; i++) {
+            const mid = (pLo + pHi) / 2
+            if (ff(pLo) * ff(mid) <= 0) pHi = mid
+            else pLo = mid
+          }
+          per = (pLo + pHi) / 2 - planetRadius
+
+          // APO: bisect on [r_eq, large]  — find upper bracket first
+          let aHi = Math.max(r_eq * 4, r * 2 + r_eq)
+          for (let i = 0; i < 64 && ff(aHi) < 0; i++) aHi *= 2
+          let aLo = r_eq
+          for (let i = 0; i < 52; i++) {
+            const mid = (aLo + aHi) / 2
+            if (ff(aLo) * ff(mid) <= 0) aHi = mid
+            else aLo = mid
+          }
+          apo = (aLo + aHi) / 2 - planetRadius
+        }
+
+        Object.assign(hudStats, { alt, inc, lan, arl, apo, per })
+      }
+
+      hudRef.current.update(hudStats)
     }
   })
 
