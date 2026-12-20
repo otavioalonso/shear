@@ -1,18 +1,33 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
 
 import Player from './Player.jsx'
 import ProceduralPlanet from './Planet.jsx'
+import Trajectory from './Trajectory.jsx'
+import MapCamera from './MapCamera.jsx'
 import HUD from './HUD.jsx'
 
 /**
  * Background stars. They are centred on the camera so they never show
- * parallax, and depth-tested so terrain hides them.
+ * parallax, and drawn first without depth so anything in the scene covers
+ * them, however far away it is (the map camera can sit beyond the star
+ * shell's radius).
  */
 function BackgroundStars() {
   const ref = useRef()
+  useEffect(() => {
+    const stars = ref.current
+    if (!stars) return
+    // drei flags the material transparent, which would draw it after the
+    // terrain; as the first opaque object it is painted over instead.
+    stars.material.transparent = false
+    stars.renderOrder = -1000
+    stars.material.depthTest = false
+    stars.material.depthWrite = false
+    stars.frustumCulled = false
+  }, [])
   useFrame(({ camera }) => {
     if (ref.current) ref.current.position.copy(camera.position)
   })
@@ -25,7 +40,7 @@ export default function PlanetScene() {
   return (
     <div className="planet-canvas">
       <Canvas
-        camera={{ near: 0.1, far: 50000 }}
+        camera={{ near: 0.1, far: 200000 }}
         onCreated={(state) => {
           state.gl.setClearColor(new THREE.Color('rgba(7, 29, 100, 1)'))
         }}>
@@ -36,7 +51,10 @@ export default function PlanetScene() {
         <directionalLight position={[-80, -100, -60]} intensity={0.7} />
         <BackgroundStars />
         <ProceduralPlanet />
+        {/* Player first: the components after it read the state it writes each frame */}
         <Player hudRef={hudRef} />
+        <Trajectory />
+        <MapCamera />
       </Canvas>
       <HUD ref={hudRef} />
     </div>

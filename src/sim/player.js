@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { gravityAt } from './asteroid.js'
+import { gravityAccel } from './asteroid.js'
+import { propagate } from './kepler.js'
 
 /** Fixed simulation step. The view interpolates between steps. */
 export const SIM_DT = 1 / 120
@@ -12,7 +13,7 @@ export const PLAYER_PARAMS = {
   jetAccel: 50 / ((4 / 3) * Math.PI), // m/s², ≈ 11.9 (old Rapier force 50 on the unit ball)
   maxClimbSpeed: 5,    // m/s, jetpack stops pushing above this vertical speed
   airAccel: 25 / ((4 / 3) * Math.PI), // m/s², ≈ 6.0, lateral jetpack thrust
-  contactTolerance: 0.05, // m, gap that still counts as touching the ground (for traction and the HUD)
+  contactTolerance: 0.05, // m, gap that still counts as staying on the ground (for traction and the HUD)
 }
 
 /**
@@ -46,9 +47,10 @@ const _dv = new Vector3()
  * input: { forward, right } in [-1, 1], jet (bool), and heading, a unit vector
  * roughly tangent to the surface that "forward" refers to.
  *
- * Grounded and airborne share one integrator, so momentum carries across the
- * transition: landing keeps the along-ground velocity and traction brakes it,
- * and running over a crest fast enough leaves the ground.
+ * Walking and thrusting share one integrator (semi-implicit Euler with
+ * inverse-square gravity); coasting follows the exact Kepler orbit. Momentum
+ * carries across ground contact: landing keeps the along-ground velocity and
+ * traction brakes it, and running over a crest fast enough leaves the ground.
  */
 export function stepPlayer(state, input, body, dt = SIM_DT, params = PLAYER_PARAMS) {
   const { pos, vel } = state
@@ -65,14 +67,21 @@ export function stepPlayer(state, input, body, dt = SIM_DT, params = PLAYER_PARA
   const hasMove = _move.lengthSq() > 1e-12
   if (hasMove) _move.normalize()
 
-  // Forces.
-  _acc.copy(_up).multiplyScalar(-gravityAt(body))
   const jetting = !!input.jet
+  const wasGrounded = state.grounded && !jetting
+
+  if (!wasGrounded && !jetting && !hasMove) {
+    // Coasting: follow the exact Kepler orbit, so long flights do not drift
+    // from the predicted path.
+    propagate(pos, vel, body.mu, dt)
+    return resolveContact(state, body, false, false, params)
+  }
+
+  // Forces.
+  gravityAccel(body, pos, _acc)
   if (jetting && vel.dot(_up) < params.maxClimbSpeed) {
     _acc.addScaledVector(_up, params.jetAccel)
   }
-
-  const wasGrounded = state.grounded && !jetting
 
   if (!wasGrounded && hasMove) {
     _acc.addScaledVector(_move, params.airAccel)
@@ -98,7 +107,12 @@ export function stepPlayer(state, input, body, dt = SIM_DT, params = PLAYER_PARA
 
   pos.addScaledVector(vel, dt)
 
-  // Ground contact.
+  return resolveContact(state, body, jetting, wasGrounded, params)
+}
+
+function resolveContact(state, body, jetting, wasGrounded, params) {
+  const { pos, vel } = state
+  const terrain = body.terrain
   const r = pos.length()
   const contactR = terrain.radiusAt(pos.x, pos.y, pos.z) + params.radius
   const gap = r - contactR
@@ -117,8 +131,9 @@ export function stepPlayer(state, input, body, dt = SIM_DT, params = PLAYER_PARA
     state.grounded = !jetting
   } else {
     // No snapping: if the ground falls away faster than gravity pulls you
-    // down (a crest taken fast), you really do leave it.
-    state.grounded = !jetting && gap < params.contactTolerance
+    // down (a crest taken fast), you really do leave it. The tolerance only
+    // keeps you grounded; landing needs real contact.
+    state.grounded = wasGrounded && gap < params.contactTolerance
   }
 
   return state

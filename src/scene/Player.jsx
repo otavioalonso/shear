@@ -7,28 +7,17 @@ import { ASTEROID } from '../sim/asteroid.js'
 import {
   PLAYER_PARAMS, createPlayerState, createStepper, advancePlayer, stepPlayer,
 } from '../sim/player.js'
-import { predictTrajectory } from '../sim/predict.js'
+import { findImpact } from '../sim/predict.js'
 import { latLon, orbitalElements } from '../sim/orbit.js'
+import { game } from './game.js'
 
 const mouseSensitivity = 0.002
 const keyLookSpeed = 1.5
-
-// Trajectory prediction: coast up to PREDICT_TIME seconds ahead; a ground hit
-// within LANDING_HORIZON shows the landing ring, otherwise the orbit is drawn.
-const PREDICT_TIME = 600
-const PREDICT_DT = 0.05
-const PREDICT_STRIDE = 3
-const MAX_PATH_POINTS = Math.ceil(PREDICT_TIME / PREDICT_DT / PREDICT_STRIDE) + 2
-const LANDING_HORIZON = 167
-const MODE_SWITCH_DELAY = 0.5 // seconds the prediction must agree before the display switches
 
 const KEY_MAP = {
   KeyW: 'forward', KeyS: 'backward', KeyA: 'left', KeyD: 'right', Space: 'up',
   ArrowUp: 'lookUp', ArrowDown: 'lookDown', ArrowLeft: 'lookLeft', ArrowRight: 'lookRight',
 }
-
-// Marker sizes were tuned for a planet of radius 200.
-const markerScale = ASTEROID.radius / 200
 
 function initialHeading(up) {
   const heading = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), up)
@@ -78,6 +67,8 @@ function useJetpackAudio() {
   }
 }
 
+const PREDICT_HORIZON = 3600 // s; impacts further ahead are not searched for
+
 export default function Player({ hudRef }) {
   const { camera, gl } = useThree()
   const params = PLAYER_PARAMS
@@ -94,46 +85,9 @@ export default function Player({ hudRef }) {
     stepper.current = createStepper(createPlayerState(ASTEROID, spawnDir, params))
     heading.current = initialHeading(stepper.current.state.pos.clone().normalize())
   }
+  game.stepper = stepper.current
 
   const setJetpackSound = useJetpackAudio()
-
-  // Prediction display state
-  const landingMarkerRef = useRef()
-  const orbitTriangleRef = useRef()
-  const smoothedLandingPos = useRef(new THREE.Vector3())
-  const hasSmoothedPos = useRef(false)
-  const inOrbitMode = useRef(false)
-  const pendingMode = useRef(false)
-  const modeStableTime = useRef(0)
-  const pathBuffer = useMemo(() => new Float32Array(MAX_PATH_POINTS * 3), [])
-
-  const orbitTriangleGeo = useMemo(() => {
-    const s = markerScale
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
-      0, 0, 4 * s,
-      -2 * s, 0, -2 * s,
-      2 * s, 0, -2 * s,
-    ]), 3))
-    return geo
-  }, [])
-
-  const orbitLineObject = useMemo(() => {
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_PATH_POINTS * 3), 3))
-    geo.setDrawRange(0, 0)
-    const mat = new THREE.LineBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.5, depthTest: false })
-    const line = new THREE.Line(geo, mat)
-    line.frustumCulled = false
-    line.visible = false
-    return line
-  }, [])
-
-  useEffect(() => () => {
-    orbitLineObject.geometry.dispose()
-    orbitLineObject.material.dispose()
-    orbitTriangleGeo.dispose()
-  }, [orbitLineObject, orbitTriangleGeo])
 
   // Input
   useEffect(() => {
@@ -148,7 +102,9 @@ export default function Player({ hudRef }) {
       yawDelta.current -= (e.movementX || 0) * mouseSensitivity
       pitchDelta.current -= (e.movementY || 0) * mouseSensitivity
     }
-    const onPointerDown = () => dom.requestPointerLock()
+    const onPointerDown = () => {
+      if (game.view.mode === 'surface') dom.requestPointerLock()
+    }
     window.addEventListener('keydown', onKey)
     window.addEventListener('keyup', onKey)
     window.addEventListener('blur', onBlur)
@@ -163,21 +119,11 @@ export default function Player({ hudRef }) {
     }
   }, [gl.domElement])
 
-  // Scratch vectors reused every frame
   const tmp = useMemo(() => ({
-    renderPos: new THREE.Vector3(),
     up: new THREE.Vector3(),
     lookDir: new THREE.Vector3(),
     target: new THREE.Vector3(),
     quat: new THREE.Quaternion(),
-    tangentialVel: new THREE.Vector3(),
-    v: new THREE.Vector3(),
-    zAxis: new THREE.Vector3(0, 0, 1),
-    basis: new THREE.Matrix4(),
-    right: new THREE.Vector3(),
-    surfNormal: new THREE.Vector3(),
-    ahead: new THREE.Vector3(),
-    triForward: new THREE.Vector3(),
   }), [])
 
   const input = useMemo(() => ({ forward: 0, right: 0, jet: false, heading: null }), [])
@@ -186,6 +132,7 @@ export default function Player({ hudRef }) {
     const k = keys.current
     const s = stepper.current
     const t = tmp
+    const surfaceView = game.view.mode === 'surface'
 
     // --- Look: yaw turns the heading about local up, pitch tilts the camera ---
     t.up.copy(s.state.pos).normalize()
@@ -196,14 +143,15 @@ export default function Player({ hudRef }) {
 
     let yaw = yawDelta.current
     yawDelta.current = 0
-    if (k.lookLeft) yaw += keyLookSpeed * delta
-    if (k.lookRight) yaw -= keyLookSpeed * delta
-    if (yaw !== 0) h.applyQuaternion(t.quat.setFromAxisAngle(t.up, yaw)).normalize()
-
     let pitchAmount = pitchDelta.current
     pitchDelta.current = 0
-    if (k.lookUp) pitchAmount += keyLookSpeed * delta
-    if (k.lookDown) pitchAmount -= keyLookSpeed * delta
+    if (surfaceView) {
+      if (k.lookLeft) yaw += keyLookSpeed * delta
+      if (k.lookRight) yaw -= keyLookSpeed * delta
+      if (k.lookUp) pitchAmount += keyLookSpeed * delta
+      if (k.lookDown) pitchAmount -= keyLookSpeed * delta
+    }
+    if (yaw !== 0) h.applyQuaternion(t.quat.setFromAxisAngle(t.up, yaw)).normalize()
     pitch.current = THREE.MathUtils.clamp(pitch.current + pitchAmount, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01)
 
     // --- Physics at a fixed step, independent of frame rate ---
@@ -215,127 +163,45 @@ export default function Player({ hudRef }) {
     setJetpackSound(input.jet)
 
     const state = s.state
-    t.renderPos.lerpVectors(s.prev.pos, state.pos, alpha)
-    t.up.copy(t.renderPos).normalize()
-    player.position.x = t.renderPos.x
-    player.position.y = t.renderPos.y
-    player.position.z = t.renderPos.z
+    const renderPos = game.renderPos.lerpVectors(s.prev.pos, state.pos, alpha)
+    t.up.copy(renderPos).normalize()
+    player.position.x = renderPos.x
+    player.position.y = renderPos.y
+    player.position.z = renderPos.z
 
-    // --- Camera ---
-    camera.position.copy(t.renderPos).addScaledVector(t.up, params.eyeOffset)
-    t.lookDir.copy(h).multiplyScalar(Math.cos(pitch.current)).addScaledVector(t.up, Math.sin(pitch.current))
-    camera.up.copy(t.up)
-    camera.lookAt(t.target.copy(camera.position).add(t.lookDir))
-
-    // --- Trajectory prediction ---
-    if (!state.grounded) {
-      const pred = predictTrajectory(state.pos, state.vel, ASTEROID, {
-        contactRadius: params.radius,
-        dt: PREDICT_DT,
-        maxTime: PREDICT_TIME,
-        out: pathBuffer,
-        stride: PREDICT_STRIDE,
-        detectClosure: true,
-      })
-      const landingPoint = pred.landing && pred.landingTime <= LANDING_HORIZON ? pred.landing : null
-
-      const wantsOrbit = !landingPoint
-      if (wantsOrbit !== pendingMode.current) {
-        pendingMode.current = wantsOrbit
-        modeStableTime.current = 0
-      } else {
-        modeStableTime.current += delta
-      }
-      if (modeStableTime.current >= MODE_SWITCH_DELAY) inOrbitMode.current = pendingMode.current
-
-      if (!inOrbitMode.current) {
-        if (landingPoint && landingMarkerRef.current) {
-          t.surfNormal.copy(landingPoint).normalize()
-          const targetPos = landingPoint.addScaledVector(t.surfNormal, 0.3 * markerScale)
-          if (!hasSmoothedPos.current) {
-            smoothedLandingPos.current.copy(targetPos)
-            hasSmoothedPos.current = true
-          } else {
-            smoothedLandingPos.current.lerp(targetPos, 1 - Math.pow(0.05, delta))
-          }
-          landingMarkerRef.current.position.copy(smoothedLandingPos.current)
-          landingMarkerRef.current.quaternion.setFromUnitVectors(
-            t.zAxis, t.surfNormal.copy(smoothedLandingPos.current).normalize())
-          landingMarkerRef.current.visible = true
-        }
-        if (orbitTriangleRef.current) orbitTriangleRef.current.visible = false
-        orbitLineObject.visible = false
-      } else {
-        if (landingMarkerRef.current) landingMarkerRef.current.visible = false
-        hasSmoothedPos.current = false
-
-        t.v.copy(state.vel)
-        t.tangentialVel.copy(t.v).addScaledVector(t.up, -t.v.dot(t.up))
-        const tangentialSpeed = t.tangentialVel.length()
-        const tri = orbitTriangleRef.current
-
-        if (tangentialSpeed > 0.1 && tri) {
-          // Arrow on the ground 30° ahead along the orbit
-          const dir = t.tangentialVel.clone().normalize()
-          const angle = Math.PI / 6
-          t.ahead.copy(t.up).multiplyScalar(Math.cos(angle)).addScaledVector(dir, Math.sin(angle))
-          const surfacePoint = ASTEROID.terrain.surfacePoint(t.ahead.x, t.ahead.y, t.ahead.z)
-          t.surfNormal.copy(surfacePoint).normalize()
-          t.triForward.copy(dir).addScaledVector(t.surfNormal, -dir.dot(t.surfNormal)).normalize()
-          t.right.crossVectors(t.surfNormal, t.triForward).normalize()
-          t.basis.makeBasis(t.right, t.surfNormal, t.triForward)
-          tri.position.copy(surfacePoint).addScaledVector(t.surfNormal, markerScale)
-          tri.quaternion.setFromRotationMatrix(t.basis)
-          tri.visible = true
-
-          // Orbit path, rotated 90° about the tangential velocity so it is seen from the side
-          t.quat.setFromAxisAngle(dir, Math.PI / 2)
-          const dst = orbitLineObject.geometry.attributes.position
-          for (let i = 0; i < pred.count; i++) {
-            t.v.fromArray(pathBuffer, i * 3).applyQuaternion(t.quat).toArray(dst.array, i * 3)
-          }
-          dst.needsUpdate = true
-          orbitLineObject.geometry.setDrawRange(0, pred.count)
-          orbitLineObject.visible = true
-        } else {
-          if (tri) tri.visible = false
-          orbitLineObject.visible = false
-        }
-      }
-    } else {
-      if (landingMarkerRef.current) landingMarkerRef.current.visible = false
-      if (orbitTriangleRef.current) orbitTriangleRef.current.visible = false
-      orbitLineObject.visible = false
-      hasSmoothedPos.current = false
-      inOrbitMode.current = false
-      pendingMode.current = false
-      modeStableTime.current = 0
+    // --- First-person camera ---
+    if (surfaceView) {
+      camera.position.copy(renderPos).addScaledVector(t.up, params.eyeOffset)
+      t.lookDir.copy(h).multiplyScalar(Math.cos(pitch.current)).addScaledVector(t.up, Math.sin(pitch.current))
+      camera.up.copy(t.up)
+      camera.lookAt(t.target.copy(camera.position).add(t.lookDir))
     }
+
+    // --- Where does the current coast end? ---
+    game.prediction = state.grounded ? null : findImpact(state.pos, state.vel, ASTEROID, {
+      contactRadius: params.radius,
+      maxTime: PREDICT_HORIZON,
+    })
 
     // --- HUD ---
     if (hudRef?.current) {
-      const { lat, lon } = latLon(t.renderPos)
-      const stats = { lat, lon, isGrounded: state.grounded, speed: state.vel.length() }
+      const { lat, lon } = latLon(renderPos)
+      const stats = {
+        lat, lon, speed: state.vel.length(), isGrounded: state.grounded, mode: game.view.mode,
+      }
       if (!state.grounded) {
         const surfaceR = ASTEROID.terrain.radiusAt(state.pos.x, state.pos.y, state.pos.z)
+        const impact = game.prediction?.reason === 'impact' ? game.prediction.time : null
         Object.assign(stats, orbitalElements(state.pos, state.vel, ASTEROID), {
           alt: state.pos.length() - surfaceR - params.radius,
+          impact,
         })
+        // A period only means something if the orbit completes.
+        if (impact != null) stats.period = null
       }
       hudRef.current.update(stats)
     }
   })
 
-  return (
-    <>
-      <mesh ref={landingMarkerRef} visible={false} frustumCulled={false}>
-        <ringGeometry args={[1.5 * markerScale, 2.5 * markerScale, 32]} />
-        <meshBasicMaterial color={0xff4444} transparent opacity={0.45} depthTest={false} side={THREE.DoubleSide} />
-      </mesh>
-      <mesh ref={orbitTriangleRef} geometry={orbitTriangleGeo} visible={false} frustumCulled={false}>
-        <meshBasicMaterial color={0xff4444} transparent opacity={0.85} depthTest={false} side={THREE.DoubleSide} />
-      </mesh>
-      <primitive object={orbitLineObject} />
-    </>
-  )
+  return null
 }

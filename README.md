@@ -24,17 +24,27 @@ npm run build
 | Mouse / arrow keys | look |
 | W A S D | walk on the ground; lateral thrust in the air |
 | Space | jetpack |
+| M | toggle the map view (drag to rotate, scroll to zoom) |
 
 ## Layout
 
 - `src/sim/` — simulation with no React or rendering (only three.js math
-  types): the asteroid and its terrain function, player physics at a fixed
-  120 Hz step, trajectory prediction and orbital elements. Unit-tested with
-  Vitest (`*.test.js`).
-- `src/scene/` — React Three Fiber view: terrain LOD meshes, the player camera
-  and prediction markers, the HUD. It reads the simulation and never owns
-  physics state.
+  types), unit-tested with Vitest (`*.test.js`):
+  - `asteroid.js`, `terrain.js` — the body: radius, gravitational parameter,
+    analytic terrain.
+  - `kepler.js` — two-body motion: universal-variable propagation (all
+    conics, including straight up and down), orbit shape, path sampling.
+  - `player.js` — player physics at a fixed 120 Hz step. Walking and thrust
+    are integrated numerically; coasting follows the exact Kepler orbit.
+  - `predict.js` — where a coast meets the ground.
+  - `orbit.js` — orbital elements for display.
+- `src/scene/` — React Three Fiber view: terrain LOD meshes, the first-person
+  camera (`Player.jsx`), trajectory markers and map overlays
+  (`Trajectory.jsx`), the map camera and the HUD. They read the simulation
+  through `game.js` and never own physics state.
 
 Conventions: +Y is the asteroid's north pole; longitude increases eastward,
 the direction of right-handed rotation about +Y (from +X towards −Z).
-Gravity is currently a constant-magnitude radial field.
+Gravity is inverse-square (point mass). Its strength keeps the prototype's
+surface gravity of about 4.8 m/s², far above what a real 1 km rock would have
+(about 6e-4 m/s²); see `muFromDensity` in `src/sim/asteroid.js`.

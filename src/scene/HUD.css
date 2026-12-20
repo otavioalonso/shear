@@ -71,3 +71,11 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.hud-hint {
+  margin-top: 8px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #88ccee;
+  opacity: 0.6;
+}

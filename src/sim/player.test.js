@@ -112,3 +112,18 @@ describe('fixed-step advance', () => {
     expect(results[1].distanceTo(results[2])).toBeLessThan(0.05)
   })
 })
+
+describe('coasting', () => {
+  it('follows the Kepler orbit exactly, conserving energy', () => {
+    const s = createPlayerState(ASTEROID, dir)
+    const up = s.pos.clone().normalize()
+    s.pos.addScaledVector(up, 200)
+    s.vel.copy(headingAt(s.pos)).multiplyScalar(Math.sqrt(ASTEROID.mu / s.pos.length()))
+    s.grounded = false
+    const energy = (x) => x.vel.lengthSq() / 2 - ASTEROID.mu / x.pos.length()
+    const e0 = energy(s)
+    run(s, { heading: headingAt(s.pos) }, 300)
+    expect(s.grounded).toBe(false)
+    expect(Math.abs(energy(s) - e0)).toBeLessThan(1e-6 * Math.abs(e0))
+  })
+})

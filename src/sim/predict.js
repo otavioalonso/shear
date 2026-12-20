@@ -1,79 +1,89 @@
-import { gravityAt } from './asteroid.js'
+import { Vector3 } from 'three'
+import { propagate, orbitShape } from './kepler.js'
+
+const _p = new Vector3()
+const _v = new Vector3()
+const _pa = new Vector3()
+const _va = new Vector3()
 
 /**
- * Coast forward from (pos, vel) under gravity alone, with leapfrog
- * (kick-drift-kick) steps, until the path meets the ground or maxTime runs out.
+ * Where and when does the coasting path from (pos, vel) first touch the
+ * ground? The path itself is the exact Kepler orbit; only the terrain needs
+ * sampling.
  *
- * Terrain is only sampled when the path is below the highest possible
- * mountain, so coasting in orbit costs almost nothing.
+ * Above the highest mountain the search takes large analytic steps, sized so
+ * it cannot jump past the terrain shell. Inside the shell it steps at most
+ * `maxStep` seconds or `maxStepLength` metres, then bisects the crossing.
  *
- * If `out` (a Float32Array of xyz triples) is given, path points are written
- * into it every `stride` steps.
+ * The body does not rotate, so an orbit that passes its periapsis inside the
+ * shell without touching the ground will never touch it.
  *
- * Returns { landing: Vector3 | null, landingTime, count, closed }.
+ * Returns { landing: Vector3 | null, time, reason } where reason is one of
+ * 'impact', 'clear' (periapsis above all terrain), 'misses' (skims the
+ * terrain shell without touching), 'escapes' or 'horizon'.
  */
-export function predictTrajectory(pos, vel, body, {
+export function findImpact(pos, vel, body, {
   contactRadius = 1,
-  dt = 0.05,
-  maxTime = 600,
-  out = null,
-  stride = 1,
-  detectClosure = false,
+  maxTime = 3600,
+  maxStep = 0.05,
+  maxStepLength = 2,
 } = {}) {
-  const terrain = body.terrain
-  const g = gravityAt(body)
-  const terrainCeiling = terrain.radius + terrain.maxHeight + contactRadius
+  const { mu, terrain } = body
+  const ceiling = terrain.radius + terrain.maxHeight + contactRadius
+  const shape = orbitShape(pos, vel, mu)
+  if (shape.rp > ceiling) return { landing: null, time: null, reason: 'clear' }
 
-  let x = pos.x, y = pos.y, z = pos.z
-  let vx = vel.x, vy = vel.y, vz = vel.z
-  const x0 = x, y0 = y, z0 = z
-  const maxPoints = out ? Math.floor(out.length / 3) : 0
-  let count = 0
-  let closed = false
-  let landing = null
-  let landingTime = null
+  const gapAt = (p) => p.length() - terrain.radiusAt(p.x, p.y, p.z) - contactRadius
 
-  const push = (px, py, pz) => {
-    if (count < maxPoints) {
-      out[count * 3] = px
-      out[count * 3 + 1] = py
-      out[count * 3 + 2] = pz
-      count++
+  _p.copy(pos)
+  _v.copy(vel)
+  let t = 0
+  let passedPeriapsisInShell = false
+
+  for (let iter = 0; iter < 100000 && t < maxTime; iter++) {
+    const r = _p.length()
+    const vr = _p.dot(_v) / r
+    const speed = _v.length()
+    let dt
+
+    if (r >= ceiling) {
+      if (vr >= 0 && !shape.bound) return { landing: null, time: null, reason: 'escapes' }
+      if (passedPeriapsisInShell) return { landing: null, time: null, reason: 'misses' }
+      // Cover at most half the remaining height, under at most the
+      // acceleration found at the ceiling.
+      const d = (r - ceiling) / 2 + 0.5
+      const acc = mu / (ceiling * ceiling)
+      dt = (-speed + Math.sqrt(speed * speed + 2 * acc * d)) / acc
+      dt = Math.max(dt, maxStep)
+    } else {
+      dt = Math.min(maxStep, maxStepLength / Math.max(speed, 1e-6))
     }
-  }
-  push(x, y, z)
+    dt = Math.min(dt, maxTime - t)
 
-  const steps = Math.ceil(maxTime / dt)
-  for (let i = 1; i <= steps; i++) {
-    // kick (half)
-    let r = Math.hypot(x, y, z)
-    let k = -g * dt * 0.5 / r
-    vx += x * k; vy += y * k; vz += z * k
-    // drift
-    x += vx * dt; y += vy * dt; z += vz * dt
-    // kick (half)
-    r = Math.hypot(x, y, z)
-    k = -g * dt * 0.5 / r
-    vx += x * k; vy += y * k; vz += z * k
+    _pa.copy(_p)
+    _va.copy(_v)
+    propagate(_p, _v, mu, dt)
 
-    if (r < terrainCeiling && r < terrain.radiusAt(x, y, z) + contactRadius) {
-      landing = terrain.surfacePoint(x, y, z)
-      landingTime = i * dt
-      push(x, y, z)
-      break
-    }
-
-    if (i % stride === 0) push(x, y, z)
-
-    if (detectClosure && i * dt > 5) {
-      const d = Math.hypot(x - x0, y - y0, z - z0)
-      if (d < r * 0.02) {
-        push(x0, y0, z0)
-        closed = true
-        break
+    const r2 = _p.length()
+    if (r2 < ceiling && gapAt(_p) <= 0) {
+      // Bisect the touchdown time within this step.
+      let lo = 0, hi = dt
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2
+        propagate(_pa, _va, mu, mid, _p, _v)
+        if (gapAt(_p) <= 0) hi = mid; else lo = mid
+      }
+      propagate(_pa, _va, mu, hi, _p, _v)
+      return {
+        landing: terrain.surfacePoint(_p.x, _p.y, _p.z),
+        time: t + hi,
+        reason: 'impact',
       }
     }
+
+    if (r < ceiling && r2 < ceiling && vr < 0 && _p.dot(_v) >= 0) passedPeriapsisInShell = true
+    t += dt
   }
 
-  return { landing, landingTime, count, closed }
+  return { landing: null, time: null, reason: 'horizon' }
 }
