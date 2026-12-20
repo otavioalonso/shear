@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
 import { ASTEROID } from './asteroid'
+import { corotatingVelocity, toBodyFixed } from './body'
 import {
   PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer,
   type PlayerInput, type PlayerState,
@@ -12,6 +13,11 @@ const dir: Vec3 = [0.3, 0.8, -0.5]
 
 const posOf = (s: PlayerState) => load(s.pos)
 const velOf = (s: PlayerState) => load(s.vel)
+/** Velocity relative to the turning ground below. */
+const relVelOf = (s: PlayerState) => velOf(s).sub(corotatingVelocity(ASTEROID, posOf(s)))
+
+/** World clock shared by the helpers; each test starts a fresh player at t = 0. */
+let t = 0
 
 /** Unit vector tangent to the surface at the player, roughly along +X. */
 function headingAt(s: PlayerState): Vec3 {
@@ -24,24 +30,35 @@ function input(s: PlayerState, partial: Partial<PlayerInput> = {}): PlayerInput 
   return sanitizeInput({ heading: headingAt(s), ...partial }, s)
 }
 
+function step(s: PlayerState, partial: Partial<PlayerInput> = {}) {
+  stepPlayer(s, input(s, partial), ASTEROID, t)
+  t += SIM_DT
+}
+
 function run(s: PlayerState, partial: Partial<PlayerInput>, seconds: number): PlayerState {
   const n = Math.round(seconds / SIM_DT)
-  for (let i = 0; i < n; i++) stepPlayer(s, input(s, partial), ASTEROID)
+  for (let i = 0; i < n; i++) step(s, partial)
   return s
 }
 
+function fresh(): PlayerState {
+  t = 0
+  return createPlayer('p', ASTEROID, dir, 0)
+}
+
 const altitude = (s: PlayerState) => {
-  const p = posOf(s)
+  const p = toBodyFixed(ASTEROID, t, posOf(s))
   return p.length() - ASTEROID.terrain.radiusAt(p.x, p.y, p.z) - P.radius
 }
 
 /** Lift a fresh player `height` metres and give it velocity `up` (radial) plus `side` (along heading). */
+/** A fresh player lifted `height` m, moving `up` (radial) and `side` (along heading) relative to the ground. */
 function launched(height: number, up: number, side: number): PlayerState {
-  const s = createPlayer('p', ASTEROID, dir)
+  const s = fresh()
   const u = posOf(s).normalize()
   const h = load(headingAt(s))
   const p = posOf(s).addScaledVector(u, height)
-  const v = u.clone().multiplyScalar(up).addScaledVector(h, side)
+  const v = u.clone().multiplyScalar(up).addScaledVector(h, side).add(corotatingVelocity(ASTEROID, p))
   s.pos = [p.x, p.y, p.z]
   s.vel = [v.x, v.y, v.z]
   s.grounded = false
@@ -49,41 +66,44 @@ function launched(height: number, up: number, side: number): PlayerState {
 }
 
 describe('player on the ground', () => {
-  it('stands still without drifting', () => {
-    const s = createPlayer('p', ASTEROID, dir)
-    const start = posOf(s)
-    run(s, {}, 10)
-    expect(posOf(s).distanceTo(start)).toBeLessThan(1e-3)
+  it('stands still on the turning ground without drifting', () => {
+    const s = fresh()
+    const start = toBodyFixed(ASTEROID, 0, posOf(s))
+    run(s, {}, 60)
+    // Carried by the rotation in the inertial frame, fixed on the body.
+    expect(posOf(s).distanceTo(load(createPlayer('p', ASTEROID, dir, 0).pos))).toBeGreaterThan(1)
+    expect(toBodyFixed(ASTEROID, t, posOf(s)).distanceTo(start)).toBeLessThan(1e-3)
+    expect(relVelOf(s).length()).toBeLessThan(1e-3)
     expect(s.grounded).toBe(true)
   })
 
   it('walks at walking speed and stays on the ground', () => {
-    const s = createPlayer('p', ASTEROID, dir)
+    const s = fresh()
     let groundedSteps = 0
     const n = Math.round(20 / SIM_DT)
     for (let i = 0; i < n; i++) {
-      stepPlayer(s, input(s, { forward: 1 }), ASTEROID)
+      step(s, { forward: 1 })
       if (s.grounded) groundedSteps++
     }
-    expect(velOf(s).length()).toBeGreaterThan(P.walkSpeed * 0.9)
-    expect(velOf(s).length()).toBeLessThan(P.walkSpeed * 1.1)
+    expect(relVelOf(s).length()).toBeGreaterThan(P.walkSpeed * 0.9)
+    expect(relVelOf(s).length()).toBeLessThan(P.walkSpeed * 1.1)
     expect(groundedSteps / n).toBeGreaterThan(0.99)
   })
 
   it('brakes to a stop at the traction limit when input is released', () => {
-    const s = createPlayer('p', ASTEROID, dir)
+    const s = fresh()
     run(s, { forward: 1 }, 3)
-    const v0 = velOf(s).length()
+    const v0 = relVelOf(s).length()
     run(s, {}, 0.5 * v0 / P.groundAccel)
-    expect(velOf(s).length()).toBeGreaterThan(0.3 * v0) // not an instant stop
+    expect(relVelOf(s).length()).toBeGreaterThan(0.3 * v0) // not an instant stop
     run(s, {}, v0 / P.groundAccel)
-    expect(velOf(s).length()).toBeLessThan(0.05)
+    expect(relVelOf(s).length()).toBeLessThan(0.05)
   })
 })
 
 describe('leaving and returning to the ground', () => {
   it('jetpack lifts off and caps the climb rate', () => {
-    const s = createPlayer('p', ASTEROID, dir)
+    const s = fresh()
     run(s, { jet: true }, 2)
     const up = posOf(s).normalize()
     expect(s.grounded).toBe(false)
@@ -94,14 +114,14 @@ describe('leaving and returning to the ground', () => {
   it('keeps along-ground momentum on landing', () => {
     const s = launched(5, 0, 20)
     let steps = 0
-    while (!s.grounded && steps++ < 10000) stepPlayer(s, input(s), ASTEROID)
+    while (!s.grounded && steps++ < 10000) step(s)
     expect(s.grounded).toBe(true)
     // Landing removes the into-ground part only: still sliding at close to 20 m/s.
-    expect(velOf(s).length()).toBeGreaterThan(17)
+    expect(relVelOf(s).length()).toBeGreaterThan(17)
   })
 
   it('leaves the ground when running faster than the ground curves away', () => {
-    const s = createPlayer('p', ASTEROID, dir)
+    const s = fresh()
     const v = load(headingAt(s)).multiplyScalar(100) // above circular speed sqrt(mu/R) ≈ 69 m/s
     s.vel = [v.x, v.y, v.z]
     run(s, {}, 2)
@@ -123,7 +143,7 @@ describe('coasting', () => {
 
 describe('sanitizeInput', () => {
   it('clamps axes, rejects bad headings and non-boolean jet', () => {
-    const s = createPlayer('p', ASTEROID, dir)
+    const s = fresh()
     const bad = sanitizeInput({ forward: 5, right: NaN, jet: 'yes' as unknown as boolean, heading: [0, 0, 0] }, s)
     expect(bad.forward).toBe(1)
     expect(bad.right).toBe(0)

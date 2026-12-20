@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import type { Body } from './body'
+import { toBodyFixed, toInertial, type Body } from './body'
 import { propagate } from './kepler'
 import { SIM_DT, type PlayerState } from './player'
 import { load, store, type Vec3 } from './vec'
@@ -24,17 +24,22 @@ const _v = new Vector3()
 
 /**
  * Best estimate of the snapshot's player at `tick`, assuming no input since:
- * a grounded player stays put, an airborne one follows its orbit. (Ground
- * contact during the extrapolated interval is not modelled; the next
- * snapshot corrects it.)
+ * a grounded player stays at the same place on the turning body, an airborne
+ * one follows its orbit. (Ground contact during the extrapolated interval is
+ * not modelled; the next snapshot corrects it.)
  */
 export function extrapolate(snapshot: PlayerSnapshot, body: Body, tick: number): { pos: Vec3, vel: Vec3 } {
   const { player } = snapshot
-  if (player.grounded || tick === snapshot.tick) {
-    return { pos: [...player.pos], vel: [...player.vel] }
-  }
+  if (tick === snapshot.tick) return { pos: [...player.pos], vel: [...player.vel] }
   load(player.pos, _p)
   load(player.vel, _v)
-  propagate(_p, _v, body.mu, (tick - snapshot.tick) * SIM_DT)
+  const t0 = snapshot.tick * SIM_DT
+  const t1 = tick * SIM_DT
+  if (player.grounded) {
+    toInertial(body, t1, toBodyFixed(body, t0, _p, _p), _p)
+    toInertial(body, t1, toBodyFixed(body, t0, _v, _v), _v)
+  } else {
+    propagate(_p, _v, body.mu, t1 - t0)
+  }
   return { pos: store(_p, [0, 0, 0]), vel: store(_v, [0, 0, 0]) }
 }

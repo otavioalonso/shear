@@ -1,37 +1,105 @@
-import { getBody, type Body, type BodyParams } from './body'
+import { Vector3 } from 'three'
+import { getBody, ground, toBodyFixed, toInertial, type Body, type BodyParams } from './body'
+import { ASTEROID_PARAMS, UNIVERSE_DEFAULTS } from './asteroid'
+import { radecToVector } from './astro/frames'
+import { sunDirection } from './astro/sun'
+import { DEG } from './astro/constants'
 import {
   SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
-import { isFiniteVec3, type Vec3 } from './vec'
+import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
- * The whole simulation as plain data. A server, a client, a save file and a
- * test all hold the same thing, and it serialises to JSON unchanged.
+ * The whole simulation as plain data. A facility, a client, a save file and
+ * a test all hold the same thing, and it serialises to JSON unchanged.
  *
- * Time is a tick count at the fixed step SIM_DT. The world advances only
- * through stepWorld, one tick at a time, given each player's input for that
- * tick, so the same world plus the same inputs gives the same result
- * (on the same JavaScript engine; across engines, transcendental functions
- * may differ in the last bit, which is why multiplayer uses server
- * authority rather than lockstep, see docs/game-design.md).
+ * Time is a tick count at the fixed step SIM_DT; world time t = tick * SIM_DT
+ * seconds after the universe's epoch. The world changes only through
+ * stepWorld(world, inputs, commands), one tick at a time, so the same world
+ * plus the same inputs and commands gives the same result (on the same
+ * JavaScript engine; across engines, transcendental functions may differ in
+ * the last bit, which is why multiplayer uses an authority rather than
+ * lockstep, see docs/game-design.md).
  */
 export interface WorldState {
   schema: number
   tick: number
+  universe: Universe
   bodies: Record<string, BodyParams>
   players: Record<string, PlayerState>
+  structures: Record<string, Structure>
+  jobs: Record<string, Job>
+  /** Campaign steps each player has completed: player → campaign → step ids. */
+  progress: Record<string, Record<string, string[]>>
+  /** Knowledge each player holds (ids of the knowledge graph). */
+  knowledge: Record<string, string[]>
 }
 
-export const WORLD_SCHEMA = 1
+export interface Universe {
+  /** Seed of everything simulated (faint stars, noise, later galaxies and the hidden cosmology). */
+  seed: string
+  /** Julian date of world time 0. */
+  epochJD: number
+}
+
+/** Something built on a body: a telescope, later mines, fabricators, antennas. */
+export interface Structure {
+  id: string
+  kind: string            // e.g. 'telescope'
+  owner: string           // player id
+  bodyId: string
+  site: Vec3              // body-fixed position on the surface
+  instrumentId?: string   // for telescopes: which instrument (content/instruments)
+}
+
+/** A scheduled piece of work with a known end, e.g. an exposure. */
+export interface Job {
+  id: string
+  kind: 'observation'
+  owner: string
+  structureId: string
+  request: ObservationRequest
+  startTick: number
+  endTick: number
+}
+
+/**
+ * What an observation asks for. The resulting image is a pure function of
+ * the universe, the instrument, the site and this request, so any client can
+ * compute it, and any other can check it (sim/optics/synthesize.ts).
+ */
+export interface ObservationRequest {
+  frame: 'science' | 'bias' | 'dark' | 'flat'
+  exposure: number      // s
+  ra: number            // deg, ICRS, of the field centre
+  dec: number           // deg
+  rotation: number      // deg, position angle of the detector's +y axis, east of north
+}
+
+/** Discrete, validated changes to the world (unlike per-tick movement input). */
+export type Command =
+  | { type: 'deploy', player: string, id: string, kind: string, instrumentId?: string }
+  | { type: 'observe', player: string, id: string, structureId: string, request: ObservationRequest }
+  | { type: 'complete-step', player: string, campaignId: string, stepId: string }
+  | { type: 'learn', player: string, knowledgeId: string }
+
+export type CommandResult = { ok: true } | { ok: false, error: string }
+
+export const WORLD_SCHEMA = 2
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
-export function createWorld(bodies: BodyParams[]): WorldState {
+export function createWorld(bodies: BodyParams[], universe: Universe = UNIVERSE_DEFAULTS): WorldState {
   return {
     schema: WORLD_SCHEMA,
     tick: 0,
+    universe: { ...universe },
     bodies: Object.fromEntries(bodies.map(b => [b.id, b])),
     players: {},
+    structures: {},
+    jobs: {},
+    progress: {},
+    knowledge: {},
   }
 }
 
@@ -45,9 +113,10 @@ export function bodyOf(world: WorldState, bodyId: string): Body {
   return getBody(params)
 }
 
+/** Add a player standing on the ground below `direction` (body-fixed). */
 export function addPlayer(world: WorldState, id: string, bodyId: string, direction: Readonly<Vec3>): PlayerState {
   if (world.players[id]) throw new Error(`player ${id} already exists`)
-  const player = createPlayer(id, bodyOf(world, bodyId), direction)
+  const player = createPlayer(id, bodyOf(world, bodyId), direction, worldTime(world))
   world.players[id] = player
   return player
 }
@@ -57,21 +126,139 @@ export function removePlayer(world: WorldState, id: string): void {
 }
 
 /**
- * Advance the world by one tick. Players are stepped in id order, each with
+ * Advance the world by one tick: apply the commands (in order; invalid ones
+ * are refused and change nothing), then step every player in id order with
  * its sanitised input (a player with no input this tick coasts or stands).
  */
-export function stepWorld(world: WorldState, inputs: Inputs = {}): void {
+export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: readonly Command[] = []): CommandResult[] {
+  const results = commands.map(c => applyCommand(world, c))
+  const t = worldTime(world)
   for (const id of Object.keys(world.players).sort()) {
     const player = world.players[id]
-    stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId))
+    stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId), t)
   }
   world.tick++
+  return results
 }
 
-// --- Serialisation ---------------------------------------------------------
+// --- Commands ----------------------------------------------------------------
+
+const ID_RE = /^[\w:.-]{1,80}$/
+const SUN_AVOIDANCE = 30 // deg: no telescope points closer to the Sun than this
+
+/** The altitude (deg) of an ICRS direction above the local horizon of a body-fixed site, at time t. */
+export function altitudeAt(body: Body, t: number, site: Readonly<Vec3>, ra: number, dec: number): number {
+  const target = radecToVector(ra * DEG, dec * DEG).applyMatrix3(body.icrsToInertial)
+  const up = toInertial(body, t, load(site)).normalize()
+  return Math.asin(Math.max(-1, Math.min(1, target.dot(up)))) / DEG
+}
+
+export function applyCommand(world: WorldState, cmd: Command): CommandResult {
+  const fail = (error: string): CommandResult => ({ ok: false, error })
+  const player = world.players[cmd.player]
+  if (!player) return fail('unknown player')
+  const t = worldTime(world)
+
+  switch (cmd.type) {
+    case 'deploy': {
+      if (!ID_RE.test(cmd.id) || world.structures[cmd.id]) return fail('bad or taken id')
+      if (!player.grounded) return fail('must be on the ground')
+      if (cmd.kind !== 'telescope') return fail(`unknown structure ${cmd.kind}`)
+      if (typeof cmd.instrumentId !== 'string') return fail('a telescope needs an instrument')
+      const body = bodyOf(world, player.bodyId)
+      const fixed = toBodyFixed(body, t, load(player.pos))
+      const site = body.terrain.surfacePoint(fixed.x, fixed.y, fixed.z)
+      world.structures[cmd.id] = {
+        id: cmd.id, kind: cmd.kind, owner: cmd.player, bodyId: body.id,
+        site: store(site, [0, 0, 0]), instrumentId: cmd.instrumentId,
+      }
+      return { ok: true }
+    }
+    case 'observe': {
+      if (!ID_RE.test(cmd.id) || world.jobs[cmd.id]) return fail('bad or taken id')
+      const s = world.structures[cmd.structureId]
+      if (!s || s.kind !== 'telescope') return fail('no such telescope')
+      if (s.owner !== cmd.player) return fail('not your telescope')
+      const r = cmd.request
+      const frames = ['science', 'bias', 'dark', 'flat']
+      if (!frames.includes(r?.frame) || !(r.exposure >= 0 && r.exposure <= 3600)
+        || ![r.ra, r.dec, r.rotation].every(Number.isFinite) || Math.abs(r.dec) > 90) {
+        return fail('bad request')
+      }
+      if (r.frame === 'science' || r.frame === 'flat') {
+        if (r.exposure <= 0) return fail('exposure must be positive')
+      }
+      if (r.frame === 'science') {
+        const body = bodyOf(world, s.bodyId)
+        if (altitudeAt(body, t, s.site, r.ra, r.dec) < 5) return fail('target below the horizon')
+        if (body.params.orbit) {
+          const sun = sunDirection(body, world.universe.epochJD, t)
+          const target = radecToVector(r.ra * DEG, r.dec * DEG).applyMatrix3(body.icrsToInertial)
+          if (Math.acos(Math.min(1, sun.direction.dot(target))) / DEG < SUN_AVOIDANCE) {
+            return fail(`too close to the Sun (keep ${SUN_AVOIDANCE}° away)`)
+          }
+        }
+      }
+      // Only one exposure at a time per telescope.
+      for (const j of Object.values(world.jobs)) {
+        if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
+      }
+      world.jobs[cmd.id] = {
+        id: cmd.id, kind: 'observation', owner: cmd.player, structureId: s.id,
+        request: { frame: r.frame, exposure: r.exposure, ra: r.ra, dec: r.dec, rotation: r.rotation },
+        startTick: world.tick,
+        endTick: world.tick + Math.max(1, Math.ceil(r.exposure / SIM_DT)),
+      }
+      return { ok: true }
+    }
+    case 'complete-step': {
+      if (!ID_RE.test(cmd.campaignId) || !ID_RE.test(cmd.stepId)) return fail('bad id')
+      const byCampaign = (world.progress[cmd.player] ??= {})
+      const steps = (byCampaign[cmd.campaignId] ??= [])
+      if (!steps.includes(cmd.stepId)) steps.push(cmd.stepId)
+      return { ok: true }
+    }
+    case 'learn': {
+      if (!ID_RE.test(cmd.knowledgeId)) return fail('bad id')
+      const known = (world.knowledge[cmd.player] ??= [])
+      if (!known.includes(cmd.knowledgeId)) known.push(cmd.knowledgeId)
+      return { ok: true }
+    }
+  }
+}
+
+/** Inertial position of a structure's site now (for drawing it). */
+export function structurePosition(world: WorldState, s: Structure, target = new Vector3()): Vector3 {
+  return toInertial(bodyOf(world, s.bodyId), worldTime(world), load(s.site), target)
+}
+
+/** Surface point below a body-fixed direction, inertial, now. */
+export function surfaceBelow(world: WorldState, bodyId: string, fixedDir: Vector3, target = new Vector3()): Vector3 {
+  const body = bodyOf(world, bodyId)
+  const t = worldTime(world)
+  return ground.surfacePoint(body, t, toInertial(body, t, fixedDir, target), target)
+}
+
+// --- Serialisation -----------------------------------------------------------
 
 /** Upgrades from schema n to n + 1, applied in order when loading old saves. */
-const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, unknown>> = {}
+const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, unknown>> = {
+  // 1 → 2: bodies gain spin and orbit; the universe, structures, jobs,
+  // progress and knowledge appear. The spin phase is chosen so the body is
+  // unrotated at the saved tick, so nobody wakes up inside a hill.
+  1: (w) => {
+    const tick = w.tick as number
+    const bodies = w.bodies as Record<string, Partial<BodyParams>>
+    for (const [id, b] of Object.entries(bodies)) {
+      const spin = { ...ASTEROID_PARAMS.spin }
+      spin.phase0 = -2 * Math.PI * ((tick * SIM_DT) / spin.period)
+      bodies[id] = { ...b, spin, ...(id === ASTEROID_PARAMS.id ? { orbit: ASTEROID_PARAMS.orbit } : {}) }
+    }
+    return {
+      ...w, schema: 2, universe: { ...UNIVERSE_DEFAULTS }, structures: {}, jobs: {}, progress: {}, knowledge: {},
+    }
+  },
+}
 
 export function serializeWorld(world: WorldState): string {
   return JSON.stringify(world)
@@ -92,16 +279,29 @@ export function deserializeWorld(text: string): WorldState {
 
 function validateWorld(w: Record<string, unknown>): void {
   const fail = (msg: string) => { throw new Error(`invalid world: ${msg}`) }
+  const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
   if (!Number.isInteger(w.tick) || (w.tick as number) < 0) fail('tick')
+  const u = w.universe as Universe | undefined
+  if (!u || typeof u.seed !== 'string' || !Number.isFinite(u.epochJD)) fail('universe')
   const bodies = w.bodies as Record<string, BodyParams> | undefined
-  if (!bodies || typeof bodies !== 'object') fail('bodies')
+  if (!isObj(bodies)) fail('bodies')
   for (const [id, b] of Object.entries(bodies!)) {
-    if (b?.id !== id || !(b.radius > 0) || !(b.mu > 0) || typeof b.terrain?.seed !== 'string') fail(`body ${id}`)
+    if (b?.id !== id || !(b.radius > 0) || !(b.mu > 0) || typeof b.terrain?.seed !== 'string'
+      || !(b.spin?.period > 0) || !Number.isFinite(b.spin?.phase0)) fail(`body ${id}`)
   }
   const players = w.players as Record<string, PlayerState> | undefined
-  if (!players || typeof players !== 'object') fail('players')
+  if (!isObj(players)) fail('players')
   for (const [id, p] of Object.entries(players!)) {
     if (p?.id !== id || !bodies![p.bodyId] || !isFiniteVec3(p.pos) || !isFiniteVec3(p.vel)
       || !isFiniteVec3(p.heading) || typeof p.grounded !== 'boolean') fail(`player ${id}`)
+  }
+  for (const key of ['structures', 'jobs', 'progress', 'knowledge']) {
+    if (!isObj(w[key])) fail(key)
+  }
+  for (const [id, s] of Object.entries(w.structures as Record<string, Structure>)) {
+    if (s?.id !== id || !bodies![s.bodyId] || !isFiniteVec3(s.site)) fail(`structure ${id}`)
+  }
+  for (const [id, j] of Object.entries(w.jobs as Record<string, Job>)) {
+    if (j?.id !== id || !Number.isInteger(j.startTick) || !Number.isInteger(j.endTick)) fail(`job ${id}`)
   }
 }

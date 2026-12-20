@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import type { Body } from './body'
+import { ground, toBodyFixed, type Body } from './body'
 import { propagate, orbitShape } from './kepler'
 
 const _p = new Vector3()
@@ -16,22 +16,29 @@ const _va = new Vector3()
  * it cannot jump past the terrain shell. Inside the shell it steps at most
  * `maxStep` seconds or `maxStepLength` metres, then bisects the crossing.
  *
- * The body does not rotate, so an orbit that passes its periapsis inside the
- * shell without touching the ground will never touch it.
+ * The body turns beneath the orbit, so a pass through the terrain shell that
+ * touches nothing can still hit on a later pass; the search goes on until
+ * maxTime.
  *
- * Returns { landing: Vector3 | null, time, reason } where reason is one of
- * 'impact', 'clear' (periapsis above all terrain), 'misses' (skims the
- * terrain shell without touching), 'escapes' or 'horizon'.
+ * Returns the touchdown and its time, or why there is none: 'clear'
+ * (periapsis above all terrain), 'escapes' or 'horizon' (no touchdown within
+ * maxTime).
  */
-export type ImpactReason = 'impact' | 'clear' | 'misses' | 'escapes' | 'horizon'
+export type ImpactReason = 'impact' | 'clear' | 'escapes' | 'horizon'
 
 export interface Impact {
+  /** Touchdown point, inertial frame, at the moment of impact. */
   landing: Vector3 | null
+  /** The same point in the body-fixed frame (a place on the ground). */
+  landingFixed: Vector3 | null
+  /** Seconds from now until touchdown. */
   time: number | null
   reason: ImpactReason
 }
 
 export interface ImpactOptions {
+  /** World time now (s); the ground turns with the body from here. */
+  t0?: number
   contactRadius?: number
   maxTime?: number
   maxStep?: number
@@ -39,6 +46,7 @@ export interface ImpactOptions {
 }
 
 export function findImpact(pos: Vector3, vel: Vector3, body: Body, {
+  t0 = 0,
   contactRadius = 1,
   maxTime = 3600,
   maxStep = 0.05,
@@ -47,14 +55,14 @@ export function findImpact(pos: Vector3, vel: Vector3, body: Body, {
   const { mu, terrain } = body
   const ceiling = terrain.radius + terrain.maxHeight + contactRadius
   const shape = orbitShape(pos, vel, mu)
-  if (shape.rp > ceiling) return { landing: null, time: null, reason: 'clear' }
+  const none = (reason: ImpactReason): Impact => ({ landing: null, landingFixed: null, time: null, reason })
+  if (shape.rp > ceiling) return none('clear')
 
-  const gapAt = (p: Vector3) => p.length() - terrain.radiusAt(p.x, p.y, p.z) - contactRadius
+  const gapAt = (p: Vector3, t: number) => p.length() - ground.radiusAt(body, t0 + t, p) - contactRadius
 
   _p.copy(pos)
   _v.copy(vel)
   let t = 0
-  let passedPeriapsisInShell = false
 
   for (let iter = 0; iter < 100000 && t < maxTime; iter++) {
     const r = _p.length()
@@ -63,8 +71,7 @@ export function findImpact(pos: Vector3, vel: Vector3, body: Body, {
     let dt: number
 
     if (r >= ceiling) {
-      if (vr >= 0 && !shape.bound) return { landing: null, time: null, reason: 'escapes' }
-      if (passedPeriapsisInShell) return { landing: null, time: null, reason: 'misses' }
+      if (vr >= 0 && !shape.bound) return none('escapes')
       // Cover at most half the remaining height, under at most the
       // acceleration found at the ceiling.
       const d = (r - ceiling) / 2 + 0.5
@@ -81,25 +88,27 @@ export function findImpact(pos: Vector3, vel: Vector3, body: Body, {
     propagate(_p, _v, mu, dt)
 
     const r2 = _p.length()
-    if (r2 < ceiling && gapAt(_p) <= 0) {
+    if (r2 < ceiling && gapAt(_p, t + dt) <= 0) {
       // Bisect the touchdown time within this step.
       let lo = 0, hi = dt
       for (let i = 0; i < 40; i++) {
         const mid = (lo + hi) / 2
         propagate(_pa, _va, mu, mid, _p, _v)
-        if (gapAt(_p) <= 0) hi = mid; else lo = mid
+        if (gapAt(_p, t + mid) <= 0) hi = mid; else lo = mid
       }
       propagate(_pa, _va, mu, hi, _p, _v)
+      const tImpact = t0 + t + hi
+      const landing = ground.surfacePoint(body, tImpact, _p)
       return {
-        landing: terrain.surfacePoint(_p.x, _p.y, _p.z),
+        landing,
+        landingFixed: toBodyFixed(body, tImpact, landing),
         time: t + hi,
         reason: 'impact',
       }
     }
 
-    if (r < ceiling && r2 < ceiling && vr < 0 && _p.dot(_v) >= 0) passedPeriapsisInShell = true
     t += dt
   }
 
-  return { landing: null, time: null, reason: 'horizon' }
+  return none('horizon')
 }

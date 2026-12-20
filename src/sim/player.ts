@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { gravityAccel, type Body } from './body'
+import { corotatingVelocity, ground, gravityAccel, toInertial, type Body } from './body'
 import { propagate } from './kepler'
 import { load, store, isFiniteVec3, type Vec3 } from './vec'
 
@@ -21,8 +21,10 @@ export type PlayerParams = typeof PLAYER_PARAMS
 
 /**
  * A player, as plain data. Position and velocity are of the collision-sphere
- * centre, in the frame of body `bodyId`. `heading` is the last facing
- * direction (from input), kept so other clients can draw which way they face.
+ * centre, in the *inertial* frame of body `bodyId` (body.ts): a player
+ * standing still moves, carried by the turning ground. `heading` is the last
+ * facing direction (inertial, from input), kept so other clients can draw
+ * which way they face.
  */
 export interface PlayerState {
   id: string
@@ -47,17 +49,26 @@ export interface PlayerInput {
   heading: Vec3
 }
 
-export function createPlayer(id: string, body: Body, direction: Readonly<Vec3>, params = PLAYER_PARAMS): PlayerState {
+/**
+ * A player standing on the ground below `direction`, a direction in the
+ * body-fixed frame (so a spawn point stays the same place on the body), at
+ * world time t.
+ */
+export function createPlayer(
+  id: string, body: Body, direction: Readonly<Vec3>, t = 0, params = PLAYER_PARAMS,
+): PlayerState {
   const dir = load(direction).normalize()
   const pos = body.terrain.surfacePoint(dir.x, dir.y, dir.z)
   pos.addScaledVector(dir, params.radius)
+  toInertial(body, t, pos, pos)
+  const up = pos.clone().normalize()
   return {
     id,
     bodyId: body.id,
     pos: store(pos, [0, 0, 0]),
-    vel: [0, 0, 0],
+    vel: store(corotatingVelocity(body, pos), [0, 0, 0]),
     grounded: true,
-    heading: store(defaultHeading(dir), [0, 0, 0]),
+    heading: store(defaultHeading(up), [0, 0, 0]),
   }
 }
 
@@ -96,10 +107,16 @@ const _left = new Vector3()
 const _acc = new Vector3()
 const _vT = new Vector3()
 const _dv = new Vector3()
+const _u = new Vector3()
+const _vRel = new Vector3()
 
 /**
- * Advance one player by one fixed step, in place. The input must already be
- * sanitised.
+ * Advance one player by one fixed step, in place, from world time t. The
+ * input must already be sanitised.
+ *
+ * Everything is in the body's inertial frame. Walking, traction and landing
+ * act on the velocity relative to the ground under the player, which moves
+ * with the body's rotation (ω × r).
  *
  * Walking and thrusting share one integrator (semi-implicit Euler with
  * inverse-square gravity); coasting follows the exact Kepler orbit. Momentum
@@ -107,11 +124,10 @@ const _dv = new Vector3()
  * traction brakes it, and running over a crest fast enough leaves the ground.
  */
 export function stepPlayer(
-  state: PlayerState, input: PlayerInput, body: Body, dt = SIM_DT, params = PLAYER_PARAMS,
+  state: PlayerState, input: PlayerInput, body: Body, t: number, dt = SIM_DT, params = PLAYER_PARAMS,
 ): void {
   const pos = load(state.pos, _pos)
   const vel = load(state.vel, _vel)
-  const terrain = body.terrain
 
   _up.copy(pos).normalize()
 
@@ -137,7 +153,7 @@ export function stepPlayer(
     // Coasting: follow the exact Kepler orbit, so long flights do not drift
     // from the predicted path.
     propagate(pos, vel, body.mu, dt)
-    resolveContact(state, pos, vel, body, false, false, params)
+    resolveContact(state, pos, vel, body, t + dt, false, false, params)
     return
   }
 
@@ -153,10 +169,13 @@ export function stepPlayer(
   vel.addScaledVector(_acc, dt)
 
   if (wasGrounded) {
-    // Traction: steer the along-ground velocity towards the walking target,
-    // limited by groundAccel. This also cancels the slope component of gravity.
-    terrain.normalAt(pos, _n)
-    _vT.copy(vel).addScaledVector(_n, -vel.dot(_n))
+    // Traction: steer the along-ground velocity (relative to the turning
+    // ground) towards the walking target, limited by groundAccel. This also
+    // cancels the slope component of gravity.
+    ground.normalAt(body, t, pos, _n)
+    corotatingVelocity(body, pos, _u)
+    _vRel.copy(vel).sub(_u)
+    _vT.copy(_vRel).addScaledVector(_n, -_vRel.dot(_n))
     _dv.set(0, 0, 0)
     if (hasMove) {
       _dv.copy(_move).addScaledVector(_n, -_move.dot(_n)).normalize()
@@ -169,28 +188,29 @@ export function stepPlayer(
   }
 
   pos.addScaledVector(vel, dt)
-  resolveContact(state, pos, vel, body, jetting, wasGrounded, params)
+  resolveContact(state, pos, vel, body, t + dt, jetting, wasGrounded, params)
 }
 
 function resolveContact(
-  state: PlayerState, pos: Vector3, vel: Vector3, body: Body,
+  state: PlayerState, pos: Vector3, vel: Vector3, body: Body, t: number,
   jetting: boolean, wasGrounded: boolean, params: PlayerParams,
 ): void {
-  const terrain = body.terrain
   const r = pos.length()
-  const contactR = terrain.radiusAt(pos.x, pos.y, pos.z) + params.radius
+  const contactR = ground.radiusAt(body, t, pos) + params.radius
   const gap = r - contactR
   _up.copy(pos).divideScalar(r)
 
   if (gap <= 0) {
     // Penetrating: push out along the terrain normal (pushing radially would
-    // creep downhill on slopes), then drop only the into-ground velocity.
-    terrain.normalAt(pos, _n)
+    // creep downhill on slopes), then drop only the into-ground part of the
+    // velocity relative to the ground.
+    ground.normalAt(body, t, pos, _n)
     pos.addScaledVector(_n, -gap * _n.dot(_up))
     const r2 = pos.length()
-    const c2 = terrain.radiusAt(pos.x, pos.y, pos.z) + params.radius
+    const c2 = ground.radiusAt(body, t, pos) + params.radius
     if (r2 < c2) pos.multiplyScalar(c2 / r2)
-    const vn = vel.dot(_n)
+    corotatingVelocity(body, pos, _u)
+    const vn = vel.dot(_n) - _u.dot(_n)
     if (vn < 0) vel.addScaledVector(_n, -vn)
     state.grounded = !jetting
   } else {

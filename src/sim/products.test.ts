@@ -5,9 +5,11 @@ import { makeProduct, provenance, verifyProduct, type DataProduct } from './prod
 const stage = { name: 'source-extraction', version: '1', params: { threshold: 1.5, deblend: 32 } }
 
 describe('canonical JSON and hashing', () => {
-  it('ignores key order and -0, flattens typed arrays', () => {
+  it('ignores key order and -0; typed arrays hash by type and bytes', () => {
     expect(canonicalJson({ b: 1, a: { d: -0, c: [1, 2] } })).toBe('{"a":{"c":[1,2],"d":0},"b":1}')
-    expect(canonicalJson(new Float64Array([1, 2]))).toBe('[1,2]')
+    expect(contentHash(new Float32Array([1, 2]))).toBe(contentHash(new Float32Array([1, 2])))
+    expect(contentHash(new Float32Array([1, 2]))).not.toBe(contentHash(new Float32Array([1, 3])))
+    expect(contentHash(new Float32Array([1, 2]))).not.toBe(contentHash(new Float64Array([1, 2])))
     expect(contentHash({ x: 1, y: 2 })).toBe(contentHash({ y: 2, x: 1 }))
     expect(contentHash({ x: 1, y: 2 })).not.toBe(contentHash({ x: 1, y: 3 }))
   })

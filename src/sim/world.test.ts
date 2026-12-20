@@ -5,9 +5,13 @@ import type { PlayerInput } from './player'
 import { advance, createRunner, displayPos } from './runner'
 import { extrapolate, snapshotPlayer } from './snapshot'
 import {
-  addPlayer, createWorld, deserializeWorld, serializeWorld, stepWorld, WORLD_SCHEMA,
-  type Inputs, type WorldState,
+  addPlayer, altitudeAt, applyCommand, createWorld, deserializeWorld, serializeWorld, stepWorld, worldTime,
+  WORLD_SCHEMA, type Inputs, type WorldState,
 } from './world'
+import { toBodyFixed } from './body'
+import { vectorToRadec } from './astro/frames'
+import { load } from './vec'
+import { Vector3 } from 'three'
 
 const body = getBody(ASTEROID_PARAMS)
 
@@ -65,12 +69,27 @@ describe('world', () => {
     expect(() => deserializeWorld('{"tick": 0}')).toThrow(/schema/)
   })
 
-  it('players without input this tick just coast or stand', () => {
+  it('players without input this tick stand still on the turning ground', () => {
     const w = newWorld()
-    const before = serializeWorld(w)
-    stepWorld(w, {})
-    const a = JSON.parse(before).players.alice.pos
-    expect(Math.hypot(...w.players.alice.pos.map((x, i) => x - a[i]))).toBeLessThan(1e-6)
+    const before = toBodyFixed(body, 0, load(w.players.alice.pos))
+    for (let i = 0; i < 600; i++) stepWorld(w, {})
+    const after = toBodyFixed(body, worldTime(w), load(w.players.alice.pos))
+    expect(after.distanceTo(before)).toBeLessThan(1e-3)
+  })
+
+  it('migrates a schema 1 save: same place on the body, new fields present', () => {
+    const v1 = {
+      schema: 1, tick: 5000,
+      bodies: { asteroid: { id: 'asteroid', radius: 1000, mu: ASTEROID_PARAMS.mu, terrain: ASTEROID_PARAMS.terrain } },
+      players: { local: { id: 'local', bodyId: 'asteroid', pos: [0, 1003, 0], vel: [0, 0, 0], grounded: true, heading: [1, 0, 0] } },
+    }
+    const w = deserializeWorld(JSON.stringify(v1))
+    expect(w.schema).toBe(WORLD_SCHEMA)
+    expect(w.structures).toEqual({})
+    // The body is unrotated at the saved tick, so the saved position is still above the same ground.
+    const b = getBody(w.bodies.asteroid)
+    const p = new Vector3(5, 0, 0)
+    expect(toBodyFixed(b, worldTime(w), p).distanceTo(p)).toBeLessThan(1e-9)
   })
 })
 
@@ -91,6 +110,15 @@ describe('runner', () => {
 })
 
 describe('snapshots', () => {
+  it('extrapolate a grounded player along with the turning ground', () => {
+    const w = newWorld()
+    const snap = snapshotPlayer(w.players.bob, w.tick)
+    for (let i = 0; i < 1200; i++) stepWorld(w, {})
+    const guess = extrapolate(snap, body, w.tick)
+    const d = Math.hypot(...guess.pos.map((x, i) => x - w.players.bob.pos[i]))
+    expect(d).toBeLessThan(1e-3)
+  })
+
   it('extrapolate a coasting player exactly along its orbit', () => {
     const w = newWorld()
     const p = w.players.alice
@@ -108,5 +136,52 @@ describe('snapshots', () => {
     const w = newWorld()
     const snap = snapshotPlayer(w.players.bob, w.tick)
     expect(JSON.parse(JSON.stringify(snap))).toEqual(snap)
+  })
+})
+
+describe('commands', () => {
+  /** An ICRS direction straight overhead of alice now. */
+  function zenith(w: WorldState) {
+    const up = load(w.players.alice.pos).normalize().applyMatrix3(body.inertialToIcrs)
+    const { ra, dec } = vectorToRadec(up)
+    return { ra: ra * 180 / Math.PI, dec: dec * 180 / Math.PI }
+  }
+
+  it('deploys a telescope where the player stands and schedules exposures on it', () => {
+    const w = newWorld()
+    expect(applyCommand(w, { type: 'deploy', player: 'alice', id: 'scope1', kind: 'telescope', instrumentId: 'x' }).ok).toBe(true)
+    const s = w.structures.scope1
+    expect(s.owner).toBe('alice')
+    const z = zenith(w)
+    expect(altitudeAt(body, worldTime(w), s.site, z.ra, z.dec)).toBeGreaterThan(80)
+
+    const request = { frame: 'bias' as const, exposure: 0, ra: z.ra, dec: z.dec, rotation: 0 }
+    expect(applyCommand(w, { type: 'observe', player: 'alice', id: 'j1', structureId: 'scope1', request }).ok).toBe(true)
+    expect(applyCommand(w, { type: 'observe', player: 'alice', id: 'j1', structureId: 'scope1', request }).ok).toBe(false) // id taken
+    expect(applyCommand(w, { type: 'observe', player: 'bob', id: 'j2', structureId: 'scope1', request }).ok).toBe(false) // not bob's
+  })
+
+  it('refuses targets below the horizon and bad requests', () => {
+    const w = newWorld()
+    applyCommand(w, { type: 'deploy', player: 'alice', id: 'scope1', kind: 'telescope', instrumentId: 'x' })
+    const z = zenith(w)
+    const nadir = { ra: (z.ra + 180) % 360, dec: -z.dec }
+    const science = (ra: number, dec: number, exposure = 10) =>
+      applyCommand(w, { type: 'observe', player: 'alice', id: `j${ra}${dec}${exposure}`, structureId: 'scope1',
+        request: { frame: 'science', exposure, ra, dec, rotation: 0 } })
+    expect(science(nadir.ra, nadir.dec)).toEqual({ ok: false, error: 'target below the horizon' })
+    expect(science(z.ra, 95).ok).toBe(false)
+    expect(science(z.ra, z.dec, -1).ok).toBe(false)
+  })
+
+  it('records campaign steps and knowledge once', () => {
+    const w = newWorld()
+    stepWorld(w, {}, [
+      { type: 'complete-step', player: 'alice', campaignId: 'first-light', stepId: 'deploy' },
+      { type: 'complete-step', player: 'alice', campaignId: 'first-light', stepId: 'deploy' },
+      { type: 'learn', player: 'alice', knowledgeId: 'first-light' },
+    ])
+    expect(w.progress.alice['first-light']).toEqual(['deploy'])
+    expect(w.knowledge.alice).toEqual(['first-light'])
   })
 })
