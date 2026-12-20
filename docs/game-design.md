@@ -330,6 +330,10 @@ Taken:
 - **Multiplayer**, as a science collaboration, in phases (section 12). The
   simulation is already structured for it.
 - **Large scale**: the universe is the content.
+- **One universe per server**: everyone on a server shares the same sky,
+  the same bodies and the same truth, and works on the same measurements.
+  Different servers may hold different universes. Whether a collaboration
+  has its own asteroid or several share one is still open.
 
 Still open:
 
@@ -383,15 +387,6 @@ Cozy (failure costs only time and material) or survival (power and damage
 can end a run). **Recommendation: cozy with stakes**: no death, but real
 setbacks (a damaged detector, a lost night, a drifted orbit) that make
 planning matter.
-
-### 11.6 One universe or many?
-
-A single shared universe (everyone on the same sky, collaborations compete
-and cooperate on the same measurements) or many worlds (servers, each a
-universe). **Recommendation:** many worlds at first (co-op groups on their
-own asteroid), with a shared layer later for results, data products and
-the collaboration's publications. Whether each collaboration has its own
-asteroid or several share one is part of this decision.
 
 ## 12. Multiplayer: a science collaboration
 
