@@ -1,8 +1,9 @@
-import { useRef, useMemo, useEffect, useState, memo } from 'react'
+import { useRef, useMemo, useEffect, useState, memo, type ReactNode } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 
-import type { Body } from '../sim/body'
+import { spinAngle, toBodyFixed, type Body } from '../sim/body'
+import { game } from './game'
 import { createRootNodes, buildChunkGeometry } from './PlanetQuadtree'
 
 import './Planet.css'
@@ -24,7 +25,12 @@ const TerrainChunk = memo(function TerrainChunk({ geometry }: { geometry: THREE.
   return <mesh geometry={geometry} material={terrainMaterial} />
 })
 
-export default function ProceduralPlanet({ body }: { body: Body }) {
+/**
+ * The asteroid's surface. The group turns with the body's spin (the scene is
+ * the body's inertial frame), so its children, such as structures, are
+ * placed in body-fixed coordinates.
+ */
+export default function ProceduralPlanet({ body, children }: { body: Body, children?: ReactNode }) {
   const { camera } = useThree()
   const { radius, terrain } = body
 
@@ -40,14 +46,18 @@ export default function ProceduralPlanet({ body }: { body: Body }) {
   const prevKeysRef = useRef(new Set<string>())
   const lastUpdateTime = useRef(-Infinity)
 
+  const groupRef = useRef<THREE.Group>(null)
+  const cameraFixed = useMemo(() => new THREE.Vector3(), [])
+
   useFrame((state) => {
+    if (groupRef.current) groupRef.current.rotation.set(0, spinAngle(body, game.renderTime), 0)
     const now = state.clock.elapsedTime
     if (now - lastUpdateTime.current < LOD_UPDATE_INTERVAL) return
     lastUpdateTime.current = now
 
     const leaves: ReturnType<typeof rootNodes[number]['update']> = []
     for (const root of rootNodes) {
-      leaves.push(...root.update(camera.position, radius))
+      leaves.push(...root.update(toBodyFixed(body, game.renderTime, camera.position, cameraFixed), radius))
     }
 
     // If the set of leaf keys hasn't changed, skip the update entirely
@@ -94,10 +104,11 @@ export default function ProceduralPlanet({ body }: { body: Body }) {
   }, [])
 
   return (
-    <group>
+    <group ref={groupRef}>
       {chunks.map(({ key, geometry }) => (
         <TerrainChunk key={key} geometry={geometry} />
       ))}
+      {children}
     </group>
   )
 }

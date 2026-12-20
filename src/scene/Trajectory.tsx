@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
-import type { Body } from '../sim/body'
+import { toBodyFixed, toInertial, type Body } from '../sim/body'
 import { orbitShape, ellipsePoints, pathPoints } from '../sim/kepler'
 import type { Impact } from '../sim/predict'
 import { load } from '../sim/vec'
@@ -136,9 +136,11 @@ export default function Trajectory({ body }: { body: Body }) {
     if (d.stable >= MODE_SWITCH_DELAY) d.inOrbit = d.pending
 
     // Landing ring, smoothed so terrain noise does not make it jitter.
-    if (pred.landing) {
-      t.n.copy(pred.landing).normalize()
-      t.v.copy(pred.landing).addScaledVector(t.n, 0.3 * markerScale)
+    if (pred.landingFixed) {
+      // The touchdown point is a place on the turning ground: show it where that place is now.
+      const touchdown = toInertial(body, game.renderTime, pred.landingFixed, t.ahead)
+      t.n.copy(touchdown).normalize()
+      t.v.copy(touchdown).addScaledVector(t.n, 0.3 * markerScale)
       if (!d.hasSmoothed) {
         d.smoothed.copy(t.v)
         d.hasSmoothed = true
@@ -189,7 +191,8 @@ export default function Trajectory({ body }: { body: Body }) {
 
     const angle = Math.PI / 6
     t.ahead.copy(t.up).multiplyScalar(Math.cos(angle)).addScaledVector(t.dir, Math.sin(angle))
-    const surfacePoint = body.terrain.surfacePoint(t.ahead.x, t.ahead.y, t.ahead.z)
+    const surfacePoint = toInertial(body, game.renderTime,
+      body.terrain.surfacePoint(...toBodyFixed(body, game.renderTime, t.ahead, t.ahead).toArray()))
     t.n.copy(surfacePoint).normalize()
     t.fwd.copy(t.dir).addScaledVector(t.n, -t.dir.dot(t.n)).normalize()
     t.right.crossVectors(t.n, t.fwd).normalize()

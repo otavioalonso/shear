@@ -1,23 +1,69 @@
 import { Vector3 } from 'three'
 import type { Impact } from '../sim/predict'
 import type { Runner } from '../sim/runner'
+import type { ProductStore } from '../sim/pipeline/store'
+import { createMemoryStore } from '../sim/pipeline/store'
+import type { SkyModel } from '../sim/sky/model'
+import type { StarCatalog } from '../sim/sky/catalog'
 
 export type ViewMode = 'surface' | 'map'
 
 /**
  * Per-frame client state shared between scene components. The simulation
- * itself lives in `runner.world` (plain data); this holds only what the view
- * derives from it. Player.tsx advances the world and fills the derived
- * fields; components mounted after it read them in the same frame.
+ * itself lives in `runner.world` (plain data); this holds what the client
+ * derives from it, its local data products, and the sky once loaded.
+ * Player.tsx advances the world and fills the per-frame fields; components
+ * mounted after it read them in the same frame.
  */
 export const game = {
   runner: null as Runner | null,
   localId: 'local',
-  renderPos: new Vector3(),         // interpolated local player position
+  renderPos: new Vector3(),          // interpolated local player position (inertial)
+  renderTime: 0,                     // world seconds matching renderPos
+  sunDir: new Vector3(0, 1, 0),      // towards the Sun, inertial
+  lookDir: new Vector3(0, 0, -1),    // where the first-person camera looks, inertial
   prediction: null as Impact | null, // where the local player's coast ends, while airborne
   view: { mode: 'surface' as ViewMode },
+  catalog: null as StarCatalog | null,
+  sky: null as SkyModel | null,
+  products: createMemoryStore() as ProductStore,
 }
 
 export function localPlayer() {
   return game.runner?.world.players[game.localId] ?? null
+}
+
+// --- UI state (overlays outside the 3D canvas) -------------------------------
+
+export interface Toast { id: number, text: string, tone: 'info' | 'good' | 'bad' }
+
+export const ui = {
+  workbench: false,
+  observe: false,
+  toasts: [] as Toast[],
+  /** True while an overlay takes the keyboard and mouse. */
+  get blocking() { return ui.workbench || ui.observe },
+}
+
+const listeners = new Set<() => void>()
+let version = 0
+export function uiChanged(): void {
+  version++
+  for (const fn of listeners) fn()
+}
+export function subscribeUi(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => { listeners.delete(fn) }
+}
+export const uiVersion = () => version
+
+let toastId = 0
+export function toast(text: string, tone: Toast['tone'] = 'info'): void {
+  const t = { id: ++toastId, text, tone }
+  ui.toasts = [...ui.toasts.slice(-4), t]
+  uiChanged()
+  window.setTimeout(() => {
+    ui.toasts = ui.toasts.filter(x => x.id !== t.id)
+    uiChanged()
+  }, 6000)
 }

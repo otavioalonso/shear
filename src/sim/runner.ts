@@ -1,23 +1,28 @@
 import { SIM_DT } from './player'
-import { stepWorld, type Inputs, type WorldState } from './world'
+import { stepWorld, type Command, type CommandResult, type Inputs, type WorldState } from './world'
 import type { Vec3 } from './vec'
 
 /**
  * Drives a world from a render loop: turns wall-clock frame time into whole
- * ticks, and remembers the positions before the last tick so the view can
- * interpolate between ticks (smooth at any refresh rate).
+ * ticks (times a warp factor, single player only), applies queued commands
+ * at the next tick, and remembers the positions before the last tick so the
+ * view can interpolate between ticks (smooth at any refresh rate).
  */
 export interface Runner {
   world: WorldState
   accumulator: number
   prevPos: Record<string, Vec3>
+  /** Game seconds per real second. Multiplayer facilities keep this at 1 (or their own clock). */
+  warp: number
+  /** Commands waiting for the next tick, with a callback for each result. */
+  pending: { command: Command, done?: (r: CommandResult) => void }[]
 }
 
-const MAX_FRAME = 0.25   // s; longer frames (tab in background) are not caught up
-const MAX_TICKS = 60     // per frame, so a slow machine cannot spiral
+const MAX_FRAME = 0.25   // s of real time; longer frames (tab in background) are not caught up
+const MAX_TICKS = 2000   // per frame, so a slow machine cannot spiral
 
 export function createRunner(world: WorldState): Runner {
-  const runner: Runner = { world, accumulator: 0, prevPos: {} }
+  const runner: Runner = { world, accumulator: 0, prevPos: {}, warp: 1, pending: [] }
   snapshotPositions(runner)
   return runner
 }
@@ -28,17 +33,24 @@ function snapshotPositions(runner: Runner): void {
   }
 }
 
+/** Queue a command for the next tick. */
+export function submit(runner: Runner, command: Command, done?: (r: CommandResult) => void): void {
+  runner.pending.push({ command, done })
+}
+
 /**
- * Run as many ticks as `frameDt` seconds cover. `inputsFor(tick)` supplies
- * the inputs for each tick. Returns the interpolation factor in [0, 1)
- * between prevPos and the current positions.
+ * Run as many ticks as `frameDt` seconds (times the warp) cover.
+ * `inputsFor(tick)` supplies the inputs for each tick. Returns the
+ * interpolation factor in [0, 1) between prevPos and the current positions.
  */
 export function advance(runner: Runner, frameDt: number, inputsFor: (tick: number) => Inputs): number {
-  runner.accumulator += Math.min(frameDt, MAX_FRAME)
+  runner.accumulator += Math.min(frameDt, MAX_FRAME) * runner.warp
   let n = 0
   while (runner.accumulator >= SIM_DT && n < MAX_TICKS) {
     snapshotPositions(runner)
-    stepWorld(runner.world, inputsFor(runner.world.tick))
+    const queued = runner.pending.splice(0)
+    const results = stepWorld(runner.world, inputsFor(runner.world.tick), queued.map(q => q.command))
+    queued.forEach((q, i) => q.done?.(results[i]))
     runner.accumulator -= SIM_DT
     n++
   }
@@ -52,4 +64,9 @@ export function displayPos(runner: Runner, id: string, alpha: number, target: Ve
   const q = runner.prevPos[id] ?? p.pos
   for (let i = 0; i < 3; i++) target[i] = q[i] + (p.pos[i] - q[i]) * alpha
   return target
+}
+
+/** World time (s) matching displayPos for the same alpha. */
+export function displayTime(runner: Runner, alpha: number): number {
+  return (runner.world.tick - 1 + alpha) * SIM_DT
 }

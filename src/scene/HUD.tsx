@@ -13,13 +13,17 @@ const fTime: Formatter = (v) => {
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(sec).padStart(2, '0')}`
 }
 const fNum: Formatter = (v) => v == null ? '–' : v.toFixed(3)
+const fSun: Formatter = (v) => v == null ? '–' : `${v >= 0 ? '↑' : '↓'} ${Math.abs(v).toFixed(0)}°`
+const fWarp: Formatter = (v) => v == null ? '–' : `×${v}`
 const fSpeed: Formatter = (v) => v == null ? '–' : v.toFixed(1) + ' m/s'
 const fLat: Formatter = (v) => v == null ? '–' : (v >= 0 ? 'N ' : 'S ') + Math.abs(v).toFixed(2) + '°'
 const fLon: Formatter = (v) => v == null ? '–' : (v >= 0 ? 'E ' : 'W ') + Math.abs(v).toFixed(2) + '°'
 
 type Field = [key: string, label: string, format: Formatter]
 
-const NAV_FIELDS: Field[] = [['lat', 'LAT', fLat], ['lon', 'LON', fLon], ['speed', 'SPD', fSpeed]]
+const NAV_FIELDS: Field[] = [
+  ['lat', 'LAT', fLat], ['lon', 'LON', fLon], ['speed', 'SPD', fSpeed], ['sun', 'SUN', fSun], ['warp', 'TIME', fWarp],
+]
 const ORBIT_FIELDS: Field[] = [
   ['alt', 'ALT', fDist], ['verticalSpeed', 'V/S', fSpeed],
   ['inc', 'INC', fDeg], ['lan', 'LAN', fDeg],
@@ -61,7 +65,7 @@ const HUD = forwardRef<HudHandle>(function HUD(_, ref) {
       <div className="hud-panel hud-coords">
         <div className="hud-title">NAVIGATION</div>
         <div className="hud-grid"><Fields fields={NAV_FIELDS} refs={valueRefs} /></div>
-        <div className="hud-hint">[M] map</div>
+        <div className="hud-hint">[T] camera · [O] observe · [B] workbench · [M] map · [ ] time</div>
       </div>
       <div ref={orbitBlockRef} className="hud-panel hud-orbit" style={{ display: 'none' }}>
         <div className="hud-title">ORBITAL TELEMETRY</div>
