@@ -532,47 +532,53 @@ Remaining requirements on the code:
 
 Done so far:
 
-- TypeScript throughout; the simulation in `src/sim/` is plain data and
-  pure functions, unit-tested (50 tests), with no browser dependencies.
-- World state, ticks, inputs, save files with schema versions
-  (`src/sim/world.ts`); a client runner with interpolation
-  (`src/sim/runner.ts`); snapshots and orbit extrapolation
-  (`src/sim/snapshot.ts`); data products (`src/sim/products.ts`).
-- The browser autosaves the world locally (add `?fresh` to the URL to start
-  over).
+- TypeScript throughout. The simulation (`src/sim/`) is plain data and
+  pure functions with no browser dependencies; content (`src/content/`)
+  registers itself one file per item. About 95 tests, including contract
+  tests every new stage, instrument and campaign must pass.
+- World state, ticks, inputs and commands, save files with schema versions
+  and migrations; a client runner with interpolation and single-player time
+  warp; snapshots with orbit extrapolation; content-addressed data products
+  with provenance and QA.
+- Astronomy: celestial frames, the asteroid's heliocentric orbit and spin,
+  the Sun from the orbit. Physics in the asteroid's inertial frame, so the
+  ground turns under the stars.
+- The sky: real stars to V = 8 (HYG), simulated fainter stars to V = 15
+  behind one `SkyModel` interface; image synthesis from photons to ADU.
+- The First Light slice (section 14), playable in the browser.
 
-Next:
+Next: see `docs/workstreams.md` for the parallel workstreams, their files and
+acceptance criteria.
 
-- `src/sim/` grows: sky model (catalogs, ephemerides), optics and detector
-  models, image synthesis (GPU), heliocentric orbit and asteroid rotation
-  (a rotating frame for walking), resources and inventory, structures.
-- **Pipeline stages run in Web Workers**, on images small enough for a
-  browser (a few megapixels per frame, thousands of galaxies), with data
-  products stored in IndexedDB.
-- **Time warp** is straightforward for coasting (Kepler) and needs care for
-  everything else (observations integrate over time; power and thermal
-  budgets need event-based updates).
-- The **sky background must become black** (no atmosphere) once real stars
-  and the Sun are in.
-- A `SkyModel` interface (section 8) before any image synthesis, so the
-  switch to real catalogs touches one module.
+## 14. First milestone: "First Light" (playable)
 
-## 14. First milestone: "First Light"
+What exists:
 
-A playable slice that tests the central premise (the view and the data are
-the same thing):
+1. A black sky with the real catalog's stars (correct positions, magnitudes,
+   blackbody colours), eye adaptation (about V = 6.5 at night, V = 3 with
+   sunlit ground in view), the Sun as the only light, day and night from the
+   asteroid's 4-hour rotation.
+2. A camera (25 mm f/2, 1024² CCD, 7° field) deployed as a structure (T),
+   observing through validated commands (O): bias, flat, dark and science
+   frames, with a horizon limit and a 30° Sun-avoidance limit.
+3. Raw frames synthesised physically: Airy PSF with aberrations and jitter,
+   zodiacal background, vignetting and pixel response, dark current and hot
+   pixels, cosmic-ray tracks, Poisson noise, saturation with bleeding, read
+   noise, bias pattern, 16-bit ADC; the mount's reported pointing is off by
+   a few tenths of a degree.
+4. A workbench (B) with five stages: master bias, master flat, detrending
+   with cosmic-ray rejection, source extraction (matched filter, fake-star
+   completeness, false detections from the negative image), and astrometric
+   and photometric calibration against the known stars.
+5. The First Light campaign: eight steps checked against the world and the
+   player's products, granting the first knowledge.
 
-1. Black sky with real bright stars (a few thousand, correct positions,
-   magnitudes and colours), the Sun as the light source, asteroid rotation
-   giving day and night.
-2. A small telescope as a placeable object, with aperture, focal length and
-   detector parameters.
-3. An exposure button: a physically synthesised raw image (Airy PSF,
-   pixelisation, Poisson and read noise, bias, flat pattern, cosmic rays).
-4. A first workbench: detrending, then source extraction with completeness
-   measured by injected fakes.
-5. Match detections to the known bright stars; a calibrated catalog is the
-   first piece of knowledge.
+Measured in the end-to-end test: read noise and vignetting recovered to a
+few per cent, about 4,400 sources with no false detections in a 10 s frame,
+64 known stars matched, the mount's 0.47° pointing error found to a fraction
+of a pixel, and the photometric zero point within 0.1 mag of what the optics
+predict.
 
-Then: resources and fabrication, so the telescope is something you build
-rather than something you are given.
+Next for this slice: resources and fabrication, so the camera is something
+you build rather than something you are given; products that survive a
+reload; image synthesis off the main thread.
