@@ -3,6 +3,9 @@
 A game about being born on an asteroid, building up instruments, and working
 all the way from raw images to a measurement of dark energy.
 
+The game design (core loops, progression, how the analysis becomes
+gameplay, open decisions) is drafted in [docs/game-design.md](docs/game-design.md).
+
 The current prototype is the asteroid itself: a procedural body you can walk
 on, jetpack off and put into orbit, with live orbital telemetry.
 
