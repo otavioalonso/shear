@@ -329,6 +329,8 @@ Taken:
 - **Campaigns run in parallel** on a knowledge graph (section 6).
 - **Multiplayer**, as a science collaboration, in phases (section 12). The
   simulation is already structured for it.
+- **Peer-to-peer real-time play, with a player-run facility** that keeps
+  the persistent state and is the in-game supercomputer (section 12).
 - **Large scale**: the universe is the content.
 - **One universe per server**: everyone on a server shares the same sky,
   the same bodies and the same truth, and works on the same measurements.
@@ -367,10 +369,10 @@ current mesh is built for 1 km).
 ### 11.3 Time in a shared world
 
 Time warp cannot be per player when players share a world. **Recommendation:**
-single-player keeps free warp; shared worlds run a clock that is always
+single-player keeps free warp; a shared facility runs a clock that is always
 accelerated (for example one asteroid rotation in tens of real minutes), and
-long observations are queued jobs that finish in that clock's time, the way
-real observatories schedule. Parallel campaigns are what keep players busy
+long observations are jobs that finish in that clock's time, the way real
+observatories schedule them. Parallel campaigns are what keep players busy
 while a parallax baseline accumulates.
 
 ### 11.4 How hard is the science?
@@ -388,6 +390,30 @@ can end a run). **Recommendation: cozy with stakes**: no death, but real
 setbacks (a damaged detector, a lost night, a drifted orbit) that make
 planning matter.
 
+### 11.6 What works while the facility is offline?
+
+Options: nothing persistent (players can still meet and explore, but mining,
+building and results wait); or local-first (players keep playing, their
+transactions queue, and the facility accepts or rejects them when it
+returns). **Recommendation:** start with the first, since it is simple and
+cannot duplicate items; move to local-first with deterministic resource
+deposits (the facility can check that a rock really held what a player
+says they mined) once the transaction model is proven.
+
+### 11.7 How do players reach a player-run facility?
+
+Home connections usually cannot accept incoming connections. Options: port
+forwarding (like Minecraft servers), a tunnelling service, or a cheap rented
+machine. **Recommendation:** support all three, and document the tunnel as
+the default for non-technical hosts.
+
+### 11.8 Real facility names
+
+Naming facilities after real machines (Perlmutter, Frontier, Aurora) is a
+nice homage, but could read as endorsement by their operators.
+**Recommendation:** operators name their own facility; ship with fictional
+defaults, and use real names only with permission.
+
 ## 12. Multiplayer: a science collaboration
 
 Real cosmology is done by collaborations of hundreds of people (DES has about
@@ -402,41 +428,75 @@ Real cosmology is done by collaborations of hundreds of people (DES has about
 | Loot and achievements | data products others use and cite; authorship on results |
 | Quest review | internal review: other players reproduce a result (same product id) before it is accepted |
 
-### Network architecture
+### Architecture: peer-to-peer play, a player-run facility
 
-- **Server-authoritative**, with client-side prediction. Clients send inputs
-  per tick; the server steps the world and sends snapshots; clients
-  reconcile. Not lockstep: JavaScript's transcendental functions may differ
-  in the last bit between engines, and the server's word is final anyway.
-- **The simulation is shared code**, the same TypeScript on client and
-  server (`src/sim/`, no browser or rendering dependencies).
-- **State is plain data** (`WorldState` in `src/sim/world.ts`): JSON-ready,
-  versioned with a schema number and migrations, the same object for a save
-  file, a server and a test.
-- **Ticks and inputs**: the world advances only by `stepWorld(world,
-  inputs)` at a fixed 120 Hz tick; inputs are sanitised
-  (`sanitizeInput`) because they come from untrusted machines. Same world
-  and inputs give bit-identical results on one engine (tested).
-- **Orbits are cheap to send**: a coasting player's future is fully
-  determined by one state vector, so other clients extrapolate it exactly
-  (`src/sim/snapshot.ts`); snapshots are needed only when someone thrusts or
-  lands.
-- **Data products** are content-addressed with provenance, so they can be
-  shared, deduplicated, cited and verified. A server should recompute ids
-  with SHA-256 (the client hash is fast but not cryptographic).
-- **Heavy compute** (image simulations, mock covariances, samplers) runs in
-  workers on the client or as server jobs, and its outputs are data
-  products like any other.
+**Decision:** real-time play is peer-to-peer. One player can start a
+**facility**: a long-running process that keeps the persistent state and is,
+inside the game, the collaboration's computing centre (a supercomputer like
+NERSC's Perlmutter, named after Saul Perlmutter, who shared the Nobel prize
+for discovering the accelerating expansion). One facility is one server,
+and so one universe.
+
+The facility is diegetic. Its real hardware is the in-game supercomputer: a
+stronger host machine means more compute for the collaboration. Players
+apply for **allocations**, submit jobs to its **queue**, and store data
+products on it, as real collaborations do at computing centres.
+
+Who is authoritative for what:
+
+| State | Authority | How it travels |
+| --- | --- | --- |
+| A player's own movement | that player's client (`stepWorld` on their machine) | peer-to-peer (WebRTC data channels), snapshots only on thrust or landing; coasting players are extrapolated exactly (`src/sim/snapshot.ts`) |
+| Things two players touch at once (carrying, docking, shared machines) | the facility, or the player who owns the object | through the facility |
+| Inventories, structures, resource deposits, claims | the facility | transactions to the facility, which applies or rejects them |
+| Knowledge, campaign progress, accepted results | the facility | as above |
+| The world clock | the facility | clients sync to it; world time is a formula of real time, so bodies' rotation and orbits need no messages |
+| Data products | content-addressed, so nobody needs to be trusted for integrity | stored on the facility, cached by clients, shared peer-to-peer |
+| Static universe data (catalogs, terrain seeds) | none: it is data | CDN or object storage, mirrored by the facility |
+
+The facility also does the plumbing peer-to-peer needs, so nothing else has
+to be hosted:
+
+- **Signalling and directory**: who is online, where, and which peers to
+  connect to. Peers connect only to players nearby (interest management),
+  because a full mesh of browser connections stops scaling at around ten
+  peers.
+- **Relay fallback**: about one connection in ten cannot go peer-to-peer
+  through home routers and firewalls; the facility relays those (over its
+  WebSocket or a TURN service it runs).
+- **Validation**: it runs the same `src/sim` code, so it can check that
+  reported movement is physically possible (speeds, propellant) and reject
+  impossible transactions. Science results are validated by reproduction:
+  other players recomputing the same product id.
+
+One codebase, three places to run the facility:
+
+1. **In the browser** (a worker) for single player. Single player is just a
+   private facility.
+2. **On a player's own computer** (Node), like a Minecraft server.
+3. **On a rented machine or a real cluster**, for big communities.
+
+The world is plain, versioned data (`src/sim/world.ts`), so a facility can
+be backed up, moved to another host, or handed to another player.
+
+Remaining requirements on the code:
+
+- **Cross-browser determinism** for anything verified by reproduction:
+  pipeline stages that produce data products run in WebAssembly (bit-exact
+  across engines), or round their outputs before hashing.
+- **SHA-256** ids on the facility; the client hash is fast but not
+  cryptographic.
+- **Transport and storage behind interfaces**, so in-browser, Node and
+  hosted facilities share everything else.
 
 ### Phases
 
-1. **Single player** until the "First Light" slice is fun. (Saves already
-   use the multiplayer world format.)
-2. **Co-op, 2–4 players on one asteroid**: a small authoritative server
-   (Node, running `src/sim`), WebSocket transport, shared world, shared
-   data products.
-3. **Persistent shared universe**: accounts, persistence, collaborations,
-   moderation, a results and publications layer.
+1. **Single player** until the "First Light" slice is fun, with the
+   facility already a separate module running in the browser.
+2. **Co-op**: 2–4 players peer-to-peer, one of them hosting the facility.
+3. **Persistent shared universe**: always-on facilities run by the
+   community, accounts, collaborations, allocations and queues, a results and
+   publications layer.
 
 ## 13. What this means for the code
 
