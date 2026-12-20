@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { orbitShape } from './kepler.js'
+import type { Body } from './body'
+import { orbitShape } from './kepler'
 
 const DEG = 180 / Math.PI
 
@@ -9,7 +10,7 @@ const DEG = 180 / Math.PI
  * rotation about +Y, i.e. from +X towards -Z. Prograde orbits therefore have
  * angular momentum along +Y and inclination below 90°.
  */
-export function latLon(pos) {
+export function latLon(pos: Vector3): { lat: number, lon: number } {
   const r = pos.length()
   const lat = Math.asin(Math.max(-1, Math.min(1, pos.y / r))) * DEG
   const lon = Math.atan2(-pos.z, pos.x) * DEG
@@ -30,14 +31,26 @@ const _tmp = new Vector3()
  * is Infinity on an escape trajectory. Angles are null when undefined:
  * inc/lan/arl for near-vertical motion, lan/arl for near-equatorial orbits.
  */
-export function orbitalElements(pos, vel, body) {
+export interface OrbitalElements {
+  speed: number
+  verticalSpeed: number
+  ecc: number
+  period: number | null
+  apo: number
+  per: number
+  inc: number | null
+  lan: number | null
+  arl: number | null
+}
+
+export function orbitalElements(pos: Vector3, vel: Vector3, body: Body): OrbitalElements {
   const R = body.radius
   const r = pos.length()
   const v = vel.length()
   _rHat.copy(pos).divideScalar(r)
 
   const shape = orbitShape(pos, vel, body.mu)
-  const out = {
+  const out: OrbitalElements = {
     speed: v,
     verticalSpeed: vel.dot(_rHat),
     ecc: shape.e,

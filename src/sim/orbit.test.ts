@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
-import { ASTEROID } from './asteroid.js'
-import { latLon, orbitalElements } from './orbit.js'
+import { ASTEROID } from './asteroid'
+import { latLon, orbitalElements } from './orbit'
 
 const mu = ASTEROID.mu
 const R = ASTEROID.radius
@@ -38,7 +38,7 @@ describe('orbitalElements', () => {
   it('circular orbit has the Kepler period', () => {
     const el = orbitalElements(new Vector3(r, 0, 0), new Vector3(0, 0, -vc), ASTEROID)
     expect(el.ecc).toBeLessThan(1e-9)
-    expect(el.period).toBeCloseTo(2 * Math.PI * Math.sqrt(r ** 3 / mu), 6)
+    expect(el.period!).toBeCloseTo(2 * Math.PI * Math.sqrt(r ** 3 / mu), 6)
   })
 
   it('vertical hop: plane angles undefined, apex from energy, periapsis at the centre', () => {

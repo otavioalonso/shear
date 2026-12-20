@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
-import { propagate, orbitShape, ellipsePoints, pathPoints } from './kepler.js'
+import { propagate, orbitShape, ellipsePoints, pathPoints } from './kepler'
 
 const mu = 4.775e6
 
 /** Reference: small-step leapfrog integration of the same two-body problem. */
-function integrate(pos, vel, T, dt = 1e-3) {
+function integrate(pos: Vector3, vel: Vector3, T: number, dt = 1e-3) {
   const p = pos.clone(), v = vel.clone(), a = new Vector3()
-  const acc = (x) => a.copy(x).multiplyScalar(-mu / x.length() ** 3)
+  const acc = (x: Vector3) => a.copy(x).multiplyScalar(-mu / x.length() ** 3)
   const n = Math.round(T / dt)
   for (let i = 0; i < n; i++) {
     v.addScaledVector(acc(p), dt / 2)
@@ -17,7 +17,7 @@ function integrate(pos, vel, T, dt = 1e-3) {
   return { p, v }
 }
 
-const cases = {
+const cases: Record<string, [Vector3, Vector3]> = {
   circular: [new Vector3(1300, 0, 0), new Vector3(0, 0, -Math.sqrt(mu / 1300))],
   elliptic: [new Vector3(1100, 200, -50), new Vector3(10, 30, -60)],
   hyperbolic: [new Vector3(1050, 0, 0), new Vector3(20, 30, -110)],
@@ -49,7 +49,7 @@ describe('propagate', () => {
     const [p0, v0] = cases.elliptic
     const { period } = orbitShape(p0, v0, mu)
     const p = p0.clone(), v = v0.clone()
-    propagate(p, v, mu, period)
+    propagate(p, v, mu, period!)
     expect(p.distanceTo(p0)).toBeLessThan(1e-6 * p0.length())
   })
 
@@ -64,11 +64,11 @@ describe('propagate', () => {
 
 describe('orbitShape', () => {
   it('circular orbit: e = 0, rp = ra = r, period 2π sqrt(r³/mu)', () => {
-    const s = orbitShape(...cases.circular, mu)
+    const s = orbitShape(cases.circular[0], cases.circular[1], mu)
     expect(s.e).toBeLessThan(1e-12)
     expect(s.rp).toBeCloseTo(1300, 6)
     expect(s.ra).toBeCloseTo(1300, 6)
-    expect(s.period).toBeCloseTo(2 * Math.PI * Math.sqrt(1300 ** 3 / mu), 6)
+    expect(s.period!).toBeCloseTo(2 * Math.PI * Math.sqrt(1300 ** 3 / mu), 6)
   })
 
   it('radial hop: e = 1, rp = 0, apex from energy', () => {

@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
-import { createTerrain } from './terrain.js'
-import { seedRandom } from './random.js'
+import { createTerrain } from './terrain'
+import { seedRandom } from './random'
 
-const terrain = createTerrain({ radius: 1000, seed: 'test' })
+const params = { seed: 'test', roughness: 8, octaves: 6, lacunarity: 2, gain: 0.5 }
+const terrain = createTerrain(1000, params)
 
 describe('terrain', () => {
   const rand = seedRandom('dirs')
@@ -11,7 +12,7 @@ describe('terrain', () => {
     new Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize())
 
   it('is deterministic for a seed and bounded by maxHeight', () => {
-    const again = createTerrain({ radius: 1000, seed: 'test' })
+    const again = createTerrain(1000, { ...params })
     for (const d of dirs) {
       const r = terrain.radiusAt(d.x, d.y, d.z)
       expect(again.radiusAt(d.x, d.y, d.z)).toBe(r)

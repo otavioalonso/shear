@@ -10,13 +10,13 @@ import { Vector3 } from 'three'
  */
 
 /** Stumpff functions C(z) and S(z), with series near z = 0. */
-export function stumpffC(z) {
+export function stumpffC(z: number): number {
   if (z > 1e-6) return (1 - Math.cos(Math.sqrt(z))) / z
   if (z < -1e-6) return (Math.cosh(Math.sqrt(-z)) - 1) / -z
   return 1 / 2 - z / 24 + z * z / 720
 }
 
-export function stumpffS(z) {
+export function stumpffS(z: number): number {
   if (z > 1e-6) {
     const s = Math.sqrt(z)
     return (s - Math.sin(s)) / (s * s * s)
@@ -33,7 +33,9 @@ export function stumpffS(z) {
  * universal-variable formulation with Lagrange f and g coefficients.
  * Writes into outPos/outVel (which may be pos/vel themselves).
  */
-export function propagate(pos, vel, mu, dt, outPos = pos, outVel = vel) {
+export function propagate(
+  pos: Vector3, vel: Vector3, mu: number, dt: number, outPos: Vector3 = pos, outVel: Vector3 = vel,
+): Vector3 {
   const r0 = pos.length()
   const v0sq = vel.lengthSq()
   const sqrtMu = Math.sqrt(mu)
@@ -41,7 +43,7 @@ export function propagate(pos, vel, mu, dt, outPos = pos, outVel = vel) {
   const alpha = 2 / r0 - v0sq / mu  // 1 / a
 
   // Initial guess (Vallado, Algorithm 8).
-  let chi
+  let chi: number
   if (alpha > 1e-9) {
     chi = sqrtMu * dt * alpha
   } else if (alpha < -1e-9) {
@@ -99,7 +101,20 @@ export function propagate(pos, vel, mu, dt, outPos = pos, outVel = vel) {
  * unbound), energy, and the vectors h (angular momentum) and eVec
  * (eccentricity, pointing at periapsis).
  */
-export function orbitShape(pos, vel, mu) {
+export interface OrbitShape {
+  h: Vector3
+  eVec: Vector3
+  e: number
+  p: number
+  a: number
+  rp: number
+  ra: number
+  energy: number
+  period: number | null
+  bound: boolean
+}
+
+export function orbitShape(pos: Vector3, vel: Vector3, mu: number): OrbitShape {
   const r = pos.length()
   const v2 = vel.lengthSq()
   const h = new Vector3().crossVectors(pos, vel)
@@ -124,14 +139,14 @@ export function orbitShape(pos, vel, mu) {
  * eccentric anomaly so spacing is even along the curve. Writes xyz triples
  * into out and returns the number of points written (n + 1, closed loop).
  */
-export function ellipsePoints(pos, vel, mu, out, n = 256) {
+export function ellipsePoints(pos: Vector3, vel: Vector3, mu: number, out: Float32Array, n = 256): number {
   const shape = orbitShape(pos, vel, mu)
   if (!shape.bound) return 0
   const { a, e, h } = shape
   // Perifocal basis: P towards periapsis, Q 90° ahead in the direction of motion.
   const P = e > 1e-9 ? shape.eVec.clone().divideScalar(e) : pos.clone().normalize()
   const hLen = h.length()
-  let Q
+  let Q: Vector3
   if (hLen > 1e-9 * pos.length() * vel.length()) {
     Q = new Vector3().crossVectors(h, P).divideScalar(hLen)
   } else {
@@ -155,7 +170,9 @@ export function ellipsePoints(pos, vel, mu, out, n = 256) {
  * Points along the path from (pos, vel) for `duration` seconds, evenly
  * spaced in time. Returns the number of points written.
  */
-export function pathPoints(pos, vel, mu, duration, out, n = 256) {
+export function pathPoints(
+  pos: Vector3, vel: Vector3, mu: number, duration: number, out: Float32Array, n = 256,
+): number {
   const count = Math.min(n + 1, Math.floor(out.length / 3))
   const p = pos.clone()
   const v = vel.clone()

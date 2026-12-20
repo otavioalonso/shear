@@ -1,34 +1,31 @@
-import { useRef, useEffect, useMemo } from 'react'
+import { useRef, useEffect, useMemo, type RefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 
-import { player } from '../World'
-import { ASTEROID } from '../sim/asteroid.js'
-import {
-  PLAYER_PARAMS, createPlayerState, createStepper, advancePlayer, stepPlayer,
-} from '../sim/player.js'
-import { findImpact } from '../sim/predict.js'
-import { latLon, orbitalElements } from '../sim/orbit.js'
-import { game } from './game.js'
+import { PLAYER_PARAMS, defaultHeading, type PlayerInput } from '../sim/player'
+import { findImpact } from '../sim/predict'
+import { latLon, orbitalElements } from '../sim/orbit'
+import { advance, displayPos, type Runner } from '../sim/runner'
+import { bodyOf } from '../sim/world'
+import { load, store, type Vec3 } from '../sim/vec'
+import { game } from './game'
+import { saveWorld } from './save'
+import type { HudHandle, HudStats } from './HUD'
 
 const mouseSensitivity = 0.002
 const keyLookSpeed = 1.5
+const PREDICT_HORIZON = 3600 // s; impacts further ahead are not searched for
+const AUTOSAVE_INTERVAL = 10_000 // ms
 
-const KEY_MAP = {
+const KEY_MAP: Record<string, string> = {
   KeyW: 'forward', KeyS: 'backward', KeyA: 'left', KeyD: 'right', Space: 'up',
   ArrowUp: 'lookUp', ArrowDown: 'lookDown', ArrowLeft: 'lookLeft', ArrowRight: 'lookRight',
 }
 
-function initialHeading(up) {
-  const heading = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), up)
-  if (heading.lengthSq() < 1e-6) heading.crossVectors(new THREE.Vector3(1, 0, 0), up)
-  return heading.normalize()
-}
-
 function useJetpackAudio() {
-  const audio = useRef(null)
+  const audio = useRef<{ ctx: AudioContext, gainNode: GainNode, playing: boolean } | null>(null)
   useEffect(() => {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)()
+    const ctx = new AudioContext()
     const bufferSize = 4096
     const brownNode = ctx.createScriptProcessor(bufferSize, 1, 1)
     let lastOut = 0
@@ -52,7 +49,7 @@ function useJetpackAudio() {
     }
   }, [])
 
-  return (on) => {
+  return (on: boolean) => {
     const a = audio.current
     if (!a || a.playing === on) return
     const { ctx, gainNode } = a
@@ -67,37 +64,39 @@ function useJetpackAudio() {
   }
 }
 
-const PREDICT_HORIZON = 3600 // s; impacts further ahead are not searched for
-
-export default function Player({ hudRef }) {
+/**
+ * The local player's client: reads keyboard and mouse into a PlayerInput,
+ * advances the world at its fixed tick, drives the first-person camera,
+ * predicts the end of the current coast and updates the HUD.
+ *
+ * The look direction (heading and pitch) belongs to the client; the heading
+ * is sent with every input, the pitch never leaves the client.
+ */
+export default function Player({ runner, hudRef }: { runner: Runner, hudRef: RefObject<HudHandle | null> }) {
   const { camera, gl } = useThree()
   const params = PLAYER_PARAMS
+  const localId = game.localId
 
-  const keys = useRef({})
+  const keys = useRef<Record<string, boolean>>({})
   const yawDelta = useRef(0)
   const pitchDelta = useRef(0)
   const pitch = useRef(0)
-
-  const stepper = useRef(null)
-  const heading = useRef(null)
-  if (stepper.current === null) {
-    const spawnDir = new THREE.Vector3(player.position.x, player.position.y, player.position.z)
-    stepper.current = createStepper(createPlayerState(ASTEROID, spawnDir, params))
-    heading.current = initialHeading(stepper.current.state.pos.clone().normalize())
+  const heading = useRef<THREE.Vector3 | null>(null)
+  if (heading.current === null) {
+    heading.current = load(runner.world.players[localId].heading)
   }
-  game.stepper = stepper.current
 
   const setJetpackSound = useJetpackAudio()
 
   // Input
   useEffect(() => {
     const dom = gl.domElement
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       const action = KEY_MAP[e.code]
       if (action) keys.current[action] = e.type === 'keydown'
     }
     const onBlur = () => { keys.current = {} }
-    const onMouseMove = (e) => {
+    const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement !== dom) return
       yawDelta.current -= (e.movementX || 0) * mouseSensitivity
       pitchDelta.current -= (e.movementY || 0) * mouseSensitivity
@@ -119,26 +118,44 @@ export default function Player({ hudRef }) {
     }
   }, [gl.domElement])
 
+  // Autosave, and save when the page is hidden or closed.
+  useEffect(() => {
+    const save = () => saveWorld(runner.world)
+    const timer = window.setInterval(save, AUTOSAVE_INTERVAL)
+    const onHide = () => { if (document.visibilityState === 'hidden') save() }
+    window.addEventListener('pagehide', save)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pagehide', save)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [runner])
+
   const tmp = useMemo(() => ({
     up: new THREE.Vector3(),
     lookDir: new THREE.Vector3(),
     target: new THREE.Vector3(),
     quat: new THREE.Quaternion(),
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    display: [0, 0, 0] as Vec3,
   }), [])
 
-  const input = useMemo(() => ({ forward: 0, right: 0, jet: false, heading: null }), [])
+  const input = useMemo<PlayerInput>(() => ({ forward: 0, right: 0, jet: false, heading: [0, 0, 0] }), [])
 
   useFrame((_, delta) => {
     const k = keys.current
-    const s = stepper.current
     const t = tmp
     const surfaceView = game.view.mode === 'surface'
+    const me = runner.world.players[localId]
+    const body = bodyOf(runner.world, me.bodyId)
 
     // --- Look: yaw turns the heading about local up, pitch tilts the camera ---
-    t.up.copy(s.state.pos).normalize()
-    const h = heading.current
+    load(me.pos, t.up).normalize()
+    const h = heading.current!
     h.addScaledVector(t.up, -h.dot(t.up))
-    if (h.lengthSq() < 1e-6) h.copy(initialHeading(t.up))
+    if (h.lengthSq() < 1e-6) defaultHeading(t.up, h)
     h.normalize()
 
     let yaw = yawDelta.current
@@ -154,20 +171,16 @@ export default function Player({ hudRef }) {
     if (yaw !== 0) h.applyQuaternion(t.quat.setFromAxisAngle(t.up, yaw)).normalize()
     pitch.current = THREE.MathUtils.clamp(pitch.current + pitchAmount, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01)
 
-    // --- Physics at a fixed step, independent of frame rate ---
+    // --- Advance the world at its fixed tick ---
     input.forward = (k.forward ? 1 : 0) - (k.backward ? 1 : 0)
     input.right = (k.right ? 1 : 0) - (k.left ? 1 : 0)
     input.jet = !!k.up
-    input.heading = h
-    const alpha = advancePlayer(s, delta, (state) => stepPlayer(state, input, ASTEROID, undefined, params))
+    store(h, input.heading)
+    const alpha = advance(runner, delta, () => ({ [localId]: input }))
     setJetpackSound(input.jet)
 
-    const state = s.state
-    const renderPos = game.renderPos.lerpVectors(s.prev.pos, state.pos, alpha)
+    const renderPos = load(displayPos(runner, localId, alpha, t.display), game.renderPos)
     t.up.copy(renderPos).normalize()
-    player.position.x = renderPos.x
-    player.position.y = renderPos.y
-    player.position.z = renderPos.z
 
     // --- First-person camera ---
     if (surfaceView) {
@@ -178,22 +191,21 @@ export default function Player({ hudRef }) {
     }
 
     // --- Where does the current coast end? ---
-    game.prediction = state.grounded ? null : findImpact(state.pos, state.vel, ASTEROID, {
+    load(me.pos, t.pos)
+    load(me.vel, t.vel)
+    game.prediction = me.grounded ? null : findImpact(t.pos, t.vel, body, {
       contactRadius: params.radius,
       maxTime: PREDICT_HORIZON,
     })
 
     // --- HUD ---
-    if (hudRef?.current) {
+    if (hudRef.current) {
       const { lat, lon } = latLon(renderPos)
-      const stats = {
-        lat, lon, speed: state.vel.length(), isGrounded: state.grounded, mode: game.view.mode,
-      }
-      if (!state.grounded) {
-        const surfaceR = ASTEROID.terrain.radiusAt(state.pos.x, state.pos.y, state.pos.z)
+      const stats: HudStats = { lat, lon, speed: t.vel.length(), isGrounded: me.grounded }
+      if (!me.grounded) {
         const impact = game.prediction?.reason === 'impact' ? game.prediction.time : null
-        Object.assign(stats, orbitalElements(state.pos, state.vel, ASTEROID), {
-          alt: state.pos.length() - surfaceR - params.radius,
+        Object.assign(stats, orbitalElements(t.pos, t.vel, body), {
+          alt: t.pos.length() - body.terrain.radiusAt(t.pos.x, t.pos.y, t.pos.z) - params.radius,
           impact,
         })
         // A period only means something if the orbit completes.

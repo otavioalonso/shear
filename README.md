@@ -13,8 +13,9 @@ on, jetpack off and put into orbit, with live orbital telemetry.
 
 ```bash
 npm install
-npm run dev      # development server
-npm test         # simulation unit tests
+npm run dev        # development server; add ?fresh to the URL to ignore the local save
+npm test           # simulation unit tests
+npm run typecheck
 npm run lint
 npm run build
 ```
@@ -29,25 +30,39 @@ npm run build
 | Space | jetpack |
 | M | toggle the map view (drag to rotate, scroll to zoom) |
 
+The world autosaves in the browser every 10 seconds and when the page is
+closed.
+
 ## Layout
 
-- `src/sim/` — simulation with no React or rendering (only three.js math
-  types), unit-tested with Vitest (`*.test.js`):
-  - `asteroid.js`, `terrain.js` — the body: radius, gravitational parameter,
-    analytic terrain.
-  - `kepler.js` — two-body motion: universal-variable propagation (all
+TypeScript throughout.
+
+- `src/sim/` — the simulation: plain-data state and pure functions, no
+  browser or rendering dependencies, so the same code can run on a server.
+  Unit-tested with Vitest (`*.test.ts`).
+  - `world.ts` — `WorldState` (bodies, players, tick), `stepWorld(world,
+    inputs)`, versioned serialisation for saves and the network.
+  - `player.ts` — player physics at a fixed 120 Hz tick, input
+    sanitising. Walking and thrust are integrated numerically; coasting
+    follows the exact Kepler orbit.
+  - `runner.ts` — drives a world from a render loop, with interpolation.
+  - `snapshot.ts` — what a server would send about a player; exact
+    extrapolation of coasting players.
+  - `body.ts`, `asteroid.ts`, `terrain.ts` — bodies as plain parameters,
+    analytic terrain built from them.
+  - `kepler.ts` — two-body motion: universal-variable propagation (all
     conics, including straight up and down), orbit shape, path sampling.
-  - `player.js` — player physics at a fixed 120 Hz step. Walking and thrust
-    are integrated numerically; coasting follows the exact Kepler orbit.
-  - `predict.js` — where a coast meets the ground.
-  - `orbit.js` — orbital elements for display.
-- `src/scene/` — React Three Fiber view: terrain LOD meshes, the first-person
-  camera (`Player.jsx`), trajectory markers and map overlays
-  (`Trajectory.jsx`), the map camera and the HUD. They read the simulation
-  through `game.js` and never own physics state.
+  - `predict.ts` — where a coast meets the ground.
+  - `orbit.ts` — orbital elements for display.
+  - `products.ts`, `hash.ts` — data products with content ids and
+    provenance.
+- `src/scene/` — React Three Fiber view: terrain LOD meshes, the local
+  player's client (`Player.tsx`: input, camera, prediction, HUD,
+  autosave), trajectory markers and map overlays, the map camera. Views
+  read the world and never own simulation state.
 
 Conventions: +Y is the asteroid's north pole; longitude increases eastward,
 the direction of right-handed rotation about +Y (from +X towards −Z).
 Gravity is inverse-square (point mass). Its strength keeps the prototype's
 surface gravity of about 4.8 m/s², far above what a real 1 km rock would have
-(about 6e-4 m/s²); see `muFromDensity` in `src/sim/asteroid.js`.
+(about 6e-4 m/s²); see `muFromDensity` in `src/sim/body.ts`.

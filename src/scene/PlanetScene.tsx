@@ -1,13 +1,17 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
 
-import Player from './Player.jsx'
-import ProceduralPlanet from './Planet.jsx'
-import Trajectory from './Trajectory.jsx'
-import MapCamera from './MapCamera.jsx'
-import HUD from './HUD.jsx'
+import { createRunner } from '../sim/runner'
+import { bodyOf } from '../sim/world'
+import Player from './Player'
+import ProceduralPlanet from './Planet'
+import Trajectory from './Trajectory'
+import MapCamera from './MapCamera'
+import HUD, { type HudHandle } from './HUD'
+import { game } from './game'
+import { loadOrCreateWorld } from './save'
 
 /**
  * Background stars. They are centred on the camera so they never show
@@ -16,7 +20,7 @@ import HUD from './HUD.jsx'
  * shell's radius).
  */
 function BackgroundStars() {
-  const ref = useRef()
+  const ref = useRef<THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>>(null)
   useEffect(() => {
     const stars = ref.current
     if (!stars) return
@@ -35,7 +39,10 @@ function BackgroundStars() {
 }
 
 export default function PlanetScene() {
-  const hudRef = useRef()
+  const hudRef = useRef<HudHandle>(null)
+  const [runner] = useState(() => createRunner(loadOrCreateWorld(game.localId)))
+  game.runner = runner
+  const body = bodyOf(runner.world, runner.world.players[game.localId].bodyId)
 
   return (
     <div className="planet-canvas">
@@ -50,11 +57,11 @@ export default function PlanetScene() {
         <directionalLight position={[60, 120, 40]} intensity={2.2} />
         <directionalLight position={[-80, -100, -60]} intensity={0.7} />
         <BackgroundStars />
-        <ProceduralPlanet />
+        <ProceduralPlanet body={body} />
         {/* Player first: the components after it read the state it writes each frame */}
-        <Player hudRef={hudRef} />
-        <Trajectory />
-        <MapCamera />
+        <Player runner={runner} hudRef={hudRef} />
+        <Trajectory body={body} />
+        <MapCamera body={body} />
       </Canvas>
       <HUD ref={hudRef} />
     </div>

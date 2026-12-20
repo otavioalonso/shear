@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
-import { ASTEROID } from '../sim/asteroid.js'
-import { orbitShape, ellipsePoints, pathPoints } from '../sim/kepler.js'
-import { game } from './game.js'
+import type { Body } from '../sim/body'
+import { orbitShape, ellipsePoints, pathPoints } from '../sim/kepler'
+import type { Impact } from '../sim/predict'
+import { load } from '../sim/vec'
+import { game, localPlayer } from './game'
 
 // A ground hit within this many seconds shows the landing ring in first
 // person; otherwise the orbit is drawn.
@@ -13,11 +15,11 @@ const MODE_SWITCH_DELAY = 0.5 // seconds the prediction must agree before the di
 const ESCAPE_DRAW_TIME = 900  // s of an escape trajectory to draw
 const PATH_SEGMENTS = 512
 
-// First-person marker sizes were tuned for a planet of radius 200.
-const markerScale = ASTEROID.radius / 200
+// First-person marker sizes were tuned for a planet of radius 200 and now
+// scale with the body (see Trajectory's `body` prop).
 const MAP_MARKER_SIZE = 0.012 // fraction of camera distance
 
-function makeLine(color, depthTest) {
+function makeLine(color: number, depthTest: boolean): THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial> {
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((PATH_SEGMENTS + 1) * 3), 3))
   geo.setDrawRange(0, 0)
@@ -33,15 +35,14 @@ function makeLine(color, depthTest) {
  * up to the impact if there is one, else the closed orbit, else the first
  * ESCAPE_DRAW_TIME seconds of an escape.
  */
-function pathFor(state, prediction, out) {
-  const mu = ASTEROID.mu
+function pathFor(pos: THREE.Vector3, vel: THREE.Vector3, mu: number, prediction: Impact | null, out: Float32Array): number {
   if (prediction?.reason === 'impact') {
-    return pathPoints(state.pos, state.vel, mu, prediction.time, out, PATH_SEGMENTS)
+    return pathPoints(pos, vel, mu, prediction.time!, out, PATH_SEGMENTS)
   }
-  if (orbitShape(state.pos, state.vel, mu).bound) {
-    return ellipsePoints(state.pos, state.vel, mu, out, PATH_SEGMENTS)
+  if (orbitShape(pos, vel, mu).bound) {
+    return ellipsePoints(pos, vel, mu, out, PATH_SEGMENTS)
   }
-  return pathPoints(state.pos, state.vel, mu, ESCAPE_DRAW_TIME, out, PATH_SEGMENTS)
+  return pathPoints(pos, vel, mu, ESCAPE_DRAW_TIME, out, PATH_SEGMENTS)
 }
 
 /**
@@ -50,12 +51,13 @@ function pathFor(state, prediction, out) {
  * 90° about the direction of travel) when in orbit. In the map: the true
  * path, apsides, the player and the landing point.
  */
-export default function Trajectory() {
-  const landingRef = useRef()
-  const arrowRef = useRef()
-  const playerMarkerRef = useRef()
-  const periRef = useRef()
-  const apoRef = useRef()
+export default function Trajectory({ body }: { body: Body }) {
+  const markerScale = body.radius / 200
+  const landingRef = useRef<THREE.Mesh>(null)
+  const arrowRef = useRef<THREE.Mesh>(null)
+  const playerMarkerRef = useRef<THREE.Mesh>(null)
+  const periRef = useRef<THREE.Mesh>(null)
+  const apoRef = useRef<THREE.Mesh>(null)
 
   const display = useRef({ inOrbit: false, pending: false, stable: 0, smoothed: new THREE.Vector3(), hasSmoothed: false })
   const pathBuffer = useMemo(() => new Float32Array((PATH_SEGMENTS + 1) * 3), [])
@@ -71,7 +73,7 @@ export default function Trajectory() {
       2 * s, 0, -2 * s,
     ]), 3))
     return geo
-  }, [])
+  }, [markerScale])
 
   useEffect(() => () => {
     for (const l of [sideOnLine, mapLine]) {
@@ -86,21 +88,24 @@ export default function Trajectory() {
     ahead: new THREE.Vector3(), fwd: new THREE.Vector3(), right: new THREE.Vector3(),
     v: new THREE.Vector3(), quat: new THREE.Quaternion(), basis: new THREE.Matrix4(),
     zAxis: new THREE.Vector3(0, 0, 1),
+    pos: new THREE.Vector3(), vel: new THREE.Vector3(),
   }), [])
 
   useFrame(({ camera }, delta) => {
-    const s = game.stepper
-    if (!s) return
-    const state = s.state
-    const pred = game.prediction
+    const me = localPlayer()
+    if (!me) return
     const t = tmp
+    const pos = load(me.pos, t.pos)
+    const vel = load(me.vel, t.vel)
+    const mu = body.mu
+    const pred = game.prediction
     const d = display.current
     const map = game.view.mode === 'map'
     const markers = [landingRef, arrowRef, playerMarkerRef, periRef, apoRef].map(r => r.current)
     if (markers.some(m => !m)) return
-    const [landing, arrow, playerMarker, peri, apo] = markers
+    const [landing, arrow, playerMarker, peri, apo] = markers as THREE.Mesh[]
 
-    for (const m of markers) m.visible = false
+    for (const m of [landing, arrow, playerMarker, peri, apo]) m.visible = false
     sideOnLine.visible = false
     mapLine.visible = false
 
@@ -120,7 +125,7 @@ export default function Trajectory() {
     }
 
     // Debounced choice between "landing" and "orbit" display.
-    const landingSoon = pred.reason === 'impact' && pred.time <= LANDING_HORIZON
+    const landingSoon = pred.reason === 'impact' && pred.time! <= LANDING_HORIZON
     const wantsOrbit = !landingSoon
     if (wantsOrbit !== d.pending) {
       d.pending = wantsOrbit
@@ -149,17 +154,17 @@ export default function Trajectory() {
     }
 
     if (map) {
-      const count = pathFor(state, pred, pathBuffer)
+      const count = pathFor(pos, vel, mu, pred, pathBuffer)
       const dst = mapLine.geometry.attributes.position
       dst.array.set(pathBuffer.subarray(0, count * 3))
       dst.needsUpdate = true
       mapLine.geometry.setDrawRange(0, count)
       mapLine.visible = true
 
-      const shape = orbitShape(state.pos, state.vel, ASTEROID.mu)
+      const shape = orbitShape(pos, vel, mu)
       if (shape.e > 1e-3) {
         t.dir.copy(shape.eVec).divideScalar(shape.e)
-        if (shape.rp > ASTEROID.radius) {
+        if (shape.rp > body.radius) {
           peri.position.copy(t.dir).multiplyScalar(shape.rp)
           peri.scale.setScalar(camera.position.distanceTo(peri.position) * MAP_MARKER_SIZE * 0.7)
           peri.visible = true
@@ -177,14 +182,14 @@ export default function Trajectory() {
 
     // First person, in orbit: arrow on the ground 30° ahead along the orbit,
     // and the orbit drawn side-on.
-    t.up.copy(state.pos).normalize()
-    t.v.copy(state.vel).addScaledVector(t.up, -state.vel.dot(t.up))
+    t.up.copy(pos).normalize()
+    t.v.copy(vel).addScaledVector(t.up, -vel.dot(t.up))
     if (t.v.length() < 0.1) return
     t.dir.copy(t.v).normalize()
 
     const angle = Math.PI / 6
     t.ahead.copy(t.up).multiplyScalar(Math.cos(angle)).addScaledVector(t.dir, Math.sin(angle))
-    const surfacePoint = ASTEROID.terrain.surfacePoint(t.ahead.x, t.ahead.y, t.ahead.z)
+    const surfacePoint = body.terrain.surfacePoint(t.ahead.x, t.ahead.y, t.ahead.z)
     t.n.copy(surfacePoint).normalize()
     t.fwd.copy(t.dir).addScaledVector(t.n, -t.dir.dot(t.n)).normalize()
     t.right.crossVectors(t.n, t.fwd).normalize()
@@ -193,11 +198,11 @@ export default function Trajectory() {
     arrow.quaternion.setFromRotationMatrix(t.basis)
     arrow.visible = true
 
-    const count = pathFor(state, pred, pathBuffer)
+    const count = pathFor(pos, vel, mu, pred, pathBuffer)
     t.quat.setFromAxisAngle(t.dir, Math.PI / 2)
     const dst = sideOnLine.geometry.attributes.position
     for (let i = 0; i < count; i++) {
-      t.v.fromArray(pathBuffer, i * 3).applyQuaternion(t.quat).toArray(dst.array, i * 3)
+      t.v.fromArray(pathBuffer, i * 3).applyQuaternion(t.quat).toArray(dst.array as Float32Array, i * 3)
     }
     dst.needsUpdate = true
     sideOnLine.geometry.setDrawRange(0, count)

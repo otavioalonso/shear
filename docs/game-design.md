@@ -1,7 +1,14 @@
 # shear — game mechanics design (draft)
 
-Status: first draft, December 2026. Open decisions are collected in
-[section 11](#11-decisions-needed), each with a recommendation.
+Status: draft, December 2026. Decisions taken so far are in
+[section 11](#11-decisions), with the ones still open and a recommendation
+for each. Multiplayer is described in [section 12](#12-multiplayer-a-science-collaboration).
+
+**Scale.** The game is meant to be large: many campaigns running in
+parallel, a shared multiplayer universe, years of play. Its content is the
+universe itself (real catalogs of stars and galaxies, real orbits) rather
+than hand-made zones, which is what makes that scale reachable for a small
+team.
 
 ## 1. The game in one paragraph
 
@@ -48,7 +55,7 @@ your limits are power, material and compute rather than air and food, and
 "being born on an asteroid" is literal. It also keeps the game about
 science rather than survival. The origin of the seed (who sent it, and why it
 cares about dark energy) is a narrative thread revealed late, possibly tied
-to the archive in Act III (section 6).
+to the archive of real survey data (section 8).
 
 Your starting body has: one wide-angle "eye" (a camera with a few-centimetre
 aperture), a slow fabricator, a small solar panel and a battery, a cold-gas
@@ -89,11 +96,13 @@ ground has a cost and getting into orbit is an achievement.
    Better instruments make better data, which makes harder measurements
    possible.
 
-### 4.3 The long loop: the campaign
+### 4.3 The long loop: campaigns
 
-Each act ends in a landmark measurement that changes what you can ask next
-(section 6). The final one is a blinded measurement of the dark-energy
-equation of state.
+A campaign is a sequence of measurements towards one landmark result (a
+distance ladder, the acceleration of the expansion, the dark-energy
+equation of state). Several run at once (section 6): a parallax needs a
+large part of the asteroid's year, so it runs in the background while you
+work on something else.
 
 ## 5. The three scarce things
 
@@ -116,10 +125,18 @@ that.
 Material is the fourth, but it is the most ordinary one; it should never be
 the bottleneck for long.
 
-## 6. Progression: three acts
+## 6. Progression: a knowledge graph
 
-The arc follows the real history of how we learned the universe is
-accelerating, then goes on to the open question of what is accelerating it.
+Progression is a graph, not a line. Each node is a measurement; its
+prerequisites are instruments and earlier knowledge; several campaigns
+progress in parallel and feed each other (the photometric redshifts built
+for lensing also serve clustering; the distance ladder serves supernovae).
+New players get a guided first path; after that the graph is open.
+
+The graph has three broad regions, which also form the default story arc:
+the real history of how we learned the universe is accelerating, then the
+open question of what is accelerating it. They are described below as
+acts, but nothing forces finishing one before starting the next.
 
 ### Act I — the sky (stars)
 
@@ -162,7 +179,8 @@ S₈, Ωₘ).
 
 The ending is the result. A biased or overconfident answer is a valid,
 playable ending (the game tells you after unblinding, the way reality
-eventually does). Precision and accuracy both count.
+eventually does). Precision and accuracy both count. In multiplayer this is
+a collaboration's result, not one player's (section 12).
 
 ## 7. Analysis as gameplay
 
@@ -201,7 +219,40 @@ Design rules for the workbenches:
   response or use a low-order PSF model; the final answer will be biased by
   the amount physics says it should be.
 
-## 8. The universe the game simulates
+## 8. The universe: real data, simulated for now
+
+**Decision: the data should be real; it is simulated until the real
+pipeline is in place.** "Real" here means real catalogs used as the sky
+model, imaged physically through the player's own instruments. Real DES
+pixels came from DECam, not from the player's telescope, so they cannot be
+the player's images; real catalogs (positions, fluxes, profiles, shapes,
+redshifts) can be re-imaged through any instrument the player builds.
+
+The sky is one interface (`SkyModel`: what is in this patch of sky, down to
+this depth) with two implementations: a generator (now) and real catalogs
+served in HEALPix tiles (later). Everything downstream (image synthesis,
+pipeline stages) is the same for both.
+
+What changes when the sky is real:
+
+- Real galaxy shapes already carry our universe's lensing, so a shear
+  measurement on re-imaged real galaxies measures the real signal, with
+  the player's noise and PSF on top. Image simulations with injected shear
+  still validate the method exactly, because they are made by the same
+  machinery.
+- The final answer becomes our universe's answer. Blinding still works
+  inside the game (the workbenches hide the cosmology until unblinding),
+  but the published value is known to anyone who reads the literature.
+- Simulated universes remain useful: tutorials, image simulations,
+  validation, and optional "other universe" modes with a hidden truth.
+
+Sources, roughly in order of need: Gaia (bright to faint stars, about 1.8
+billion), the Hipparcos and bright-star catalogs, solar-system ephemerides,
+DES and Legacy Surveys galaxy catalogs (photometry, morphology), DES shear
+catalogs, spectroscopic redshifts (DESI and others) for calibration. Raw
+DECam images can still appear late as an archive to study.
+
+The simulated sky, until then:
 
 - **Bright sky**: real catalogs (Hipparcos or Gaia bright subsets) with
   real colours; Sun and planets from ephemerides seen from the asteroid's
@@ -213,12 +264,10 @@ Design rules for the workbenches:
 - **Lensing**: a convergence and shear field computed from a lognormal
   realisation with the save's true cosmology, lensing every background
   galaxy.
-- **The truth per save.** **Recommendation:** draw each save's cosmology
-  from a prior wide enough to include evolving dark energy (consistent with
-  current data, which show a mild preference for it in DESI BAO combined with
-  supernovae including DES-SN5YR). "What is dark energy?" is then a real
-  question in every playthrough, and blinding is meaningful. See decision
-  11.3 for the alternative of using our universe only.
+- **A hidden true cosmology** for the simulated universe, drawn from a
+  prior wide enough to include evolving dark energy (current data, DESI BAO
+  combined with supernovae including DES-SN5YR, show a mild preference for
+  it).
 
 Image formation in the renderer, per pixel: photon rate from the source's
 SED × filter × throughput × aperture area; convolution with the PSF
@@ -260,12 +309,29 @@ A **campaign** is data, not code:
 - the truth it can be scored against;
 - the knowledge it grants.
 
+Every result of a stage is a **data product** with a content-derived id and
+its provenance (implemented in `src/sim/products.ts`): the id hashes what
+the product is and how it was made (kind, stage, stage version and
+parameters, input ids, data), not who made it or when. Two players who run
+the same stage with the same parameters on the same inputs produce the same
+id, which is how the game recognises independent reproduction.
+
 Act I and II measurements (parallax, Cepheids, supernovae) are campaigns too.
 Later ones can reuse most stages: galaxy clustering and BAO (spectroscopic
 survey), cluster counts, CMB lensing cross-correlations, 3×2pt combining
 shear with clustering.
 
-## 11. Decisions needed
+## 11. Decisions
+
+Taken:
+
+- **Real data**, simulated for now (section 8).
+- **Campaigns run in parallel** on a knowledge graph (section 6).
+- **Multiplayer**, as a science collaboration, in phases (section 12). The
+  simulation is already structured for it.
+- **Large scale**: the universe is the content.
+
+Still open:
 
 ### 11.1 Who is the player?
 
@@ -294,19 +360,14 @@ and microgravity still matters. Use smaller bodies later as places where
 getting around is a puzzle. This needs terrain and LOD scaled up (the
 current mesh is built for 1 km).
 
-### 11.3 Whose universe?
+### 11.3 Time in a shared world
 
-- **(a) Simulated universe, truth drawn per save** (recommended): replayable,
-  blindable, and the final question has a real answer to discover.
-- **(b) Our universe only**: the deep sky from real catalogs, the answer
-  from real results. More authentic, but the answer is known, it cannot be
-  blinded for anyone who reads the literature, and real pixels at survey
-  scale do not fit in a browser.
-- **(c) Both**: play in a simulated universe; at the end, receive the real
-  DES archive (the probe's origin story) and run the analysis you built on
-  a sample of real public data, getting our universe's answer. Very strong
-  ending, but the most work. Real catalogs would be subsampled and
-  pre-binned.
+Time warp cannot be per player when players share a world. **Recommendation:**
+single-player keeps free warp; shared worlds run a clock that is always
+accelerated (for example one asteroid rotation in tens of real minutes), and
+long observations are queued jobs that finish in that clock's time, the way
+real observatories schedule. Parallel campaigns are what keep players busy
+while a parallax baseline accumulates.
 
 ### 11.4 How hard is the science?
 
@@ -323,7 +384,79 @@ can end a run). **Recommendation: cozy with stakes**: no death, but real
 setbacks (a damaged detector, a lost night, a drifted orbit) that make
 planning matter.
 
-## 12. What this means for the code
+### 11.6 One universe or many?
+
+A single shared universe (everyone on the same sky, collaborations compete
+and cooperate on the same measurements) or many worlds (servers, each a
+universe). **Recommendation:** many worlds at first (co-op groups on their
+own asteroid), with a shared layer later for results, data products and
+the collaboration's publications. Whether each collaboration has its own
+asteroid or several share one is part of this decision.
+
+## 12. Multiplayer: a science collaboration
+
+Real cosmology is done by collaborations of hundreds of people (DES has about
+400). The game's social structure is that, not a fantasy guild:
+
+| MMO structure | In shear |
+| --- | --- |
+| Guild | a collaboration, with working groups (instruments, PSF, shear, photo-z, inference) |
+| Class or role | specialisation: hardware builder, observer, pipeline expert, theorist |
+| Raid | a megaproject: dozens of players building one survey camera, as the DES consortium built DECam |
+| World event | a collaboration-wide unblinding |
+| Loot and achievements | data products others use and cite; authorship on results |
+| Quest review | internal review: other players reproduce a result (same product id) before it is accepted |
+
+### Network architecture
+
+- **Server-authoritative**, with client-side prediction. Clients send inputs
+  per tick; the server steps the world and sends snapshots; clients
+  reconcile. Not lockstep: JavaScript's transcendental functions may differ
+  in the last bit between engines, and the server's word is final anyway.
+- **The simulation is shared code**, the same TypeScript on client and
+  server (`src/sim/`, no browser or rendering dependencies).
+- **State is plain data** (`WorldState` in `src/sim/world.ts`): JSON-ready,
+  versioned with a schema number and migrations, the same object for a save
+  file, a server and a test.
+- **Ticks and inputs**: the world advances only by `stepWorld(world,
+  inputs)` at a fixed 120 Hz tick; inputs are sanitised
+  (`sanitizeInput`) because they come from untrusted machines. Same world
+  and inputs give bit-identical results on one engine (tested).
+- **Orbits are cheap to send**: a coasting player's future is fully
+  determined by one state vector, so other clients extrapolate it exactly
+  (`src/sim/snapshot.ts`); snapshots are needed only when someone thrusts or
+  lands.
+- **Data products** are content-addressed with provenance, so they can be
+  shared, deduplicated, cited and verified. A server should recompute ids
+  with SHA-256 (the client hash is fast but not cryptographic).
+- **Heavy compute** (image simulations, mock covariances, samplers) runs in
+  workers on the client or as server jobs, and its outputs are data
+  products like any other.
+
+### Phases
+
+1. **Single player** until the "First Light" slice is fun. (Saves already
+   use the multiplayer world format.)
+2. **Co-op, 2–4 players on one asteroid**: a small authoritative server
+   (Node, running `src/sim`), WebSocket transport, shared world, shared
+   data products.
+3. **Persistent shared universe**: accounts, persistence, collaborations,
+   moderation, a results and publications layer.
+
+## 13. What this means for the code
+
+Done so far:
+
+- TypeScript throughout; the simulation in `src/sim/` is plain data and
+  pure functions, unit-tested (50 tests), with no browser dependencies.
+- World state, ticks, inputs, save files with schema versions
+  (`src/sim/world.ts`); a client runner with interpolation
+  (`src/sim/runner.ts`); snapshots and orbit extrapolation
+  (`src/sim/snapshot.ts`); data products (`src/sim/products.ts`).
+- The browser autosaves the world locally (add `?fresh` to the URL to start
+  over).
+
+Next:
 
 - `src/sim/` grows: sky model (catalogs, ephemerides), optics and detector
   models, image synthesis (GPU), heliocentric orbit and asteroid rotation
@@ -336,10 +469,10 @@ planning matter.
   budgets need event-based updates).
 - The **sky background must become black** (no atmosphere) once real stars
   and the Sun are in.
-- Saving and loading become necessary as soon as observations take hours of
-  game time.
+- A `SkyModel` interface (section 8) before any image synthesis, so the
+  switch to real catalogs touches one module.
 
-## 13. First milestone: "First Light"
+## 14. First milestone: "First Light"
 
 A playable slice that tests the central premise (the view and the data are
 the same thing):

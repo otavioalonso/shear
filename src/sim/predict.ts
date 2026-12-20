@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { propagate, orbitShape } from './kepler.js'
+import type { Body } from './body'
+import { propagate, orbitShape } from './kepler'
 
 const _p = new Vector3()
 const _v = new Vector3()
@@ -22,18 +23,33 @@ const _va = new Vector3()
  * 'impact', 'clear' (periapsis above all terrain), 'misses' (skims the
  * terrain shell without touching), 'escapes' or 'horizon'.
  */
-export function findImpact(pos, vel, body, {
+export type ImpactReason = 'impact' | 'clear' | 'misses' | 'escapes' | 'horizon'
+
+export interface Impact {
+  landing: Vector3 | null
+  time: number | null
+  reason: ImpactReason
+}
+
+export interface ImpactOptions {
+  contactRadius?: number
+  maxTime?: number
+  maxStep?: number
+  maxStepLength?: number
+}
+
+export function findImpact(pos: Vector3, vel: Vector3, body: Body, {
   contactRadius = 1,
   maxTime = 3600,
   maxStep = 0.05,
   maxStepLength = 2,
-} = {}) {
+}: ImpactOptions = {}): Impact {
   const { mu, terrain } = body
   const ceiling = terrain.radius + terrain.maxHeight + contactRadius
   const shape = orbitShape(pos, vel, mu)
   if (shape.rp > ceiling) return { landing: null, time: null, reason: 'clear' }
 
-  const gapAt = (p) => p.length() - terrain.radiusAt(p.x, p.y, p.z) - contactRadius
+  const gapAt = (p: Vector3) => p.length() - terrain.radiusAt(p.x, p.y, p.z) - contactRadius
 
   _p.copy(pos)
   _v.copy(vel)
@@ -44,7 +60,7 @@ export function findImpact(pos, vel, body, {
     const r = _p.length()
     const vr = _p.dot(_v) / r
     const speed = _v.length()
-    let dt
+    let dt: number
 
     if (r >= ceiling) {
       if (vr >= 0 && !shape.bound) return { landing: null, time: null, reason: 'escapes' }

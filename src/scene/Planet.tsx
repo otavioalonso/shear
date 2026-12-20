@@ -2,8 +2,8 @@ import { useRef, useMemo, useEffect, useState, memo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 
-import { ASTEROID } from '../sim/asteroid.js'
-import { createRootNodes, buildChunkGeometry } from './PlanetQuadtree.js'
+import type { Body } from '../sim/body'
+import { createRootNodes, buildChunkGeometry } from './PlanetQuadtree'
 
 import './Planet.css'
 
@@ -20,24 +20,24 @@ const terrainMaterial = new THREE.MeshStandardMaterial({
   roughness: 0.8,
 })
 
-const TerrainChunk = memo(function TerrainChunk({ geometry }) {
+const TerrainChunk = memo(function TerrainChunk({ geometry }: { geometry: THREE.BufferGeometry }) {
   return <mesh geometry={geometry} material={terrainMaterial} />
 })
 
-export default function ProceduralPlanet({ body = ASTEROID }) {
+export default function ProceduralPlanet({ body }: { body: Body }) {
   const { camera } = useThree()
   const { radius, terrain } = body
 
   const rootNodes = useMemo(() => createRootNodes(maxLODLevel), [])
 
   // Cache of built geometries keyed by node key
-  const geometryCache = useRef(new Map())
+  const geometryCache = useRef(new Map<string, THREE.BufferGeometry>())
 
   // Current set of visible chunks (list of { key, geometry })
-  const [chunks, setChunks] = useState([])
+  const [chunks, setChunks] = useState<{ key: string, geometry: THREE.BufferGeometry }[]>([])
 
   // Track previous key set to avoid unnecessary re-renders
-  const prevKeysRef = useRef(new Set())
+  const prevKeysRef = useRef(new Set<string>())
   const lastUpdateTime = useRef(-Infinity)
 
   useFrame((state) => {
@@ -45,7 +45,7 @@ export default function ProceduralPlanet({ body = ASTEROID }) {
     if (now - lastUpdateTime.current < LOD_UPDATE_INTERVAL) return
     lastUpdateTime.current = now
 
-    const leaves = []
+    const leaves: ReturnType<typeof rootNodes[number]['update']> = []
     for (const root of rootNodes) {
       leaves.push(...root.update(camera.position, radius))
     }
