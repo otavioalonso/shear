@@ -331,6 +331,10 @@ Taken:
   simulation is already structured for it.
 - **Peer-to-peer real-time play, with a player-run facility** that keeps
   the persistent state and is the in-game supercomputer (section 12).
+- **A facility can be offline, like NERSC going down**: you keep working on
+  your laptop with whatever you have locally (section 12).
+- **A facility runs either as a headless server or launched from the
+  browser** (section 12).
 - **Large scale**: the universe is the content.
 - **One universe per server**: everyone on a server shares the same sky,
   the same bodies and the same truth, and works on the same measurements.
@@ -390,24 +394,7 @@ can end a run). **Recommendation: cozy with stakes**: no death, but real
 setbacks (a damaged detector, a lost night, a drifted orbit) that make
 planning matter.
 
-### 11.6 What works while the facility is offline?
-
-Options: nothing persistent (players can still meet and explore, but mining,
-building and results wait); or local-first (players keep playing, their
-transactions queue, and the facility accepts or rejects them when it
-returns). **Recommendation:** start with the first, since it is simple and
-cannot duplicate items; move to local-first with deterministic resource
-deposits (the facility can check that a rock really held what a player
-says they mined) once the transaction model is proven.
-
-### 11.7 How do players reach a player-run facility?
-
-Home connections usually cannot accept incoming connections. Options: port
-forwarding (like Minecraft servers), a tunnelling service, or a cheap rented
-machine. **Recommendation:** support all three, and document the tunnel as
-the default for non-technical hosts.
-
-### 11.8 Real facility names
+### 11.6 Real facility names
 
 Naming facilities after real machines (Perlmutter, Frontier, Aurora) is a
 nice homage, but could read as endorsement by their operators.
@@ -457,24 +444,66 @@ Who is authoritative for what:
 The facility also does the plumbing peer-to-peer needs, so nothing else has
 to be hosted:
 
-- **Signalling and directory**: who is online, where, and which peers to
-  connect to. Peers connect only to players nearby (interest management),
+- **Relay, signalling and directory**: carrying player-to-player messages
+  (at first), who is online, where, and which peers to connect to. Peers connect only to players nearby (interest management),
   because a full mesh of browser connections stops scaling at around ten
   peers.
-- **Relay fallback**: about one connection in ten cannot go peer-to-peer
-  through home routers and firewalls; the facility relays those (over its
-  WebSocket or a TURN service it runs).
+- **Relay fallback**, once direct connections exist: about one connection
+  in ten cannot go peer-to-peer through home routers and firewalls.
 - **Validation**: it runs the same `src/sim` code, so it can check that
   reported movement is physically possible (speeds, propellant) and reject
   impossible transactions. Science results are validated by reproduction:
   other players recomputing the same product id.
 
-One codebase, three places to run the facility:
+**When the facility is down**, it is like NERSC going down: you keep
+working on your laptop with whatever you have locally. Your client keeps
+its own copy of what you carry and what you have downloaded (data products,
+catalog tiles), runs stages on local compute, and keeps playing with anyone
+it can still reach. What only the facility provides waits: shared storage,
+the job queue and allocations, and changes to the shared world (deposits,
+structures, accepted results). When it returns, local data products sync
+without conflicts (they are content-addressed), and changes made to the
+world while it was away are sent as transactions it checks and accepts or
+rejects. Resource deposits should therefore be deterministic from the
+universe seed, so the facility can tell whether a rock really held what a
+player says they mined.
 
-1. **In the browser** (a worker) for single player. Single player is just a
-   private facility.
-2. **On a player's own computer** (Node), like a Minecraft server.
-3. **On a rented machine or a real cluster**, for big communities.
+**Two ways to run a facility, one codebase:**
+
+1. **Headless server**: a single binary or container (Node, running
+   `src/sim`), on a player's own computer, a rented machine or a real
+   cluster, behind HTTPS (browsers need a secure context for the features
+   the game uses). Like a Minecraft server, and like the nfsu2.xyz server
+   below. This is the one for persistent worlds.
+2. **Launched from the browser**: the same facility code in a worker, for
+   single player (a private facility) and for quick co-op. A browser cannot
+   accept incoming connections, so other players reach it peer-to-peer over
+   WebRTC, with a small public rendezvous service for the handshake (and a
+   TURN relay for the connections that cannot go direct). It lives as long
+   as its tab, keeps its world in the browser's storage, and can be moved to
+   a headless server at any time because the world is plain data.
+
+**Transport, learning from nfsu2.xyz.** The browser port of *Need for Speed:
+Underground 2* runs a large online free roam from one self-hostable server
+(its code, [th0mk/nfsu2-web](https://github.com/th0mk/nfsu2-web), was
+archived in November 2026; the live site may since differ). Browsers cannot
+open UDP sockets, so each holds a single WebSocket to a "virtual LAN switch"
+in the server: every player gets a virtual address, and the game's own
+player-to-player traffic is relayed through the switch without the server
+looking inside. A hub tells each player who is nearest (up to 32 peers,
+updated twice a second), and snapshots go player to player through the
+switch. The server also serves the page, has no accounts (a keyphrase claims
+a name and keeps cloud saves), lets the operator kick and ban, checks race
+times against physical limits, and ships as one binary with TLS options
+(Caddy, its own certificate, or a Cloudflare Tunnel for hosts behind home
+routers).
+
+For shear this suggests: messages are addressed player to player (logically
+peer-to-peer), but at first they travel through a relay in the facility,
+which works through every router and firewall with no extra services. Direct
+WebRTC connections are an optimisation added later, falling back to the
+relay. A browser-launched facility is the exception: it has no relay of its
+own, so it needs WebRTC from the start.
 
 The world is plain, versioned data (`src/sim/world.ts`), so a facility can
 be backed up, moved to another host, or handed to another player.
@@ -493,7 +522,8 @@ Remaining requirements on the code:
 
 1. **Single player** until the "First Light" slice is fun, with the
    facility already a separate module running in the browser.
-2. **Co-op**: 2–4 players peer-to-peer, one of them hosting the facility.
+2. **Co-op**: 2–4 players, one of them hosting the facility from the
+   browser (WebRTC) or as a headless server (relay).
 3. **Persistent shared universe**: always-on facilities run by the
    community, accounts, collaborations, allocations and queues, a results and
    publications layer.
