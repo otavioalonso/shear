@@ -10,8 +10,16 @@ import * as THREE from 'three'
  * Each leaf node produces a mesh chunk.
  */
 
+interface CubeFace {
+  center: THREE.Vector3
+  axisA: THREE.Vector3
+  axisB: THREE.Vector3
+}
+
+type SurfaceFn = (x: number, y: number, z: number) => THREE.Vector3
+
 // The 6 cube faces: center direction + two tangent axes
-const CUBE_FACES = [
+const CUBE_FACES: CubeFace[] = [
   { center: new THREE.Vector3( 0,  0,  1), axisA: new THREE.Vector3(1, 0, 0), axisB: new THREE.Vector3(0, 1, 0) }, // +Z
   { center: new THREE.Vector3( 0,  0, -1), axisA: new THREE.Vector3(-1, 0, 0), axisB: new THREE.Vector3(0, 1, 0) }, // -Z
   { center: new THREE.Vector3( 1,  0,  0), axisA: new THREE.Vector3(0, 0, -1), axisB: new THREE.Vector3(0, 1, 0) }, // +X
@@ -23,7 +31,7 @@ const CUBE_FACES = [
 /**
  * Project a point on a cube face onto a unit sphere (cube-sphere mapping).
  */
-function cubeToSphere(x, y, z) {
+function cubeToSphere(x: number, y: number, z: number): THREE.Vector3 {
   // Normalized cube coordinates → sphere via equal-area-ish projection
   const x2 = x * x, y2 = y * y, z2 = z * z
   return new THREE.Vector3(
@@ -37,7 +45,17 @@ function cubeToSphere(x, y, z) {
  * A single quadtree node representing a patch of terrain.
  */
 export class QuadtreeNode {
-  constructor(face, level, offsetA, offsetB, size, maxLevel) {
+  face: CubeFace
+  level: number
+  offsetA: number
+  offsetB: number
+  size: number
+  maxLevel: number
+  children: QuadtreeNode[] | null
+  key: string
+  sphereCenter: THREE.Vector3
+
+  constructor(face: CubeFace, level: number, offsetA: number, offsetB: number, size: number, maxLevel: number) {
     this.face = face       // { center, axisA, axisB }
     this.level = level     // depth in the tree
     this.offsetA = offsetA // position on face in axisA direction [-1, 1]
@@ -61,7 +79,7 @@ export class QuadtreeNode {
    * @param {number} radius - planet radius (used for distance thresholds)
    * @returns {QuadtreeNode[]} - list of leaf nodes to render
    */
-  update(cameraPos, radius) {
+  update(cameraPos: THREE.Vector3, radius: number): QuadtreeNode[] {
     const worldCenter = this.sphereCenter.clone().multiplyScalar(radius)
     const dist = cameraPos.distanceTo(worldCenter)
 
@@ -84,7 +102,7 @@ export class QuadtreeNode {
           new QuadtreeNode(this.face, this.level + 1, this.offsetA + half,  this.offsetB + half,  half, this.maxLevel),
         ]
       }
-      const leaves = []
+      const leaves: QuadtreeNode[] = []
       for (const child of this.children) {
         leaves.push(...child.update(cameraPos, radius))
       }
@@ -95,7 +113,7 @@ export class QuadtreeNode {
       return [this]
     } else {
       // In the hysteresis band: keep current state (children still exist, recurse)
-      const leaves = []
+      const leaves: QuadtreeNode[] = []
       for (const child of this.children) {
         leaves.push(...child.update(cameraPos, radius))
       }
@@ -111,13 +129,12 @@ export class QuadtreeNode {
  * @param {Function} getAltitude - (x, y, z) => THREE.Vector3 surface position
  * @returns {THREE.BufferGeometry}
  */
-export function buildChunkGeometry(node, resolution, getAltitude) {
+export function buildChunkGeometry(node: QuadtreeNode, resolution: number, getAltitude: SurfaceFn): THREE.BufferGeometry {
   const { face, offsetA, offsetB, size } = node
   const step = size / resolution
 
-  const vertices = []
-  const indices = []
-  const normals = []
+  const vertices: number[] = []
+  const indices: number[] = []
 
   // Generate grid of vertices on the cube face, project to sphere, displace
   for (let j = 0; j <= resolution; j++) {
@@ -187,7 +204,7 @@ export function buildChunkGeometry(node, resolution, getAltitude) {
  * @param {number} maxLevel - maximum subdivision depth
  * @returns {QuadtreeNode[]}
  */
-export function createRootNodes(maxLevel) {
+export function createRootNodes(maxLevel: number): QuadtreeNode[] {
   return CUBE_FACES.map(face =>
     new QuadtreeNode(face, 0, -1, -1, 2, maxLevel)
   )

@@ -1,4 +1,4 @@
-function xmur3(str) {
+function xmur3(str: string): () => number {
   let h = 1779033703 ^ str.length
   for (let i = 0; i < str.length; i++) {
     h = Math.imul(h ^ str.charCodeAt(i), 3432918353)
@@ -10,7 +10,8 @@ function xmur3(str) {
     return (h ^= h >>> 16) >>> 0
   }
 }
-function mulberry32(a) {
+
+function mulberry32(a: number): () => number {
   return function () {
     let t = (a += 0x6d2b79f5)
     t = Math.imul(t ^ (t >>> 15), t | 1)
@@ -18,14 +19,8 @@ function mulberry32(a) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
-function seedRandom(seedStr) {
-  try {
-    const seedFn = xmur3(seedStr)
-    const seed = seedFn()
-    return mulberry32(seed)
-  } catch (e) {
-    return Math.random
-  }
-}
 
-export { seedRandom }
+/** Deterministic PRNG in [0, 1) from a string seed. */
+export function seedRandom(seedStr: string): () => number {
+  return mulberry32(xmur3(seedStr)())
+}

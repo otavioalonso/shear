@@ -1,16 +1,68 @@
-# React + Vite
+# shear
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A game about being born on an asteroid, building up instruments, and working
+all the way from raw images to a measurement of dark energy.
 
-Currently, two official plugins are available:
+The game design (core loops, progression, how the analysis becomes
+gameplay, open decisions) is drafted in [docs/game-design.md](docs/game-design.md).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+The current prototype is the asteroid itself: a procedural body you can walk
+on, jetpack off and put into orbit, with live orbital telemetry.
 
-## React Compiler
+## Running
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+npm install
+npm run dev        # development server; add ?fresh to the URL to ignore the local save
+npm test           # simulation unit tests
+npm run typecheck
+npm run lint
+npm run build
+```
 
-## Expanding the ESLint configuration
+## Controls
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+| Input | Action |
+| --- | --- |
+| Click | capture the mouse for looking around |
+| Mouse / arrow keys | look |
+| W A S D | walk on the ground; lateral thrust in the air |
+| Space | jetpack |
+| M | toggle the map view (drag to rotate, scroll to zoom) |
+
+The world autosaves in the browser every 10 seconds and when the page is
+closed.
+
+## Layout
+
+TypeScript throughout.
+
+- `src/sim/` — the simulation: plain-data state and pure functions, no
+  browser or rendering dependencies, so the same code can run on a server.
+  Unit-tested with Vitest (`*.test.ts`).
+  - `world.ts` — `WorldState` (bodies, players, tick), `stepWorld(world,
+    inputs)`, versioned serialisation for saves and the network.
+  - `player.ts` — player physics at a fixed 120 Hz tick, input
+    sanitising. Walking and thrust are integrated numerically; coasting
+    follows the exact Kepler orbit.
+  - `runner.ts` — drives a world from a render loop, with interpolation.
+  - `snapshot.ts` — what a server would send about a player; exact
+    extrapolation of coasting players.
+  - `body.ts`, `asteroid.ts`, `terrain.ts` — bodies as plain parameters,
+    analytic terrain built from them.
+  - `kepler.ts` — two-body motion: universal-variable propagation (all
+    conics, including straight up and down), orbit shape, path sampling.
+  - `predict.ts` — where a coast meets the ground.
+  - `orbit.ts` — orbital elements for display.
+  - `products.ts`, `hash.ts` — data products with content ids and
+    provenance.
+- `src/scene/` — React Three Fiber view: terrain LOD meshes, the local
+  player's client (`Player.tsx`: input, camera, prediction, HUD,
+  autosave), trajectory markers and map overlays, the map camera. Views
+  read the world and never own simulation state.
+
+Conventions: +Y is the asteroid's north pole; longitude increases eastward,
+the direction of right-handed rotation about +Y (from +X towards −Z).
+Gravity is inverse-square (point mass). Its strength keeps the prototype's
+surface gravity of about 4.8 m/s², far above what a real 1 km rock would have
+(about 6e-4 m/s²); see `muFromDensity` in `src/sim/body.ts`.
