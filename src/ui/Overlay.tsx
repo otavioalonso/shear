@@ -5,7 +5,7 @@ import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
 import { loadStarCatalog } from '../scene/skyData'
-import { processFinishedJobs } from './jobs'
+import { processFinishedJobs, readoutStatus } from './jobs'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
 import Workbench from './Workbench'
@@ -73,6 +73,7 @@ export default function Overlay() {
           Exposing {exposing.request.frame}: {((exposing.endTick - world!.tick) * SIM_DT).toFixed(1)} s left
         </div>
       )}
+      {readoutStatus() && <div className="panel status">{readoutStatus()}</div>}
       {!game.sky && <div className="panel status">Loading the star catalog…</div>}
       <div className="toasts">
         {ui.toasts.map(t => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}
