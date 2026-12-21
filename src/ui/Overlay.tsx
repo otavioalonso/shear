@@ -5,6 +5,7 @@ import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
+import { claimNearby, cleanNearby } from './actions'
 import { processFinishedJobs, readoutStatus } from './jobs'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
@@ -13,14 +14,13 @@ import Workbench from './Workbench'
 import { useTick, useUi } from './useUi'
 import './Overlay.css'
 
-const STARTER = 'starter-camera'
 const ASTROGRAPH = 'astrograph'
 
-function deployCamera(instrumentId = STARTER, what = 'Camera') {
+function deployCamera(instrumentId: string, what: string) {
   const runner = game.runner
   if (!runner) return
   if (!instruments.has(instrumentId)) return
-  const id = `${game.localId}:${instrumentId === STARTER ? 'camera' : instrumentId}:${runner.world.tick}`
+  const id = `${game.localId}:${instrumentId}:${runner.world.tick}`
   submit(runner, { type: 'deploy', player: game.localId, id, kind: 'telescope', instrumentId },
     r => toast(r.ok ? `${what} set up. Stand next to it and press O to observe.` : `Cannot set up here: ${r.error}`, r.ok ? 'good' : 'bad'))
 }
@@ -66,7 +66,8 @@ export default function Overlay() {
       else if (e.code === 'KeyB') setOverlay(ui.workbench ? null : 'workbench')
       else if (ui.blocking) return
       else if (e.code === 'KeyO') setOverlay('observe')
-      else if (e.code === 'KeyT') deployCamera()
+      else if (e.code === 'KeyF') claimNearby()
+      else if (e.code === 'KeyC') cleanNearby()
       else if (e.code === 'KeyY') deployAstrograph()
       else if (e.code === 'KeyZ') setOverlay('wait')
     }

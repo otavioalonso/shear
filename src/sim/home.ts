@@ -1,6 +1,8 @@
 import { Vector3 } from 'three'
 import { getBody, muFromDensity, toBodyFixed, type Body, type BodyParams } from './body'
 import { sunDirection } from './astro/sun'
+import { placeDerelict } from './derelict'
+import { addPlayer, createWorld, worldTime, type Universe, type WorldState } from './world'
 
 const radius = 1.1e6 // m
 
@@ -79,4 +81,17 @@ export function morningSite(body: Body, epochJD: number, t: number, sunAltitude:
   }
   const a = site(H)
   return climbs(a) ? a : site(-H)
+}
+
+/**
+ * A new world on the home planet with one player, who wakes in the morning
+ * (morningSite) a walk of a few minutes from the abandoned telescope
+ * (placeDerelict).
+ */
+export function newHomeWorld(playerId: string, universe?: Universe): WorldState {
+  const world = createWorld([HOME_PARAMS], universe)
+  const site = morningSite(HOME, world.universe.epochJD, worldTime(world), 30)
+  addPlayer(world, playerId, HOME.id, [site.x, site.y, site.z])
+  placeDerelict(world, HOME, site)
+  return world
 }

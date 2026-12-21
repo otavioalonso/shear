@@ -595,26 +595,31 @@ What exists:
    blackbody colours), eye adaptation (about V = 6.5 at night, V = 3 with
    sunlit ground in view), the Sun as the only light, day and night from the
    home world's 9.5-hour rotation; a new player wakes in the morning.
-2. A camera (25 mm f/2, 1024² CCD, 7° field) deployed as a structure (T),
-   observing through validated commands (O): bias, flat, dark and science
-   frames, with a horizon limit and a 30° Sun-avoidance limit.
+2. An abandoned telescope to find by its distress beacon (signal strength
+   and bearing on the HUD), claim (F) and restore: clean the dusty lens (C)
+   and find focus by hand (frames at several focuser settings, a focus
+   curve on the workbench). On it, a wide-field camera (25 mm f/2, 1024²
+   CCD, 7° field) observing through validated commands (O): bias, flat,
+   dark and science frames, with a horizon limit and a 30° Sun-avoidance
+   limit.
 3. Raw frames synthesised physically: Airy PSF with aberrations and jitter,
    zodiacal background, vignetting and pixel response, dark current and hot
    pixels, cosmic-ray tracks, Poisson noise, saturation with bleeding, read
    noise, bias pattern, 16-bit ADC; the mount's reported pointing is off by
    a few tenths of a degree.
-4. A workbench (B) with five stages: master bias, master flat, detrending
+4. A workbench (B) with six stages: focus curve, master bias, master flat, detrending
    with cosmic-ray rejection, source extraction (matched filter, fake-star
    completeness, false detections from the negative image), and astrometric
    and photometric calibration against the known stars.
-5. The First Light campaign: eight steps checked against the world and the
+5. The First Light campaign: ten steps checked against the world and the
    player's products, granting the first knowledge.
 
 Measured in the end-to-end test: read noise and vignetting recovered to a
 few per cent, about 4,400 sources with no false detections in a 10 s frame,
 64 known stars matched, the mount's 0.47° pointing error found to a fraction
 of a pixel, and the photometric zero point within 0.1 mag of what the optics
-predict.
+predict. The focus curve finds best focus to a few micrometres, and stars
+grow out of focus as geometric optics predicts (within 20 %).
 
 Next for this slice: resources and fabrication, so the camera is something
 you build rather than something you are given; products that survive a

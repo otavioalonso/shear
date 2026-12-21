@@ -2,14 +2,16 @@ import { FILTER_V } from '../../sim/sky/photometry'
 import type { Instrument } from '../../sim/optics/instrument'
 
 /**
- * The seed's built-in camera: a 25 mm f/2 lens on a small uncooled CCD,
+ * The camera on the abandoned telescope (src/sim/derelict.ts), like the
+ * small lens-and-CCD cameras of all-sky and meteor surveys: a 25 mm f/2
+ * lens on a small uncooled CCD,
  * a wide field (about 7°) and coarse pixels (about 25″). Stars down to
  * V ≈ 13 in a 30 s exposure. Its lens is soft (aberrations of about 20″ σ, so stars cover about two pixels)
  * and its mount reports where it points to only about 0.3°.
  */
 export const instrument: Instrument = {
   id: 'starter-camera',
-  name: 'Seed camera (25 mm f/2)',
+  name: 'Wide-field camera (25 mm f/2)',
   aperture: 0.025,
   obstruction: 0,
   focalLength: 0.05,

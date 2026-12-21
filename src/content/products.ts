@@ -12,6 +12,7 @@ export const KIND = {
   CALIBRATED_CATALOG: 'calibrated-catalog',
   ASTROMETRIC_CATALOG: 'astrometric-catalog',
   PARALLAX_SOLUTION: 'parallax-solution',
+  FOCUS_CURVE: 'focus-curve',
 } as const
 
 /** Detections on one image, in pixel coordinates (instrumental). */
@@ -118,6 +119,23 @@ export interface ParallaxSolution {
   errorFloor: number            // mas, added in quadrature to every position (from the reference stars' scatter)
   frames: { jd: number, observerAU: [number, number, number], refRms: number, refs: number }[]
   stars: StarAstrometry[]
+}
+
+/**
+ * Star sizes in frames taken at several focuser settings, and the setting
+ * where they are smallest (from a parabola fitted to FWHM²).
+ */
+export interface FocusCurve {
+  images: string[]              // ids of the raw frames
+  instrumentId: string
+  structureId: string
+  focuser: number[]             // mm, by frame
+  fwhm: number[]                // arcsec, median over bright stars, by frame
+  fwhmErr: number[]             // arcsec
+  stars: number[]               // stars measured, by frame
+  best: number                  // mm, focuser reading at the minimum
+  bestErr: number               // mm, 1σ
+  minFwhm: number               // arcsec, at the minimum (from the fit)
 }
 
 export const imageOf = (p: DataProduct): Image => p.data as Image

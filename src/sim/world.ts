@@ -7,6 +7,7 @@ import { DAY, DEG } from './astro/constants'
 import {
   SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
+import type { OpticsState } from './optics/condition'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -46,11 +47,30 @@ export interface Universe {
 export interface Structure {
   id: string
   kind: string            // e.g. 'telescope'
-  owner: string           // player id
+  owner: string           // player id, or NOBODY for an abandoned structure anyone may claim
   bodyId: string
   site: Vec3              // body-fixed position on the surface
   instrumentId?: string   // for telescopes: which instrument (content/instruments)
+  /** For telescopes that can get dirty and out of focus (absent: perfect optics). */
+  condition?: TelescopeCondition
 }
+
+/** The owner of a structure nobody has claimed. */
+export const NOBODY = ''
+
+/**
+ * The state of a telescope's optics. The focuser reading is what its owner
+ * sees; where best focus lies is part of the world (as the truth always
+ * is) but the game never shows it: the player measures it (focus curve).
+ */
+export interface TelescopeCondition {
+  dust: number            // fraction of the aperture area covered, 0..1
+  focuser: number         // mm, the focuser's reading
+  bestFocus: number       // mm, the reading where stars are sharpest
+}
+
+/** Range of a focuser's travel, mm. */
+export const FOCUSER_RANGE = [0, 25] as const
 
 /** A scheduled piece of work with a known end, e.g. an exposure. */
 export interface Job {
@@ -61,6 +81,8 @@ export interface Job {
   request: ObservationRequest
   startTick: number
   endTick: number
+  /** The telescope's optics when the exposure started (telescopes with a condition). */
+  optics?: OpticsState
 }
 
 /**
@@ -88,6 +110,12 @@ export type Command =
    * to allow it at all (docs/game-design.md, 11.3).
    */
   | { type: 'wait', player: string, seconds: number }
+  /** Take over an abandoned structure; you must be standing next to it. */
+  | { type: 'claim', player: string, structureId: string }
+  /** Clean the dust off your telescope's optics; next to it. */
+  | { type: 'clean', player: string, structureId: string }
+  /** Turn your telescope's focuser to a reading (mm); next to it. */
+  | { type: 'focus', player: string, structureId: string, position: number }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
@@ -150,6 +178,8 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
 // --- Commands ----------------------------------------------------------------
 
 const ID_RE = /^[\w:.-]{1,80}$/
+/** m: how close you must stand to work on a structure by hand. */
+export const REACH = 15
 const SUN_AVOIDANCE = 30 // deg: no telescope points closer to the Sun than this
 
 /** The altitude (deg) of an ICRS direction above the local horizon of a body-fixed site, at time t. */
@@ -214,7 +244,40 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
         request: { frame: r.frame, exposure: r.exposure, ra: r.ra, dec: r.dec, rotation: r.rotation },
         startTick: world.tick,
         endTick: world.tick + Math.max(1, Math.ceil(r.exposure / SIM_DT)),
+        ...(s.condition ? {
+          optics: {
+            dust: s.condition.dust,
+            defocus: (s.condition.focuser - s.condition.bestFocus) * 1e-3,
+            focuser: s.condition.focuser,
+          },
+        } : {}),
       }
+      return { ok: true }
+    }
+    case 'claim':
+    case 'clean':
+    case 'focus': {
+      const s = world.structures[cmd.structureId]
+      if (!s) return fail('no such structure')
+      if (structurePosition(world, s).distanceTo(load(player.pos)) > REACH) return fail('too far away')
+      if (cmd.type === 'claim') {
+        if (s.owner !== NOBODY) return fail('already claimed')
+        s.owner = cmd.player
+        return { ok: true }
+      }
+      if (s.owner !== cmd.player) return fail('not yours')
+      if (!s.condition) return fail('nothing to adjust')
+      for (const j of Object.values(world.jobs)) {
+        if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
+      }
+      if (cmd.type === 'clean') {
+        s.condition.dust = 0
+        return { ok: true }
+      }
+      if (!(cmd.position >= FOCUSER_RANGE[0] && cmd.position <= FOCUSER_RANGE[1])) {
+        return fail(`focuser runs from ${FOCUSER_RANGE[0]} to ${FOCUSER_RANGE[1]} mm`)
+      }
+      s.condition.focuser = cmd.position
       return { ok: true }
     }
     case 'complete-step': {

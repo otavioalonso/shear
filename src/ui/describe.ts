@@ -1,4 +1,4 @@
-import type { AstrometricCatalog, CalibratedCatalog, ParallaxSolution, SourceCatalog } from '../content/products'
+import type { AstrometricCatalog, CalibratedCatalog, FocusCurve, ParallaxSolution, SourceCatalog } from '../content/products'
 import { KIND, imageOf } from '../content/products'
 import type { DataProduct } from '../sim/products'
 
@@ -8,7 +8,7 @@ export function describe(p: DataProduct): string {
     const img = imageOf(p)
     const h = img.header
     const what = img.unit === 'e-' ? 'calibrated science' : h.frame.replace('-', ' ')
-    return `${what}${h.exposure ? ` ${h.exposure} s` : ''}`
+    return `${what}${h.exposure ? ` ${h.exposure} s` : ''}${h.focuser !== undefined && h.frame === 'science' ? ` @ ${h.focuser.toFixed(3)} mm` : ''}`
   }
   if (p.kind === KIND.SOURCE_CATALOG) return `${(p.data as SourceCatalog).x.length} sources`
   if (p.kind === KIND.CALIBRATED_CATALOG) {
@@ -23,6 +23,10 @@ export function describe(p: DataProduct): string {
   if (p.kind === KIND.PARALLAX_SOLUTION) {
     const s = (p.data as ParallaxSolution).stars[0]
     return s ? `parallax of ${s.id}: ${s.parallax.toFixed(0)} ± ${s.parallaxErr.toFixed(0)} mas` : 'parallax solution'
+  }
+  if (p.kind === KIND.FOCUS_CURVE) {
+    const c = p.data as FocusCurve
+    return Number.isFinite(c.best) ? `focus curve: best ${c.best.toFixed(3)} ± ${c.bestErr.toFixed(3)} mm` : 'focus curve: no minimum'
   }
   return p.kind
 }

@@ -1,5 +1,8 @@
-import { HOME, HOME_PARAMS, morningSite } from '../sim/home'
-import { addPlayer, createWorld, deserializeWorld, serializeWorld, worldTime, type WorldState } from '../sim/world'
+import { toBodyFixed } from '../sim/body'
+import { DERELICT_ID, placeDerelict } from '../sim/derelict'
+import { HOME, HOME_PARAMS, morningSite, newHomeWorld } from '../sim/home'
+import { addPlayer, deserializeWorld, serializeWorld, worldTime, type WorldState } from '../sim/world'
+import { load } from '../sim/vec'
 
 const SAVE_KEY = 'shear.world'
 /** Where a save from before the home world (on the old asteroid) is kept. */
@@ -11,11 +14,7 @@ function spawn(world: WorldState, localId: string): void {
   addPlayer(world, localId, HOME_PARAMS.id, [site.x, site.y, site.z])
 }
 
-function newWorld(localId: string): WorldState {
-  const world = createWorld([HOME_PARAMS])
-  spawn(world, localId)
-  return world
-}
+const newWorld = (localId: string): WorldState => newHomeWorld(localId)
 
 /**
  * The saved world from this browser, or a new one. Add `?fresh` to the URL
@@ -35,6 +34,11 @@ export function loadOrCreateWorld(localId: string): WorldState {
           return newWorld(localId)
         }
         if (!world.players[localId]) spawn(world, localId)
+        // Saves from before the abandoned telescope: put it within a walk of the player.
+        if (!world.structures[DERELICT_ID]) {
+          const me = world.players[localId]
+          placeDerelict(world, HOME, toBodyFixed(HOME, worldTime(world), load(me.pos)))
+        }
         return world
       }
     } catch (err) {

@@ -1,9 +1,15 @@
 import type { Campaign, ProgressContext } from '../../sim/progress/campaign'
-import { KIND, imageOf } from '../products'
+import { KIND, imageOf, type FocusCurve } from '../products'
 
 const images = (ctx: ProgressContext) => ctx.products.list(KIND.IMAGE).map(imageOf)
 const frames = (ctx: ProgressContext, frame: string) =>
   images(ctx).filter(i => i.header.frame === frame && i.unit === 'ADU').length
+const telescopes = ({ world, playerId }: ProgressContext) =>
+  Object.values(world.structures).filter(s => s.owner === playerId && s.kind === 'telescope')
+const focusCurves = (ctx: ProgressContext) =>
+  ctx.products.list(KIND.FOCUS_CURVE).filter(p => p.qa?.passed).map(p => p.data as FocusCurve)
+/** In focus: within twice the curve's error of its best, and never worse than 5 µm (a tenth of a pixel of blur at f/2). */
+const inFocus = (reading: number, c: FocusCurve) => Math.abs(reading - c.best) <= Math.max(2 * c.bestErr, 0.005)
 
 /**
  * First Light: from a bare camera to a calibrated catalog of real stars.
@@ -13,18 +19,26 @@ export const campaign: Campaign = {
   id: 'first-light',
   title: 'First Light',
   summary:
-    'Build your first eye on the sky: set up the camera, learn its flaws from calibration frames, '
-    + 'photograph a star field, and tie what you see to the stars you know.',
+    'Find the old telescope whose beacon is still calling, bring it back to life, learn its flaws from '
+    + 'calibration frames, photograph a star field, and tie what you see to the stars you know.',
   requires: [],
   grants: ['first-light', 'calibrated-imaging'],
   steps: [
     {
-      id: 'deploy',
-      title: 'Set up the camera',
-      description: 'Your camera needs a steady footing. Set it up on the ground.',
-      hint: 'Press T to deploy it where you stand.',
-      done: ({ world, playerId }) =>
-        Object.values(world.structures).some(s => s.owner === playerId && s.kind === 'telescope'),
+      id: 'find',
+      title: 'Follow the beacon',
+      description:
+        'Your receiver picks up a distress beacon at 406 MHz: something on this world is still calling. '
+        + 'Follow the signal and claim what you find.',
+      hint: 'Walk where the signal is strongest. Next to it, press F.',
+      done: ctx => telescopes(ctx).length > 0,
+    },
+    {
+      id: 'clean',
+      title: 'Clean the lens',
+      description: 'Years of dust and frost cover the lens and steal its light. Clean it.',
+      hint: 'Stand next to the telescope and press C.',
+      done: ctx => telescopes(ctx).some(s => !s.condition || s.condition.dust === 0),
     },
     {
       id: 'bias',
@@ -44,11 +58,24 @@ export const campaign: Campaign = {
       done: ctx => frames(ctx, 'flat') >= 3,
     },
     {
+      id: 'focus',
+      title: 'Find focus',
+      description:
+        'The focuser has slipped and the stars are blurred. Photograph stars at several focuser settings, '
+        + 'on both sides of focus, measure where they are smallest, and set the focuser there.',
+      hint: 'Press O: change the focuser, take short Science frames, at least four settings. '
+        + 'Workbench: Focus curve. Then set the focuser to its best value.',
+      done: ctx => focusCurves(ctx).some(c => telescopes(ctx).some(s =>
+        s.id === c.structureId && s.condition !== undefined && inFocus(s.condition.focuser, c))),
+    },
+    {
       id: 'science',
       title: 'Photograph a star field',
-      description: 'Point the camera at the sky, away from the Sun and above the horizon, and take an exposure.',
+      description: 'Now in focus, point the camera at the sky, away from the Sun and above the horizon, and take an exposure.',
       hint: 'Look at the sky, press O, choose Science.',
-      done: ctx => frames(ctx, 'science') >= 1,
+      done: ctx => images(ctx).some(i => i.header.frame === 'science' && i.unit === 'ADU'
+        && (i.header.focuser === undefined
+          || focusCurves(ctx).some(c => c.structureId === i.header.structureId && inFocus(i.header.focuser!, c)))),
     },
     {
       id: 'masters',

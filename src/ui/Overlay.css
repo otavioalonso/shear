@@ -57,6 +57,7 @@
 .plot figcaption { color: #9fb6c2; font-size: 11px; margin-bottom: 2px; }
 .plot .axis { stroke: #2c5566; }
 .plot .curve { fill: none; stroke: #00ffcc; stroke-width: 1.5; }
+.plot .curve.fit { stroke: #ffb347; stroke-dasharray: 4 3; }
 .plot .dot { fill: #00ffcc; }
 .plot .tick { fill: #6f8794; font-size: 10px; }
 .plot .tick.end { text-anchor: end; }

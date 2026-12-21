@@ -56,3 +56,28 @@ export function firstLightData(): FirstLightData {
   cached = { biases, flats, science, masterBias, masterFlat, calibrated, sources, solved }
   return cached
 }
+
+/** The true best-focus reading of the focus fixtures, mm. */
+export const FOCUS_TRUTH = 12.137
+
+let focusCached: DataProduct[] | null = null
+
+/**
+ * Star frames (5 s, Orion) at seven focuser settings from 0.12 mm inside
+ * to 0.12 mm outside best focus, on clean optics: the input of a focus curve.
+ */
+export function focusFrames(): DataProduct[] {
+  if (focusCached) return focusCached
+  const camera = instruments.get('starter-camera')!
+  const sky = testSky()
+  focusCached = [-0.12, -0.08, -0.04, 0, 0.04, 0.08, 0.12].map((d, i) => {
+    const focuser = +(FOCUS_TRUTH + d + 0.003).toFixed(3) // not quite on the grid of truth
+    const job: Job = {
+      id: `focus${i}`, kind: 'observation', owner: 'p', structureId: 'scope', startTick: 2000 + 700 * i, endTick: 2000 + 700 * i,
+      request: { frame: 'science', exposure: 5, ra: 83.8, dec: -5.4, rotation: 10 },
+      optics: { dust: 0, defocus: (focuser - FOCUS_TRUTH) * 1e-3, focuser },
+    }
+    return observationProduct(UNIVERSE_DEFAULTS, ASTEROID, job, camera, sky)
+  })
+  return focusCached
+}

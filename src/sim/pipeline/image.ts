@@ -30,4 +30,6 @@ export interface ImageHeader {
   saturation: number        // ADU at full well
   /** Observer's heliocentric position at mid-exposure (ICRS, AU), for parallax work. */
   observerAU: [number, number, number]
+  /** The focuser's reading during the exposure, mm (telescopes with a focuser). */
+  focuser?: number
 }

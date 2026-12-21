@@ -41,7 +41,13 @@ export interface QA {
 /** One number or one plot on a workbench. */
 export type Diagnostic =
   | { type: 'value', label: string, value: number | string, unit?: string, pass?: boolean, help?: string }
-  | { type: 'curve', label: string, x: number[], y: number[], xLabel: string, yLabel: string, logX?: boolean }
+  | {
+    type: 'curve', label: string, x: number[], y: number[], xLabel: string, yLabel: string, logX?: boolean
+    /** Draw x, y as separate measurements, not joined by a line. */
+    pointsOnly?: boolean
+    /** A model drawn over the measurements, e.g. a fit. */
+    fit?: { x: number[], y: number[] }
+  }
 
 export interface MakeProductOptions {
   stage: StageRef

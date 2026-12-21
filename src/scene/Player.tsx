@@ -8,7 +8,8 @@ import { latLon, orbitalElements } from '../sim/orbit'
 import { advance, displayPos, displayTime, type Runner } from '../sim/runner'
 import { corotatingVelocity, toBodyFixed, toInertial } from '../sim/body'
 import { DEG } from '../sim/astro/constants'
-import { bodyOf, worldTime } from '../sim/world'
+import { NOBODY, bodyOf, worldTime } from '../sim/world'
+import { DERELICT_ID, beaconSignal } from '../sim/derelict'
 import { load, store, type Vec3 } from '../sim/vec'
 import { setDepthRange } from './depthRange'
 import { game, toast, ui } from './game'
@@ -91,6 +92,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
   const pitchDelta = useRef(0)
   const pitch = useRef(0)
   const heading = useRef<THREE.Vector3 | null>(null) // body-fixed
+  const beacon = useRef({ time: -Infinity, dbm: -Infinity })
   if (heading.current === null) {
     const me = runner.world.players[localId]
     heading.current = toBodyFixed(bodyOf(runner.world, me.bodyId), worldTime(runner.world), load(me.heading))
@@ -244,6 +246,21 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       }
       // Speed over the ground (the ground itself moves, about 0.4 m/s at the equator).
       stats.speed = t.vel.clone().sub(corotatingVelocity(body, t.pos)).length()
+      // The derelict's beacon, until someone claims it (and switches it off).
+      const derelict = runner.world.structures[DERELICT_ID]
+      if (derelict && derelict.owner === NOBODY && derelict.bodyId === body.id) {
+        if (game.renderTime - beacon.current.time > 0.5 || game.renderTime < beacon.current.time) {
+          // The receiver's antenna is 1.5 m above the ground.
+          const rx = toBodyFixed(body, game.renderTime, renderPos.clone().addScaledVector(t.up, 1.5))
+          beacon.current = { time: game.renderTime, dbm: beaconSignal(body, load(derelict.site), rx).dbm }
+        }
+        // Bearing: the direction to it in the horizontal plane, against where you face.
+        const to = toInertial(body, game.renderTime, load(derelict.site)).sub(renderPos)
+        to.addScaledVector(t.up, -to.dot(t.up))
+        const right = h.clone().cross(t.up)
+        stats.beaconDbm = beacon.current.dbm
+        stats.beaconBearing = Math.atan2(to.dot(right), to.dot(h)) / DEG
+      }
       hudRef.current.update(stats)
     }
   })

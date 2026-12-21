@@ -5,7 +5,7 @@ import { radecToVector, vectorToRadec } from '../sim/astro/frames'
 import { julianDate } from '../sim/astro/time'
 import { DEG } from '../sim/astro/constants'
 import { submit } from '../sim/runner'
-import { altitudeAt, bodyOf, worldTime, type ObservationRequest } from '../sim/world'
+import { FOCUSER_RANGE, altitudeAt, bodyOf, worldTime, type ObservationRequest } from '../sim/world'
 import { game, toast } from '../scene/game'
 import { nearestTelescope } from './actions'
 import { nearbyStars } from './targets'
@@ -43,12 +43,14 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
     return { ra, dec, alt, sunSep }
   }, [runner, scope, aim, stars])
   const instrument = scope ? instruments.get(runner.world.structures[scope]?.instrumentId ?? '') : undefined
+  const condition = scope ? runner.world.structures[scope]?.condition : undefined
+  const [focuser, setFocuser] = useState(condition?.focuser ?? 0)
 
   if (!scope) {
     return (
       <div className="panel dialog">
         <h2>Observe</h2>
-        <p>Stand next to your camera to use it. Press <kbd>T</kbd> to set one up here.</p>
+        <p>Stand next to your telescope to use it. Follow the beacon to find one, and press <kbd>F</kbd> to claim it.</p>
         <button onClick={onClose}>Close</button>
       </div>
     )
@@ -56,6 +58,11 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
 
   const go = () => {
     const id = `${game.localId}:${scope}:${runner.world.tick}`
+    // Turn the focuser first: commands apply in order, so the exposure sees the new setting.
+    if (condition && focuser !== condition.focuser) {
+      submit(runner, { type: 'focus', player: game.localId, structureId: scope, position: focuser },
+        r => { if (!r.ok) toast(`Cannot turn the focuser: ${r.error}`, 'bad') })
+    }
     submit(runner, {
       type: 'observe', player: game.localId, id, structureId: scope,
       request: { frame, exposure: frame === 'bias' ? 0 : exposure, ra: target.ra, dec: target.dec, rotation: 0 },
@@ -83,6 +90,11 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
         <label>Exposure (s) <input type="number" min={0.1} max={600} step={0.5} value={exposure}
           onChange={e => setExposure(Math.max(0.1, Math.min(600, Number(e.target.value) || 0.1)))} /></label>
       )}
+      {condition && (
+        <label>Focuser (mm) <input type="number" min={FOCUSER_RANGE[0]} max={FOCUSER_RANGE[1]} step={0.01} value={focuser}
+          onChange={e => setFocuser(+Math.max(FOCUSER_RANGE[0], Math.min(FOCUSER_RANGE[1], Number(e.target.value) || 0)).toFixed(3))} /></label>
+      )}
+      {condition && condition.dust > 0 && <p className="note bad">The lens is dusty: about {Math.round(condition.dust * 100)} % of it is covered. Press C to clean it.</p>}
       {frame === 'science' && stars.length > 0 && (
         <label>Point at <select value={aim} onChange={e => setAim(e.target.value)}>
           <option value="look">where you look</option>

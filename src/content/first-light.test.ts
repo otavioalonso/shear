@@ -16,7 +16,8 @@ import { photonRate } from '../sim/sky/photometry'
 import { createWorld, type Job } from '../sim/world'
 import { loadCatalog } from '../testing/catalog'
 import { campaigns, instruments, stages } from './registry'
-import type { CalibratedCatalog } from './products'
+import type { CalibratedCatalog, FocusCurve } from './products'
+import { FOCUS_TRUTH, focusFrames } from '../testing/fixtures'
 
 const sky = createSkyModel(loadCatalog(), UNIVERSE_DEFAULTS.seed)
 const camera = instruments.get('starter-camera')!
@@ -111,13 +112,25 @@ describe('First Light, end to end', () => {
   it('completes the campaign, step by step', () => {
     const store = createMemoryStore()
     const world = createWorld([ASTEROID_PARAMS])
-    world.structures.scope = { id: 'scope', kind: 'telescope', owner: 'p', bodyId: 'asteroid', site: [0, 1000, 0], instrumentId: camera.id }
     const fl = campaigns.get('first-light')!
     const progress = () => stepsDone(fl, { world, playerId: 'p', products: store })
-    expect(progress()).toEqual(['deploy'])
+    expect(progress()).toEqual([])
+    // Found and claimed: dusty and out of focus.
+    world.structures.scope = {
+      id: 'scope', kind: 'telescope', owner: 'p', bodyId: 'asteroid', site: [0, 1000, 0], instrumentId: camera.id,
+      condition: { dust: 0.4, focuser: FOCUS_TRUTH + 0.06, bestFocus: FOCUS_TRUTH },
+    }
+    expect(progress()).toEqual(['find'])
+    world.structures.scope.condition!.dust = 0
     for (const p of [...biases, ...flats, science]) store.put(p)
-    expect(progress()).toEqual(['deploy', 'bias', 'flat', 'science'])
+    expect(progress()).toEqual(['find', 'clean', 'bias', 'flat'])
+    // A focus run, then the focuser set where the curve bottoms out.
+    const focus = runStage(stages.get('focus-curve')!, { frames: focusFrames() }, {}, ctx, meta)
+    focus.products.forEach(p => store.put(p))
+    expect(progress()).toEqual(['find', 'clean', 'bias', 'flat'])
+    world.structures.scope.condition!.focuser = +(focus.products[0].data as FocusCurve).best.toFixed(3)
+    expect(progress()).toEqual(['find', 'clean', 'bias', 'flat', 'focus', 'science'])
     for (const r of [bias, flat, calibrated, sources, solved]) r.products.forEach(p => store.put(p))
     expect(progress()).toEqual(fl.steps.map(s => s.id))
-  })
+  }, 60000) // seven focus frames are made on the way
 })

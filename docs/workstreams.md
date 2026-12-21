@@ -196,16 +196,23 @@ playable end to end. Everything below builds on it.
   real observatories), so it points better; better astrometry makes later
   parallaxes more precise. A personal star atlas fills in.
 
-### W5. The abandoned telescope (requested)
-- **Goal:** instead of being handed a camera, the player finds an abandoned
-  telescope somewhere on the home world and restores it. A narrative hook (who
-  left it?) and a reason to explore.
-- **Plan:** a structure placed deterministically from the universe seed at
-  world creation, findable by physics (a specular glint in sunlight seen
-  from afar, a faint radio beacon); claiming it (a world command); its state
-  (dust on the optics raises scattered light, a misaligned mount, a
-  degraded detector) shows up in its images and is fixed through campaign
-  steps. First Light starts from it.
+### W5. The abandoned telescope
+- **Done:** the derelict (`src/sim/derelict.ts`), placed from the universe
+  seed on the highest ground within 400 m of a spot 1.2–2 km from where the
+  player wakes; its distress beacon (5 W at 406 MHz: Friis free-space loss
+  plus knife-edge diffraction over the worst ridge, ITU-R P.526) shown as
+  signal strength and bearing on the HUD; `claim`, `clean` and `focus`
+  commands from within 15 m; dust that blocks its share of the aperture and
+  a slipped focuser whose blur follows geometric optics
+  (`src/sim/optics/condition.ts`), both recorded in each job so images stay
+  reproducible; the `focus-curve` stage (moments of bright stars in raw
+  frames, a parabola in FWHM², the minimum and its error), tested against
+  the truth to a few micrometres. First Light starts from it (find, clean,
+  focus).
+- **Next:** a specular glint from its optics, to spot it from afar; more
+  of its state (a misaligned mount that A0's pointing model fixes, a
+  degraded detector); the story of who left it; in a shared world, one
+  derelict per player or a race to claim it (W2).
 
 ## Open design questions
 
