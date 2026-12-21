@@ -28,6 +28,13 @@ export interface CraterParams {
   density: number        // c in N(>D) = c·D⁻², per m² (dimensionless with D in m)
   minDiameter: number    // m
   maxDiameter: number    // m
+  /**
+   * Simple-to-complex transition diameter (m). Above it craters collapse into
+   * shallow complex craters whose depth grows only as D^0.3 (Pike 1980;
+   * icy bodies: Schenk 2002). It scales as 1/g: about 18 km on the Moon,
+   * about 10 km on a Pluto-sized icy world. Absent: every crater is simple.
+   */
+  transitionDiameter?: number
 }
 
 export interface Crater {
@@ -88,8 +95,11 @@ export function createCraters(bodyRadius: number, seed: string, p: CraterParams)
     const c: Crater = { x: s * Math.cos(phi), y: zz, z: s * Math.sin(phi), radius: D / 2, depth: 0, rim: 0, fresh: 0 }
     // Degradation time ∝ D²: below ~30 m almost every crater is degraded.
     c.fresh = 0.1 + 0.9 * rng() ** (2 * Math.max(1, (30 / D) ** 2))
-    c.depth = DEPTH_RATIO * D * c.fresh
-    c.rim = RIM_RATIO * D * c.fresh
+    // Complex craters: depth and rim grow as D^0.3 above the transition.
+    const Dt = p.transitionDiameter ?? Infinity
+    const scale = D <= Dt ? D : Dt * (D / Dt) ** 0.3
+    c.depth = DEPTH_RATIO * scale * c.fresh
+    c.rim = RIM_RATIO * scale * c.fresh
     craters.push(c)
     // Register in every cell the crater can reach, by sampling its cap.
     const reach = (REACH * c.radius) / bodyRadius // rad
@@ -122,7 +132,8 @@ export function createCraters(bodyRadius: number, seed: string, p: CraterParams)
     return (1 - w) * bowl(c, r) + w * ejecta(c, r)
   }
 
-  const maxRim = RIM_RATIO * p.maxDiameter
+  const Dt = p.transitionDiameter ?? Infinity
+  const maxRim = RIM_RATIO * (p.maxDiameter <= Dt ? p.maxDiameter : Dt * (p.maxDiameter / Dt) ** 0.3)
   const maxRise = 2.5 * maxRim
 
   function height(x: number, y: number, z: number): number {

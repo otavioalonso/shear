@@ -6,6 +6,7 @@ import type { Body } from '../sim/body'
 import { sunDirection } from '../sim/astro/sun'
 import { DEG } from '../sim/astro/constants'
 import { game, toast, ui } from './game'
+import { STYLE } from './style'
 
 const DISTANCE = 80000
 
@@ -76,7 +77,7 @@ export default function Sun({ body }: { body: Body }) {
     }
     if (glare.current) {
       glare.current.position.copy(p)
-      glare.current.scale.setScalar(DISTANCE * Math.tan(sun.angularRadius) * 40)
+      glare.current.scale.setScalar(DISTANCE * Math.tan(sun.angularRadius) * STYLE.sunGlare)
     }
   })
 

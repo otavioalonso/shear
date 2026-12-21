@@ -52,7 +52,7 @@ function pathFor(pos: THREE.Vector3, vel: THREE.Vector3, mu: number, prediction:
  * path, apsides, the player and the landing point.
  */
 export default function Trajectory({ body }: { body: Body }) {
-  const markerScale = body.radius / 200
+  const markerScale = Math.min(body.radius / 200, 5) // markers a few metres across, whatever the body
   const landingRef = useRef<THREE.Mesh>(null)
   const arrowRef = useRef<THREE.Mesh>(null)
   const playerMarkerRef = useRef<THREE.Mesh>(null)

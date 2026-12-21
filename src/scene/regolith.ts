@@ -24,6 +24,27 @@ import * as THREE from 'three'
  * by at most a few tens of centimetres. Both fade out by 40 m, where they
  * would be smaller than a pixel and would only alias.
  */
+/**
+ * The fine relief is computed relative to an anchor near the viewer, a
+ * multiple of PERIOD metres in body-fixed coordinates, and repeats exactly
+ * every PERIOD metres; so the shader works with small, exact numbers on a
+ * body a million metres across, and moving the anchor changes nothing.
+ */
+const PERIOD = 2048 // m
+const uniforms = {
+  uOriginHi: { value: new THREE.Vector3() },
+  uOriginLo: { value: new THREE.Vector3() },
+}
+
+/** Move the anchor of the fine relief near `bodyFixed` (call once per frame). */
+export function setRegolithOrigin(bodyFixed: THREE.Vector3): void {
+  const snap = (x: number) => Math.round(x / PERIOD) * PERIOD
+  const o = [snap(bodyFixed.x), snap(bodyFixed.y), snap(bodyFixed.z)]
+  const hi = o.map(Math.fround)
+  uniforms.uOriginHi.value.set(hi[0], hi[1], hi[2])
+  uniforms.uOriginLo.value.set(o[0] - hi[0], o[1] - hi[1], o[2] - hi[2])
+}
+
 export function createRegolithMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -32,9 +53,20 @@ export function createRegolithMaterial(): THREE.MeshStandardMaterial {
     metalness: 0,
   })
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uOriginHi = uniforms.uOriginHi
+    shader.uniforms.uOriginLo = uniforms.uOriginLo
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyPos = position;')
+      .replace('#include <common>', `#include <common>
+        attribute vec3 aCenterHi;
+        attribute vec3 aCenterLo;
+        uniform vec3 uOriginHi;
+        uniform vec3 uOriginLo;
+        varying vec3 vBodyPos;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        // Body-fixed position relative to the anchor: the differences of
+        // nearly equal 32-bit numbers are exact (Sterbenz), so this keeps
+        // millimetres a million metres from the centre.
+        vBodyPos = ( ( aCenterHi - uOriginHi ) + ( aCenterLo - uOriginLo ) ) + position;`)
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vBodyPos;\n${NOISE_GLSL}\n${PERTURB_GLSL}`)
@@ -55,14 +87,15 @@ export function createRegolithMaterial(): THREE.MeshStandardMaterial {
           float fade = 1.0 - smoothstep( 6.0, 40.0, length( vViewPosition ) );
           if ( fade > 0.0 ) {
             vec3 q = vBodyPos;
-            float h = 0.25 * snoise( q / 4.0 ) + 0.08 * snoise( q ) + 0.025 * snoise( q * 4.0 ) + 0.01 * snoise( q * 12.0 );
+            float h = 0.25 * pnoise( q / 4.0, ${PERIOD / 4}.0 ) + 0.08 * pnoise( q, ${PERIOD}.0 )
+              + 0.025 * pnoise( q * 4.0, ${PERIOD * 4}.0 ) + 0.01 * pnoise( q * 12.0, ${PERIOD * 12}.0 );
             h *= fade;
             normal = perturbRegolith( -vViewPosition, normal, vec2( dFdx( h ), dFdy( h ) ), faceDirection );
-            diffuseColor.rgb *= 1.0 + fade * ( 0.07 * snoise( q * 1.7 + 31.0 ) + 0.05 * snoise( q * 7.0 + 17.0 ) );
+            diffuseColor.rgb *= 1.0 + fade * ( 0.07 * pnoise( q * 2.0 + 31.0, ${PERIOD * 2}.0 ) + 0.05 * pnoise( q * 8.0 + 17.0, ${PERIOD * 8}.0 ) );
           }
         }`)
   }
-  material.customProgramCacheKey = () => 'regolith-v2'
+  material.customProgramCacheKey = () => 'regolith-v3'
   return material
 }
 
@@ -81,54 +114,29 @@ vec3 perturbRegolith( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirec
 `
 
 /**
- * 3D simplex noise, by Ian McEwan and Stefan Gustavson (Ashima Arts),
- * https://github.com/ashima/webgl-noise, MIT licence.
+ * Periodic 3D gradient noise (Perlin's improved fade, hashed gradients) on
+ * an integer lattice wrapped every `period` cells, so it tiles exactly with
+ * the anchor's period. Values in about [−1, 1].
  */
 const NOISE_GLSL = /* glsl */ `
-vec3 mod289( vec3 x ) { return x - floor( x * ( 1.0 / 289.0 ) ) * 289.0; }
-vec4 mod289( vec4 x ) { return x - floor( x * ( 1.0 / 289.0 ) ) * 289.0; }
-vec4 permute( vec4 x ) { return mod289( ( ( x * 34.0 ) + 10.0 ) * x ); }
-vec4 taylorInvSqrt( vec4 r ) { return 1.79284291400159 - 0.85373472095314 * r; }
-float snoise( vec3 v ) {
-  const vec2 C = vec2( 1.0 / 6.0, 1.0 / 3.0 );
-  const vec4 D = vec4( 0.0, 0.5, 1.0, 2.0 );
-  vec3 i = floor( v + dot( v, C.yyy ) );
-  vec3 x0 = v - i + dot( i, C.xxx );
-  vec3 g = step( x0.yzx, x0.xyz );
-  vec3 l = 1.0 - g;
-  vec3 i1 = min( g.xyz, l.zxy );
-  vec3 i2 = max( g.xyz, l.zxy );
-  vec3 x1 = x0 - i1 + C.xxx;
-  vec3 x2 = x0 - i2 + C.yyy;
-  vec3 x3 = x0 - D.yyy;
-  i = mod289( i );
-  vec4 p = permute( permute( permute(
-            i.z + vec4( 0.0, i1.z, i2.z, 1.0 ) )
-          + i.y + vec4( 0.0, i1.y, i2.y, 1.0 ) )
-          + i.x + vec4( 0.0, i1.x, i2.x, 1.0 ) );
-  float n_ = 0.142857142857;
-  vec3 ns = n_ * D.wyz - D.xzx;
-  vec4 j = p - 49.0 * floor( p * ns.z * ns.z );
-  vec4 x_ = floor( j * ns.z );
-  vec4 y_ = floor( j - 7.0 * x_ );
-  vec4 x = x_ * ns.x + ns.yyyy;
-  vec4 y = y_ * ns.x + ns.yyyy;
-  vec4 h = 1.0 - abs( x ) - abs( y );
-  vec4 b0 = vec4( x.xy, y.xy );
-  vec4 b1 = vec4( x.zw, y.zw );
-  vec4 s0 = floor( b0 ) * 2.0 + 1.0;
-  vec4 s1 = floor( b1 ) * 2.0 + 1.0;
-  vec4 sh = -step( h, vec4( 0.0 ) );
-  vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
-  vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
-  vec3 p0 = vec3( a0.xy, h.x );
-  vec3 p1 = vec3( a0.zw, h.y );
-  vec3 p2 = vec3( a1.xy, h.z );
-  vec3 p3 = vec3( a1.zw, h.w );
-  vec4 norm = taylorInvSqrt( vec4( dot( p0, p0 ), dot( p1, p1 ), dot( p2, p2 ), dot( p3, p3 ) ) );
-  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
-  vec4 m = max( 0.5 - vec4( dot( x0, x0 ), dot( x1, x1 ), dot( x2, x2 ), dot( x3, x3 ) ), 0.0 );
-  m = m * m;
-  return 105.0 * dot( m * m, vec4( dot( p0, x0 ), dot( p1, x1 ), dot( p2, x2 ), dot( p3, x3 ) ) );
+vec3 latticeGrad( vec3 c, float period ) {
+  c = mod( c, period );
+  vec3 h = vec3( dot( c, vec3( 127.1, 311.7, 74.7 ) ), dot( c, vec3( 269.5, 183.3, 246.1 ) ), dot( c, vec3( 113.5, 271.9, 124.6 ) ) );
+  return -1.0 + 2.0 * fract( sin( h ) * 43758.5453123 );
+}
+float pnoise( vec3 x, float period ) {
+  vec3 i = floor( x );
+  vec3 f = x - i;
+  vec3 u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
+  float n000 = dot( latticeGrad( i, period ), f );
+  float n100 = dot( latticeGrad( i + vec3( 1, 0, 0 ), period ), f - vec3( 1, 0, 0 ) );
+  float n010 = dot( latticeGrad( i + vec3( 0, 1, 0 ), period ), f - vec3( 0, 1, 0 ) );
+  float n110 = dot( latticeGrad( i + vec3( 1, 1, 0 ), period ), f - vec3( 1, 1, 0 ) );
+  float n001 = dot( latticeGrad( i + vec3( 0, 0, 1 ), period ), f - vec3( 0, 0, 1 ) );
+  float n101 = dot( latticeGrad( i + vec3( 1, 0, 1 ), period ), f - vec3( 1, 0, 1 ) );
+  float n011 = dot( latticeGrad( i + vec3( 0, 1, 1 ), period ), f - vec3( 0, 1, 1 ) );
+  float n111 = dot( latticeGrad( i + vec3( 1, 1, 1 ), period ), f - vec3( 1, 1, 1 ) );
+  return 1.4 * mix( mix( mix( n000, n100, u.x ), mix( n010, n110, u.x ), u.y ),
+                    mix( mix( n001, n101, u.x ), mix( n011, n111, u.x ), u.y ), u.z );
 }
 `

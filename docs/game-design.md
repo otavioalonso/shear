@@ -12,10 +12,11 @@ team.
 
 ## 1. The game in one paragraph
 
-You wake up on a small asteroid with almost nothing: a body, a little power, a
-crude eye. Everything you will ever know about the universe has to come
-through instruments you build from the rock under your feet. You start by
-watching stars drift past as the asteroid turns, and end by measuring how
+You wake up on a small icy world at the edge of the solar system with almost
+nothing: a body, a little power, a crude eye. Everything you will ever know
+about the universe has to come through instruments you build from the ice
+and rock under your feet. You start by watching stars drift past as your
+world turns, and end by measuring how
 dark energy behaves, with the same chain of methods the Dark Energy Survey
 uses: calibrated images, source extraction, PSF modelling, metacalibration
 shears, photometric redshifts, two-point functions and a blinded likelihood
@@ -52,7 +53,7 @@ learn.
 **Recommendation: a self-assembling probe (a "seed").** It explains the
 fiction cleanly: you can survive vacuum, you build by processing regolith,
 your limits are power, material and compute rather than air and food, and
-"being born on an asteroid" is literal. It also keeps the game about
+"being born on a small world" is literal. It also keeps the game about
 science rather than survival. The origin of the seed (who sent it, and why it
 cares about dark energy) is a narrative thread revealed late, possibly tied
 to the archive of real survey data (section 8).
@@ -66,15 +67,16 @@ those is upgradeable and every upgrade has physical meaning.
 
 ### 4.1 The minute-to-minute loop: explore and gather
 
-Walk, hop and fly over the asteroid to find what you need:
+Walk, hop and fly over your world to find what you need:
 
 | Resource | Where | What it is for |
 | --- | --- | --- |
-| Silicates (regolith) | everywhere | structures, mirror substrates, mounts |
-| Metals (Fe-Ni) | metal-rich patches, impactor fragments | frames, electronics, magnetic anchors |
-| Volatiles (water ice) | permanently shadowed craters near the poles | propellant, cooling for detectors |
+| Water ice (bedrock) | everywhere under the surface; exposed in fresh craters | structures, mirror substrates, mounts |
+| Rock and metals | crater central peaks and ejecta of the largest impacts | frames, electronics |
+| Nitrogen and methane ices | nitrogen in the lowland plains, methane frost on peaks | propellant, cooling for detectors |
+| Tholins (organics) | the dark red equatorial belt | carbon for composites and coatings |
 | Rare elements (Si purity, Ge, In…) | rare deposits; later, other bodies | detectors, sensors, filters |
-| Power | sunlight (falls as 1/r² from the Sun) | everything; batteries carry you through night |
+| Power | a radioisotope generator, as on New Horizons (sunlight at 35 AU is 1/1,200 of Earth's) | everything; the budget, not day and night, limits you |
 
 Movement is physical (already implemented): Kepler orbits, real escape speed,
 ground contact that keeps momentum. Propellant is finite, so leaving the
@@ -83,7 +85,7 @@ ground has a cost and getting into orbit is an achievement.
 ### 4.2 The session loop: observe → process → learn → build
 
 1. **Plan an observation.** Pick a target or field, a filter, an exposure
-   time, a time window (the asteroid's rotation and the Sun's position decide
+   time, a time window (your world's rotation and the Sun's position decide
    what is visible and when).
 2. **Observe.** Real time or warped time. The instrument produces a raw
    image: bias, dark current, flat-field pattern, cosmic-ray hits, saturated
@@ -101,7 +103,7 @@ ground has a cost and getting into orbit is an achievement.
 A campaign is a sequence of measurements towards one landmark result (a
 distance ladder, the acceleration of the expansion, the dark-energy
 equation of state). Several run at once (section 6): a parallax needs a
-large part of the asteroid's year, so it runs in the background while you
+long arc of your world's orbit, so it runs in the background while you
 work on something else.
 
 ## 5. The three scarce things
@@ -110,8 +112,9 @@ Astronomy's real currency is **observing time**, and the game should feel
 that.
 
 - **Time.** Game time runs with a warp control (Kepler orbits make warping
-  exact). Some measurements need long baselines: a parallax needs months
-  of the asteroid's year (about 4.4 years at 2.7 AU), a supernova light
+  exact). Some measurements need long baselines: a parallax needs years
+  of your world's orbit (a year of about 205 Earth years at 35 AU; the
+  baseline grows by about 1 AU per Earth year), a supernova light
   curve needs weeks, a survey needs many nights. Time is not a timer you
   lose to; it is a budget you plan.
 - **Energy.** Solar power, batteries for the night side, heat from
@@ -146,8 +149,10 @@ You can see: bright stars, the Sun, planets, the Milky Way, zodiacal light.
   bias, dark and flat calibration because the raw frame is ugly.
 - **Astrometry and photometry**: match your detections to the bright stars
   you can name; calibrate magnitudes. Your first catalog.
-- **Parallax**: the asteroid orbits the Sun at about 2.7 AU, a bigger
-  baseline than Earth's. A star at 100 pc moves 27 mas each way, measurable
+- **Parallax**: your world orbits the Sun at about 35 AU, a far bigger
+  baseline than Earth's once enough of the orbit has passed (about 1 AU
+  per Earth year, 35 AU over a quarter orbit). A star at 100 pc moves
+  10 mas per AU of baseline, measurable
   with a 20 cm telescope (Airy FWHM about 0.64″ at 600 nm) once your
   centroiding and astrometric calibration are good. Distances to nearby
   stars unlock the physics of stellar luminosity.
@@ -255,7 +260,7 @@ DECam images can still appear late as an archive to study.
 The simulated sky, until then:
 
 - **Bright sky**: real catalogs (Hipparcos or Gaia bright subsets) with
-  real colours; Sun and planets from ephemerides seen from the asteroid's
+  real colours; Sun and planets from ephemerides seen from your world's
   orbit; Milky Way background from star-count models; zodiacal light.
 - **Deep sky**: galaxies drawn from realistic luminosity functions and
   redshift distributions, with Sérsic profiles, colours from template SEDs
@@ -272,28 +277,39 @@ The simulated sky, until then:
 Image formation in the renderer, per pixel: photon rate from the source's
 SED × filter × throughput × aperture area; convolution with the PSF
 (Airy pattern for your aperture, optical aberrations from your mirror
-quality, pointing jitter from your mount and the asteroid's rotation); pixel
+quality, pointing jitter from your mount and your world's rotation); pixel
 response; Poisson noise, read noise, dark current, cosmic rays, saturation
 and bleed trails. There is no atmosphere, so no seeing: the PSF is yours,
 and so are its systematics.
 
-## 9. The asteroid as a place
+## 9. The home world as a place
 
-Things that make the body itself interesting, all from real physics:
+An icy dwarf planet a little smaller than Pluto (decision 11.2). Things that
+make it interesting, all from real physics:
 
 - **Rotation** sets day and night, which part of the sky is visible, and the
   thermal cycle. Near the poles part of the sky never sets; near the equator
   you see all of it over a rotation. **Choosing an observatory site** is a
   physical decision.
-- **Shadowed polar craters** keep ice: propellant and coolant, but no sun.
-- **Microgravity is a mechanic**, not just a number (see decision 11.2).
-  Walking fast enough is orbiting. Anchors, magnetic feet on metal patches,
-  and tethers become tools.
+- **Seasons are extreme**: the spin axis is tilted about 117° to the orbit (like
+  Pluto's), so over the long year each pole has decades of daylight and
+  decades of night, and where the Sun stands overhead moves far north and
+  south. Nitrogen ice migrates with it.
+- **Ices follow height and climate**: nitrogen fills the lowland plains,
+  methane frost caps the peaks, dark red tholins cover an equatorial belt,
+  fresh craters expose water-ice bedrock.
+- **A thin atmosphere**: about 10 Pa of nitrogen in vapour equilibrium with
+  the ice at 40 K (ten times Pluto's), with a blue haze that glows towards
+  the Sun. Too thin to blur a telescope (seeing is negligible), but it
+  scatters a little light, more at low altitudes.
+- **Low gravity is a mechanic**: 0.6 m/s², a sixteenth of Earth's. Running
+  over a crest lifts you off; escape takes 1.16 km/s, a low orbit 0.82 km/s,
+  so orbit is a late milestone for a real vehicle.
 - **Hazards**: micrometeorite impacts (damage, but also fresh metal),
   solar particle events (hot pixels and detector damage, a real
   systematic), thermal stress on mirrors (aberrations that vary with time
   of day).
-- **Other bodies** (later): transfers to nearby asteroids for rare
+- **Other bodies** (later): transfers to moons and nearby Kuiper-belt objects for rare
   materials and, for some measurements, longer baselines. The Kepler code
   makes transfer orbits and time warp exact; a ship is the late-game
   vehicle, as in Rodina.
@@ -339,7 +355,9 @@ Taken:
 - **One universe per server**: everyone on a server shares the same sky,
   the same bodies and the same truth, and works on the same measurements.
   Different servers may hold different universes. Whether a collaboration
-  has its own asteroid or several share one is still open.
+  has its own home world or several share one is still open.
+- **The home world is a Pluto-class dwarf planet** (decision 11.2).
+- **Art direction: exact data, exaggerated presentation** (decision 11.7).
 
 Still open:
 
@@ -349,32 +367,36 @@ Options: a self-assembling probe; a stranded human; deliberately
 unexplained. **Recommendation: the probe** (section 3). It removes
 life-support systems that would compete with the science for attention.
 
-### 11.2 How big is the starting body?
+### 11.2 How big is the starting body? (decided)
 
-Surface gravity and escape speed for a uniform rock (density about
-2,000–2,500 kg/m³; the surface orbit period, about 2 h, depends only on the
-density):
+**A Pluto-class dwarf planet**: radius 1,100 km, density 2,000 kg/m³,
+surface gravity 0.61 m/s², escape speed 1.16 km/s, a 9.5-hour day, an
+orbit at about 35 AU (`src/sim/home.ts`). Made up, but every number is the
+kind New Horizons measured at Pluto.
+
+The options considered, for uniform bodies of about 2,000 kg/m³:
 
 | Body radius | Surface gravity | Escape speed | Feel |
 | --- | --- | --- | --- |
-| 1 km | 5.6 × 10⁻⁴ m/s² | 1.1 m/s | a jump leaves it; tethers essential |
-| 10 km | 5.6 × 10⁻³ m/s² | 11 m/s | a hard jump leaves it |
-| 25 km | 1.7 × 10⁻² m/s² | 30 m/s | walkable with care; orbit by jetpack |
-| 50 km | 3.5 × 10⁻² m/s² | 59 m/s | walkable; close to the current feel |
+| 1 km (first prototype) | 5.6 × 10⁻⁴ m/s² | 1.1 m/s | a jump leaves it; tethers essential |
+| 50 km | 2.8 × 10⁻² m/s² | 59 m/s | walkable with care; orbit by jetpack |
 | 470 km (Ceres) | 0.28 m/s² | 520 m/s | almost planet-like |
-| current prototype | 4.8 m/s² | 98 m/s | not physical for its 1 km size |
+| **1,100 km (chosen)** | **0.61 m/s²** | **1,160 m/s** | **a world: horizons, ranges, plains** |
 
-**Recommendation:** keep physics exact and pick a **body of roughly 25–50 km**
-for the start. Movement stays playable, orbit is an achievable milestone,
-and microgravity still matters. Use smaller bodies later as places where
-getting around is a puzzle. This needs terrain and LOD scaled up (the
-current mesh is built for 1 km).
+Why: a world big enough to have landscapes (mountain ranges, ice plains,
+craters tens of kilometres wide) and to hold a thin atmosphere for billions
+of years (its escape speed is over six times the thermal speed of nitrogen
+at 40 K, the Jeans criterion; tested), which gives a sky with a haze and
+the colours of Pluto's surface. Walking is ordinary; orbit becomes a
+late-game vehicle milestone rather than a jetpack trick. The terrain is
+analytic and rendered with a quadtree whose finest vertices are 1.5 m
+apart, so a large world costs no more memory than a small one.
 
 ### 11.3 Time in a shared world
 
 Time warp cannot be per player when players share a world. **Recommendation:**
 single-player keeps free warp; a shared facility runs a clock that is always
-accelerated (for example one asteroid rotation in tens of real minutes), and
+accelerated (for example one rotation of the world in tens of real minutes), and
 long observations are jobs that finish in that clock's time, the way real
 observatories schedule them. Parallel campaigns are what keep players busy
 while a parallax baseline accumulates.
@@ -393,6 +415,17 @@ Cozy (failure costs only time and material) or survival (power and damage
 can end a run). **Recommendation: cozy with stakes**: no death, but real
 setbacks (a damaged detector, a lost night, a drifted orbit) that make
 planning matter.
+
+### 11.7 Art direction (decided)
+
+The look aims for bold, warm, saturated colour and a little exaggeration, in
+the spirit of stylised games, without copying any particular one.
+**The rule**: the simulation and every data product stay exact; only the
+presentation may exaggerate, and only through named factors in
+`src/scene/style.ts` (colour saturation, haze brightness, glare size).
+Images taken by in-game instruments are never stylised: they come from the
+physics alone. This is how Outer Wilds treats its small planets: the
+physics is real, the painting is a choice.
 
 ### 11.6 Real facility names
 
@@ -540,9 +573,13 @@ Done so far:
   and migrations; a client runner with interpolation and single-player time
   warp; snapshots with orbit extrapolation; content-addressed data products
   with provenance and QA.
-- Astronomy: celestial frames, the asteroid's heliocentric orbit and spin,
-  the Sun from the orbit. Physics in the asteroid's inertial frame, so the
-  ground turns under the stars.
+- Astronomy: celestial frames, the home world's heliocentric orbit and
+  spin, the Sun from the orbit. Physics in the body's inertial frame, so
+  the ground turns under the stars.
+- The home world: terrain with craters (size-frequency and depth from
+  measured laws), ridged mountain ranges and ices by height and latitude; a
+  nitrogen atmosphere from vapour pressure, with a haze from single
+  scattering.
 - The sky: real stars to V = 8 (HYG), simulated fainter stars to V = 15
   behind one `SkyModel` interface; image synthesis from photons to ADU.
 - The First Light slice (section 14), playable in the browser.
@@ -557,7 +594,7 @@ What exists:
 1. A black sky with the real catalog's stars (correct positions, magnitudes,
    blackbody colours), eye adaptation (about V = 6.5 at night, V = 3 with
    sunlit ground in view), the Sun as the only light, day and night from the
-   asteroid's 4-hour rotation.
+   home world's 9.5-hour rotation; a new player wakes in the morning.
 2. A camera (25 mm f/2, 1024² CCD, 7° field) deployed as a structure (T),
    observing through validated commands (O): bias, flat, dark and science
    frames, with a horizon limit and a 30° Sun-avoidance limit.

@@ -43,8 +43,9 @@ playable end to end. Everything below builds on it.
   theory, and that lensing is reproducible per seed.
 
 ### S3. Solar system
-- **Goal:** planets, the Moon-less sky of the main belt, other asteroids as
-  places to go.
+- **Goal:** planets (seen from 35 AU, the giants are bright points and the
+  inner planets never stray far from the Sun), moons and other Kuiper-belt
+  objects as places to go.
 - **Owns:** `src/sim/astro/planets.ts`, `src/scene/Planets.tsx`.
 - **Plan:** Keplerian elements with secular rates (JPL approximate
   ephemerides) for the planets, rendered with correct brightness and phase.
@@ -106,7 +107,11 @@ playable end to end. Everything below builds on it.
   relation); a test on a sparse high-latitude field; the deploy command
   should check knowledge (the astrograph is gated only in the client); finer
   PSF sub-pixel sampling (I1) would cut the astrometric errors about 3×.
-- **Plan:** multi-epoch astrometry over the asteroid's year (needs time warp
+- **Retune for the home world:** the campaign was built at 2.7 AU. At 35 AU
+  the baseline grows by about 1 AU per Earth year (the year is about 205
+  Earth years), so the epochs and the wait between them need choosing
+  again, and the test re-run.
+- **Plan:** multi-epoch astrometry over an arc of the orbit (needs time warp
   for long baselines), a parallax fit, the Cepheid period–luminosity relation.
   Uses real Hipparcos parallaxes and proper motions already in the catalog.
 - **Done when:** the campaign completes in a test using simulated epochs, and
@@ -151,7 +156,20 @@ playable end to end. Everything below builds on it.
   material); smooth analytic normals and albedo vertex colours; lunar-Lambert
   regolith shading with fine relief near the viewer (`src/scene/regolith.ts`);
   black shadows around the player; eye adaptation at night; a headlamp (L).
-- **Next:** boulders as real collision objects (the physics must know them);
+- **Done (home world):** a Pluto-class dwarf planet (`src/sim/home.ts`):
+  ridged mountain ranges, complex craters above 10 km, ices by height and
+  latitude (`compositionAt`), a nitrogen atmosphere from vapour pressure
+  (`src/sim/atmosphere.ts`) and its blue haze glow (`src/scene/Haze.tsx`,
+  single scattering). Planet-scale rendering: chunk-local vertices (exact far
+  from the body's centre), a periodic detail noise anchored near the camera,
+  noise filtered to each chunk's vertex spacing, chunks built nearest first
+  and swapped region by region so the ground never has holes
+  (`displaySet`). Art direction in `src/scene/style.ts` (presentation only).
+  A new player wakes in the morning (`morningSite`).
+- **Next:** a Sputnik-Planitia-like nitrogen basin as a landmark; chunk
+  building in a worker (about 2 ms a chunk on the main thread now, and a
+  jump across the world rebuilds about 1,000 chunks); far mountains' shading
+  (they are lit like the ground near you, with no haze between); boulders as real collision objects (the physics must know them);
   the remaining shadow acne on crater rims in grazing light; the opposition
   surge; structure models; the Milky Way from star counts; a faint outline of
   the night side in the map view.
@@ -180,7 +198,7 @@ playable end to end. Everything below builds on it.
 
 ### W5. The abandoned telescope (requested)
 - **Goal:** instead of being handed a camera, the player finds an abandoned
-  telescope somewhere on the asteroid and restores it. A narrative hook (who
+  telescope somewhere on the home world and restores it. A narrative hook (who
   left it?) and a reason to explore.
 - **Plan:** a structure placed deterministically from the universe seed at
   world creation, findable by physics (a specular glint in sunlight seen
@@ -191,10 +209,10 @@ playable end to end. Everything below builds on it.
 
 ## Open design questions
 
-See `docs/game-design.md` section 11. Two raised by First Light:
-- The spawn point is the asteroid's north pole, currently in polar day (the
-  Sun 68° up, all the time). Physically right, but the first science
-  exposure must point away from the Sun. Choose a spawn latitude, or make
-  this a lesson.
-- The asteroid's size and gravity (decision 11.2) change walking, orbits and
-  where telescopes can be built.
+See `docs/game-design.md` section 11. Raised by the move to the home world:
+- Power: sunlight at 35 AU is 1/1,200 of Earth's, so the starting power is a
+  radioisotope generator (as on New Horizons). How much, and what it costs
+  to add more, is a W1 question.
+- Seasons: the axis is tilted 117°, so over the long year the latitude
+  where the Sun is overhead moves far north and south. Single-player time
+  warp crosses decades quickly; a shared facility's clock must not.

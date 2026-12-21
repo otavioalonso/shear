@@ -13,6 +13,7 @@ import { game } from './game'
 import { loadOrCreateWorld } from './save'
 import SkyStars from './SkyStars'
 import Sun from './Sun'
+import Haze from './Haze'
 import Structures from './Structures'
 import Overlay from '../ui/Overlay'
 
@@ -35,6 +36,7 @@ export default function PlanetScene() {
         <Player runner={runner} hudRef={hudRef} />
         <SkyStars body={body} />
         <Sun body={body} />
+        <Haze body={body} />
         <ProceduralPlanet body={body}>
           <Structures bodyId={body.id} />
         </ProceduralPlanet>

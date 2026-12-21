@@ -3,6 +3,7 @@ import { createTerrain, type Terrain, type TerrainParams } from './terrain'
 import { DEG } from './astro/constants'
 import { icrsToGameMatrix } from './astro/frames'
 import type { HelioOrbit } from './astro/heliocentric'
+import type { AtmosphereParams } from './atmosphere'
 
 /**
  * A body as plain data: what is stored in the world state and sent over the
@@ -27,6 +28,8 @@ export interface BodyParams {
   }
   /** Heliocentric orbit, for bodies that orbit the Sun directly. */
   orbit?: HelioOrbit
+  /** A thin atmosphere (atmosphere.ts); none if absent. */
+  atmosphere?: AtmosphereParams
 }
 
 /** A body ready for simulation: its parameters plus what is built from them. */

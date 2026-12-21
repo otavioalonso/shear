@@ -9,26 +9,90 @@ export interface TerrainParams {
   octaves: number
   lacunarity: number
   gain: number
+  /** Frequency of the first octave on the unit sphere (wavelength about radius / f); 1 if absent. */
+  baseFrequency?: number
+  /** Ridged mountain ranges (water-ice bedrock on icy worlds), only where a large-scale mask allows. */
+  mountains?: MountainParams
+  /** Volatile ices and tholins (icy dwarf planets); without it the surface is uniform regolith. */
+  ices?: IceParams
   /** Impact craters on top of the noise (craters.ts); none if absent. */
   craters?: CraterParams
   /** Mean normal albedo of the weathered surface (Bond-like, 0..1); 0.2 if absent. */
   albedo?: number
 }
 
+export interface MountainParams {
+  amplitude: number      // m, height of the first ridged octave
+  baseFrequency: number  // on the unit sphere
+  octaves: number
+  gain: number
+  /** Fraction of the surface where ranges rise (0..1). */
+  coverage: number
+}
+
+/**
+ * Where volatile ices lie on a cold dwarf planet with a nitrogen atmosphere
+ * (as observed on Pluto by New Horizons):
+ * - Nitrogen ice pools in low basins: its condensation temperature rises
+ *   with pressure, so it is most stable at low elevation (Sputnik Planitia).
+ * - Methane frost caps high peaks: methane is relatively more abundant in the
+ *   upper atmosphere and condenses on summits (Bertrand et al. 2020).
+ * - Tholins, the red-brown organic residue of UV-processed methane, cover
+ *   ground where the ices have sublimated away, mostly in the warmer
+ *   equatorial belt (Cthulhu).
+ * - Fresh craters expose water-ice bedrock.
+ */
+export interface IceParams {
+  /** Nitrogen ice below this height above the mean radius (m). */
+  nitrogenBelow: number
+  /** Methane frost above this height (m). */
+  methaneAbove: number
+  /** Half-width of the tholin-rich equatorial belt (deg of latitude). */
+  tholinBelt: number
+}
+
+/** Fractions of each surface material (they sum to 1). */
+export interface Composition {
+  tholin: number
+  nitrogen: number
+  methane: number
+  water: number
+}
+
+/** Normal albedos of the materials (New Horizons: N₂ and CH₄ ices 0.8–0.9, tholin-rich ground about 0.1). */
+export const MATERIAL_ALBEDO: Composition = { tholin: 0.1, nitrogen: 0.85, methane: 0.9, water: 0.5 }
+
+/** Normal albedo of a mixture: the area-weighted mean of its materials' (linear mixing). */
+export function albedoOf(c: Composition): number {
+  return c.tholin * MATERIAL_ALBEDO.tholin + c.nitrogen * MATERIAL_ALBEDO.nitrogen
+    + c.methane * MATERIAL_ALBEDO.methane + c.water * MATERIAL_ALBEDO.water
+}
+
 export interface Terrain {
   radius: number
   /** Upper bound on surface radius − radius (for noise alone, also on how far below). */
   maxHeight: number
-  /** Surface radius along the direction (x, y, z), which need not be normalised. */
-  radiusAt(x: number, y: number, z: number): number
-  /** Surface point along the direction (x, y, z). */
-  surfacePoint(x: number, y: number, z: number, target?: Vector3): Vector3
+  /**
+   * Surface radius along the direction (x, y, z), which need not be
+   * normalised. With `resolution` (m), noise octaves finer than that are left
+   * out: a mesh with that vertex spacing cannot show them, and sampling them
+   * would only alias. Physics always uses the full surface (no resolution).
+   */
+  radiusAt(x: number, y: number, z: number, resolution?: number): number
+  /** Surface point along the direction (x, y, z); `resolution` as for radiusAt. */
+  surfacePoint(x: number, y: number, z: number, target?: Vector3, resolution?: number): Vector3
   /** Outward terrain normal below p, by finite differences over `step` metres. */
   normalAt(p: Vector3, target?: Vector3, step?: number): Vector3
   /** Normal albedo of the surface along a direction: weathered regolith, brighter where fresh. */
   albedoAt(x: number, y: number, z: number): number
   /** How fresh (unweathered) the surface is along a direction, 0..1: fresh material is brighter and less red. */
   freshnessAt(x: number, y: number, z: number): number
+  /**
+   * What the surface is made of along a direction (with `ices`); null on a
+   * plain regolith body. Pass the height above the mean radius if known, to
+   * save sampling it again.
+   */
+  compositionAt(x: number, y: number, z: number, height?: number): Composition | null
 }
 
 /**
@@ -40,20 +104,32 @@ export interface Terrain {
  */
 export function createTerrain(radius: number, params: TerrainParams): Terrain {
   const { seed, roughness, octaves, lacunarity, gain } = params
+  const f0 = params.baseFrequency ?? 1
   const noise3D = createNoise3D(seedRandom(seed))
+  const mtn = params.mountains
+  const noiseRidge = createNoise3D(seedRandom(`${seed}:ridges`))
+  const noiseMask = createNoise3D(seedRandom(`${seed}:ranges`))
+  const noiseIce = createNoise3D(seedRandom(`${seed}:ices`))
 
   const craters = params.craters ? createCraters(radius, seed, params.craters) : null
-  // |fbm| <= sum of octave amplitudes; craters add at most their bounded rims.
-  const maxHeight = roughness * (1 - gain ** octaves) / (1 - gain) + (craters?.maxRise ?? 0)
+  // |fbm| <= sum of octave amplitudes; ridges add at most theirs; craters add at most their bounded rims.
+  const ridgeMax = mtn ? (mtn.amplitude * (1 - mtn.gain ** mtn.octaves)) / (1 - mtn.gain) : 0
+  const maxHeight = roughness * (1 - gain ** octaves) / (1 - gain) + ridgeMax + (craters?.maxRise ?? 0)
   const albedo = params.albedo ?? 0.2
   // A second, independent noise field for slow variations in composition.
   const noiseAlbedo = createNoise3D(seedRandom(`${seed}:albedo`))
 
-  function fbm(x: number, y: number, z: number): number {
+  // Noise varies on scales of about 1/frequency in unit-sphere coordinates,
+  // i.e. radius/frequency metres; octaves finer than `resolution` are skipped.
+  const octavesFor = (base: number, n: number, resolution: number) =>
+    resolution > 0 ? Math.max(1, Math.min(n, Math.floor(Math.log2(radius / (base * resolution)) / Math.log2(lacunarity)) + 1)) : n
+
+  function fbm(x: number, y: number, z: number, resolution: number): number {
     let value = 0
     let amplitude = 1
-    let frequency = 1
-    for (let i = 0; i < octaves; i++) {
+    let frequency = f0
+    const n = octavesFor(f0, octaves, resolution)
+    for (let i = 0; i < n; i++) {
       value += amplitude * noise3D(x * frequency, y * frequency, z * frequency)
       amplitude *= gain
       frequency *= lacunarity
@@ -61,10 +137,63 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     return value
   }
 
-  function radiusAt(x: number, y: number, z: number): number {
+  /**
+   * Ridged multifractal (Musgrave): sharp crests from 1 − |noise|, each
+   * octave weighted by the one before so ridges carry the fine detail and
+   * valleys stay smooth. Ranges rise only where a large-scale mask allows.
+   */
+  function ridges(x: number, y: number, z: number, resolution: number): number {
+    if (!mtn) return 0
+    const m = (noiseMask(2 * x, 2 * y, 2 * z) + 1) / 2
+    const lo = 1 - mtn.coverage
+    const mask = m <= lo ? 0 : Math.min(1, (m - lo) / 0.25)
+    if (mask === 0) return 0
+    let value = 0, amplitude = mtn.amplitude, frequency = mtn.baseFrequency, weight = 1
+    const n = resolution > 0 ? Math.max(1, Math.min(mtn.octaves, Math.floor(Math.log2(radius / (mtn.baseFrequency * resolution))) + 1)) : mtn.octaves
+    for (let i = 0; i < n; i++) {
+      let r = 1 - Math.abs(noiseRidge(x * frequency, y * frequency, z * frequency))
+      r *= r * weight
+      weight = Math.min(1, r * 2)
+      value += r * amplitude
+      amplitude *= mtn.gain
+      frequency *= 2
+    }
+    return mask * mask * (3 - 2 * mask) * value
+  }
+
+  /** Height above the mean radius along a unit direction. */
+  function heightAt(ux: number, uy: number, uz: number, resolution = 0): number {
+    return roughness * fbm(ux, uy, uz, resolution) + ridges(ux, uy, uz, resolution) + (craters ? craters.height(ux, uy, uz) : 0)
+  }
+
+  function radiusAt(x: number, y: number, z: number, resolution = 0): number {
+    const len = Math.hypot(x, y, z)
+    return radius + heightAt(x / len, y / len, z / len, resolution)
+  }
+
+  const smooth = (e0: number, e1: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+  }
+
+  function compositionAt(x: number, y: number, z: number, height?: number): Composition | null {
+    const ices = params.ices
+    if (!ices) return null
     const len = Math.hypot(x, y, z)
     const ux = x / len, uy = y / len, uz = z / len
-    return radius + roughness * fbm(ux, uy, uz) + (craters ? craters.height(ux, uy, uz) : 0)
+    const h = height ?? heightAt(ux, uy, uz)
+    // Patchiness: ice deposits wander by a few hundred metres of elevation.
+    const jitter = 400 * noiseIce(5 * ux, 5 * uy, 5 * uz)
+    const nitrogen = 1 - smooth(ices.nitrogenBelow - 300, ices.nitrogenBelow + 300, h + jitter)
+    const methane = (1 - nitrogen) * smooth(ices.methaneAbove - 300, ices.methaneAbove + 300, h + jitter)
+    const lat = Math.asin(Math.max(-1, Math.min(1, uy))) * 180 / Math.PI
+    const water = (1 - nitrogen - methane) * Math.min(1, 1.5 * freshnessAt(ux, uy, uz))
+    // The rest: tholin-rich ground, darkest in the equatorial belt; outside
+    // it a thin seasonal frost lightens it (counted as methane).
+    const rest = 1 - nitrogen - methane - water
+    const belt = 1 - smooth(ices.tholinBelt * 0.7, ices.tholinBelt * 1.3, Math.abs(lat) + 15 * noiseIce(2 * ux + 7, 2 * uy, 2 * uz))
+    const tholin = rest * (0.45 + 0.55 * belt)
+    return { tholin, nitrogen, methane: methane + rest - tholin, water }
   }
 
   function freshnessAt(x: number, y: number, z: number): number {
@@ -80,14 +209,16 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
    * scales.
    */
   function albedoAt(x: number, y: number, z: number): number {
+    const c = compositionAt(x, y, z)
+    if (c) return albedoOf(c)
     const len = Math.hypot(x, y, z)
     const ux = x / len, uy = y / len, uz = z / len
     const patchy = 1 + 0.1 * noiseAlbedo(3 * ux, 3 * uy, 3 * uz)
     return albedo * patchy * (1 + 0.4 * freshnessAt(ux, uy, uz))
   }
 
-  function surfacePoint(x: number, y: number, z: number, target = new Vector3()): Vector3 {
-    const r = radiusAt(x, y, z)
+  function surfacePoint(x: number, y: number, z: number, target = new Vector3(), resolution = 0): Vector3 {
+    const r = radiusAt(x, y, z, resolution)
     return target.set(x, y, z).normalize().multiplyScalar(r)
   }
 
@@ -115,5 +246,5 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     return target
   }
 
-  return { radius, maxHeight, radiusAt, surfacePoint, normalAt, albedoAt, freshnessAt }
+  return { radius, maxHeight, radiusAt, surfacePoint, normalAt, albedoAt, freshnessAt, compositionAt }
 }

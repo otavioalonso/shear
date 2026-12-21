@@ -10,6 +10,7 @@ import { corotatingVelocity, toBodyFixed, toInertial } from '../sim/body'
 import { DEG } from '../sim/astro/constants'
 import { bodyOf, worldTime } from '../sim/world'
 import { load, store, type Vec3 } from '../sim/vec'
+import { setDepthRange } from './depthRange'
 import { game, toast, ui } from './game'
 import { saveWorld } from './save'
 import type { HudHandle, HudStats } from './HUD'
@@ -212,6 +213,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       t.lookDir.copy(h).multiplyScalar(Math.cos(pitch.current)).addScaledVector(t.up, Math.sin(pitch.current))
       camera.up.copy(t.up)
       camera.lookAt(t.target.copy(camera.position).add(t.lookDir))
+      setDepthRange(camera, 0.3, 4e5)
       game.lookDir.copy(t.lookDir)
     }
 

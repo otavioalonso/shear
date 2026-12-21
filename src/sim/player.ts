@@ -9,11 +9,11 @@ export const SIM_DT = 1 / 120
 export const PLAYER_PARAMS = {
   radius: 1,           // collision sphere; its centre rides this far above the ground
   eyeOffset: 2,        // camera height above the sphere centre
-  walkSpeed: 10,       // m/s
+  walkSpeed: 5,        // m/s: a lope; much faster and low gravity throws you off every bump (v²κ > g)
   groundAccel: 30,     // m/s², traction: how fast walking velocity changes, and landing slide braking
   jetAccel: 50 / ((4 / 3) * Math.PI), // m/s², ≈ 11.9 (old Rapier force 50 on the unit ball)
   maxClimbSpeed: 5,    // m/s, jetpack stops pushing above this vertical speed
-  airAccel: 25 / ((4 / 3) * Math.PI), // m/s², ≈ 6.0, lateral jetpack thrust
+  airAccel: 25 / ((4 / 3) * Math.PI), // m/s², ≈ 6.0, lateral jetpack thrust (only while the jetpack fires)
   contactTolerance: 0.05, // m, gap that still counts as staying on the ground (for traction and the HUD)
 }
 
@@ -149,9 +149,10 @@ export function stepPlayer(
   const jetting = input.jet
   const wasGrounded = state.grounded && !jetting
 
-  if (!wasGrounded && !jetting && !hasMove) {
-    // Coasting: follow the exact Kepler orbit, so long flights do not drift
-    // from the predicted path.
+  if (!wasGrounded && !jetting) {
+    // Coasting (no thrust: in the air, legs and movement keys do nothing):
+    // follow the exact Kepler orbit, so long flights do not drift from the
+    // predicted path.
     propagate(pos, vel, body.mu, dt)
     resolveContact(state, pos, vel, body, t + dt, false, false, params)
     return
@@ -162,7 +163,7 @@ export function stepPlayer(
   if (jetting && vel.dot(_up) < params.maxClimbSpeed) {
     _acc.addScaledVector(_up, params.jetAccel)
   }
-  if (!wasGrounded && hasMove) {
+  if (!wasGrounded && hasMove && jetting) {
     _acc.addScaledVector(_move, params.airAccel)
   }
 

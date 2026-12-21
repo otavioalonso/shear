@@ -13,8 +13,10 @@ const _va = new Vector3()
  * sampling.
  *
  * Above the highest mountain the search takes large analytic steps, sized so
- * it cannot jump past the terrain shell. Inside the shell it steps at most
- * `maxStep` seconds or `maxStepLength` metres, then bisects the crossing.
+ * it cannot jump past the terrain shell. Inside the shell it travels at most
+ * 40 % of the current height above the ground per step (at least
+ * `maxStepLength` metres, or `maxStep` seconds when close), then bisects the
+ * crossing.
  *
  * The body turns beneath the orbit, so a pass through the terrain shell that
  * touches nothing can still hit on a later pass; the search goes on until
@@ -79,7 +81,13 @@ export function findImpact(pos: Vector3, vel: Vector3, body: Body, {
       dt = (-speed + Math.sqrt(speed * speed + 2 * acc * d)) / acc
       dt = Math.max(dt, maxStep)
     } else {
-      dt = Math.min(maxStep, maxStepLength / Math.max(speed, 1e-6))
+      // Inside the terrain band: travel at most 40 % of the height above the
+      // ground below. On slopes under about 56° (tan = 1.5) the ground cannot
+      // rise, nor the path fall, by that much in one step: 0.4 × (1 + 1.5) = 1.
+      const L = Math.max(maxStepLength, 0.4 * gapAt(_p, t))
+      const acc = mu / (r * r)
+      dt = Math.max(maxStep, (-speed + Math.sqrt(speed * speed + 2 * acc * L)) / acc)
+      if (L === maxStepLength) dt = Math.min(maxStep, maxStepLength / Math.max(speed, 1e-6))
     }
     dt = Math.min(dt, maxTime - t)
 

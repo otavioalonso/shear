@@ -24,6 +24,10 @@ work that is open and who owns which files.
 5. **Tests prove the physics.** A new effect comes with a test that checks it
    against a known value (a formula, a published number, the hidden truth of
    a simulation), not just that the code runs.
+6. **Style is presentation only.** The view may exaggerate (saturated
+   colour, brighter haze, bigger glare) only through named factors in
+   `src/scene/style.ts`. Nothing in `src/sim/` or `src/content/` reads it,
+   and images taken by in-game instruments are never stylised.
 
 ## Commands
 
