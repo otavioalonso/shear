@@ -70,8 +70,14 @@ playable end to end. Everything below builds on it.
   in a 30 s exposure is stated in its comment and checked by a test.
 
 ### I3. Performance: workers and storage
-- **Owns:** `src/ui/jobs.ts`, `src/sim/pipeline/store-idb.ts` (new), a worker
-  entry under `src/workers/` (new).
+- **Owns:** `src/ui/jobs.ts`, `src/ui/store-idb.ts` (IndexedDB touches
+  browser APIs, so it lives outside `src/sim/`), `src/workers/`.
+- **Status:** first pass done. Exposures are read out and stages run in a
+  pool of up to two workers (`src/workers/client.ts`); derived products are
+  kept in IndexedDB, raw frames are recomputed from their saved jobs. Open:
+  the workbench image view still stretches a 1024² frame on the main thread
+  (~50 ms); a worker could cache inputs it already holds instead of
+  receiving a copy per run (matters for 50-frame stacks).
 - **Plan:** run image synthesis and stages in Web Workers (pure functions,
   so they move unchanged); store products in IndexedDB so they survive
   reloads; keep the `ProductStore` interface.

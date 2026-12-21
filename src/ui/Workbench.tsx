@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { instruments, stages } from '../content/registry'
-import { checkInputs, resolveParams, runStage, type ParamValues, type Stage } from '../sim/pipeline/stage'
+import { stages } from '../content/registry'
+import { checkInputs, resolveParams, type ParamValues, type Stage } from '../sim/pipeline/stage'
 import type { DataProduct, QA } from '../sim/products'
-import { seedRandom } from '../sim/random'
 import { game, toast } from '../scene/game'
+import { pipeline } from '../workers/client'
 import { describe, shortId } from './describe'
 import ImageView from './ImageView'
 import Plot from './Plot'
@@ -73,24 +73,26 @@ export default function Workbench({ onClose }: { onClose: () => void }) {
   const problems = checkInputs(stage, inputs)
   const viewed = viewing ? game.products.get(viewing) ?? null : null
 
+  // The stage runs in a pipeline worker (workers/client.ts): the same code on
+  // copies of the inputs, giving the same product ids, while this thread
+  // keeps drawing.
   const run = () => {
-    if (!game.sky) { toast('The star catalog is still loading.', 'bad'); return }
+    const catalog = game.catalog
+    const world = game.runner?.world
+    if (!catalog || !world) { toast('The star catalog is still loading.', 'bad'); return }
     setRunning(true)
-    window.setTimeout(() => {
-      try {
-        const out = runStage(stage, inputs, params, {
-          sky: game.sky!, instrument: id => instruments.get(id), seedRandom,
-        }, { createdBy: game.localId, createdTick: game.runner?.world.tick ?? 0 })
-        for (const p of out.products) game.products.put(p)
-        setResult({ stage: stage.id, qa: out.qa })
-        if (out.products[0]) setViewing(out.products[0].id)
-        toast(`${stage.name}: ${out.qa.passed ? 'checks passed' : 'checks not passed'}`, out.qa.passed ? 'good' : 'bad')
-      } catch (err) {
-        toast(`${stage.name} failed: ${(err as Error).message}`, 'bad')
-      } finally {
-        setRunning(false)
-      }
-    }, 20)
+    pipeline().run(catalog, {
+      type: 'stage', seed: world.universe.seed, stageId: stage.id, inputs, params,
+      meta: { createdBy: game.localId, createdTick: world.tick },
+    }).then(out => {
+      for (const p of out.products) game.products.put(p)
+      if (out.qa) setResult({ stage: stage.id, qa: out.qa })
+      if (out.products[0]) setViewing(out.products[0].id)
+      const passed = out.qa?.passed ?? false
+      toast(`${stage.name}: ${passed ? 'checks passed' : 'checks not passed'}`, passed ? 'good' : 'bad')
+    }).catch(err => {
+      toast(`${stage.name} failed: ${(err as Error).message}`, 'bad')
+    }).finally(() => setRunning(false))
   }
 
   return (

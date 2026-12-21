@@ -57,7 +57,8 @@ src/content/        game content, one item per file, registered automatically
   products.ts       product kinds and their data shapes
   registry.ts       collects the folders above
 src/scene/          React Three Fiber view (reads the world, never owns state)
-src/ui/             overlays: workbench, dialogs, objectives
+src/ui/             overlays: workbench, dialogs, objectives; IndexedDB product store
+src/workers/        pipeline workers: exposures and stages off the main thread
 src/testing/        test fixtures (catalog loader, First Light data set)
 public/data/        shipped data (see each folder's README for licences)
 tools/data/         scripts that build public/data from upstream sources
@@ -80,7 +81,10 @@ Dependencies point one way: `scene` and `ui` → `content` → `sim`. Nothing in
 2. `run(inputs, params, ctx)` must be deterministic. Use `ctx.random` for
    randomness, `ctx.sky` for the sky, `ctx.instrument(id)` for instruments.
    Return outputs, diagnostics a pipeline scientist would look at, and
-   `passed`: the validation that gates progress.
+   `passed`: the validation that gates progress. Stages run in a Web Worker
+   and products are saved in IndexedDB, so output data must be plain data:
+   numbers, strings, arrays, objects and typed arrays; no functions or class
+   instances.
 3. Create `src/content/stages/<id>.example.ts` exporting `example()`, which
    returns valid inputs (build them from `src/testing/fixtures.ts`, extending
    the fixtures if needed). `src/content/contracts.test.ts` then checks your
