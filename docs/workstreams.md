@@ -206,10 +206,24 @@ playable end to end. Everything below builds on it.
   inside walls (lights without shadows reach the ground beyond the walls a
   little); more than one building plan, from content files.
 
-### A0. Hands-on calibration (requested)
+### A0. Hands-on calibration
 - **Goal:** make the analysis hands-on without losing rigour. Automation is
   earned: each step is first done by hand, and the automatic stage unlocks
   after a few good manual solutions.
+- **Done (plate solving):** the `plate-solve` stage takes your pairs (a new
+  `pairs` parameter type) and fits a linear or quadratic plate solution,
+  scored by its scatter, by leave-one-out prediction (overfitting shows),
+  and by other known stars it confirms; tested against the true pointing
+  (to 5″), overfitting, a wrong pair and too few pairs. The chart tool
+  (`src/ui/PlateChart.tsx`) on the console's left monitor or the laptop:
+  drag and turn the chart, click star then detection, live whiskers and
+  scores; the right monitor lists the pairs. First Light's last step must be
+  solved by hand; it grants `plate-solving`, which unlocks the automatic
+  stage (`Stage.requires`, a contract extension).
+- **Next:** chart scale (other instruments), photometry by hand on an
+  instrumental-versus-catalog plot, the mount's pointing model from solved
+  fields, a personal star atlas; check knowledge in the facility, not only
+  in the client.
 - **Plate solving by hand:** drag, rotate and scale the known star chart
   over your image to find the field (star-hopping; a lost-in-space puzzle
   when the mount is far off); click detection–catalog pairs; the solution is

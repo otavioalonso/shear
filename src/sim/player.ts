@@ -34,19 +34,24 @@ export interface PlayerState {
   vel: Vec3
   grounded: boolean
   heading: Vec3
+  /** The jetpack has fired since this player left the ground (so the movement keys steer it). */
+  flying?: boolean
 }
 
 /**
  * What a player controls in one tick. This is what a client sends; the
  * server sanitises it (sanitizeInput) before stepping.
  *
- * forward, right: in [-1, 1]. jet: jetpack on. heading: unit vector, roughly
+ * forward, right: in [-1, 1]. jet: jetpack up; down: jetpack down; in flight
+ * the movement keys steer the jetpack sideways. heading: unit vector, roughly
  * tangent to the surface, that "forward" refers to.
  */
 export interface PlayerInput {
   forward: number
   right: number
   jet: boolean
+  /** Jetpack thrust towards the ground (in the air only). */
+  down?: boolean
   heading: Vec3
 }
 
@@ -94,6 +99,7 @@ export function sanitizeInput(input: Partial<PlayerInput> | undefined, state: Pl
     forward: clamp1(input?.forward),
     right: clamp1(input?.right),
     jet: input?.jet === true,
+    ...(input?.down === true ? { down: true } : {}),
     heading: usable ? [h[0], h[1], h[2]] : [...state.heading],
   }
 }
@@ -150,11 +156,19 @@ export function stepPlayer(
 
   const jetting = input.jet
   const wasGrounded = state.grounded && !jetting
+  // Flying: the jetpack has fired since you left the ground. Then the
+  // movement keys steer its side thrusters too. A hop off a bump is not
+  // flying: there the movement keys do nothing (legs cannot push on air),
+  // so holding forward over rough ground does not run away with you.
+  if (wasGrounded) state.flying = false
+  else if (jetting || input.down) state.flying = true
+  const sideThrust = !wasGrounded && hasMove && state.flying === true
+  const downThrust = !wasGrounded && input.down
+  const thrusting = jetting || sideThrust || downThrust
 
-  if (!wasGrounded && !jetting) {
-    // Coasting (no thrust: in the air, legs and movement keys do nothing):
-    // follow the exact Kepler orbit, so long flights do not drift from the
-    // predicted path.
+  if (!wasGrounded && !thrusting) {
+    // Coasting (no thrust): follow the exact Kepler orbit, so long flights
+    // do not drift from the predicted path.
     propagate(pos, vel, body.mu, dt)
     resolveContact(state, pos, vel, body, t + dt, false, false, params, buildings)
     return
@@ -165,9 +179,9 @@ export function stepPlayer(
   if (jetting && vel.dot(_up) < params.maxClimbSpeed) {
     _acc.addScaledVector(_up, params.jetAccel)
   }
-  if (!wasGrounded && hasMove && jetting) {
-    _acc.addScaledVector(_move, params.airAccel)
-  }
+  if (sideThrust) _acc.addScaledVector(_move, params.airAccel)
+  // Down: the same thrusters pointed the other way, back to the ground fast.
+  if (downThrust) _acc.addScaledVector(_up, -params.jetAccel)
 
   vel.addScaledVector(_acc, dt)
 

@@ -28,9 +28,10 @@ export default function ConsoleSeat({ onStand }: { onStand: () => void }) {
   return (
     <div className="seat-layer">
       <div ref={left} className="monitor-panel" style={style} onPointerDown={focus(0)}>
-        <div className="monitor-title">DATA</div>
-        <div className="monitor-body data">
-          <ProductsPanel wb={wb} />
+        <div className="monitor-title">{wb.plate ? 'CHART' : 'DATA'}</div>
+        {/* Plate solving takes the whole screen for the chart. */}
+        <div className={`monitor-body ${wb.plate ? 'chart' : 'data'}`}>
+          {!wb.plate && <ProductsPanel wb={wb} />}
           <ViewerPanel wb={wb} />
         </div>
       </div>

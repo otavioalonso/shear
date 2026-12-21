@@ -22,7 +22,7 @@ export const campaign: Campaign = {
     'Find the old telescope whose beacon is still calling, bring it back to life, learn its flaws from '
     + 'calibration frames, photograph a star field, and tie what you see to the stars you know.',
   requires: [],
-  grants: ['first-light', 'calibrated-imaging'],
+  grants: ['first-light', 'calibrated-imaging', 'plate-solving'],
   steps: [
     {
       id: 'find',
@@ -113,9 +113,10 @@ export const campaign: Campaign = {
       id: 'calibrate',
       title: 'Tie them to the sky',
       description:
-        'Match your stars to the ones you know, to learn exactly where the camera pointed and how bright each star is.',
-      hint: 'Workbench: Astrometric and photometric calibration. Its checks must pass.',
-      done: ctx => ctx.products.list(KIND.CALIBRATED_CATALOG).some(p => p.qa?.passed),
+        'Lay the chart of stars you know over your frame and pair them with your detections, to learn exactly '
+        + 'where the camera pointed and how bright each star is. Do it by hand: the automatic solver comes after.',
+      hint: 'Workbench: Plate solve (by hand). Drag the chart onto your stars, pair at least six across the frame. Its checks must pass.',
+      done: ctx => ctx.products.list(KIND.CALIBRATED_CATALOG).some(p => p.qa?.passed && p.stage.name === 'plate-solve'),
     },
   ],
 }

@@ -152,6 +152,45 @@ describe('leaving and returning to the ground', () => {
   })
 })
 
+describe('flying the jetpack', () => {
+  const along = (s: PlayerState) => relVelOf(s).dot(load(headingAt(s)))
+
+  it('a hop off a bump is not flight: the movement keys do nothing in the air', () => {
+    const s = launched(5, 1, 3)
+    const before = along(s)
+    run(s, { forward: 1 }, 0.5)
+    expect(s.grounded).toBe(false)
+    expect(Math.abs(along(s) - before)).toBeLessThan(0.05) // coasting: no push forward
+  })
+
+  it('once the jetpack has fired, the movement keys steer it sideways at airAccel', () => {
+    const s = launched(5, 1, 0)
+    run(s, { jet: true }, 0.05)
+    const before = along(s)
+    run(s, { forward: 1 }, 1)
+    expect(s.flying).toBe(true)
+    expect(along(s) - before).toBeGreaterThan(0.9 * P.airAccel)
+    expect(along(s) - before).toBeLessThan(1.1 * P.airAccel)
+  })
+
+  it('down-thrust brings a hop back to the ground far sooner than falling', () => {
+    const fall = launched(5, 0.5, 0)
+    let tFall = 0
+    while (!fall.grounded && tFall < 60) { step(fall); tFall += SIM_DT }
+    const thrust = launched(5, 0.5, 0)
+    let tDown = 0
+    while (!thrust.grounded && tDown < 60) { step(thrust, { down: true }); tDown += SIM_DT }
+    expect(thrust.grounded).toBe(true)
+    // From rest at height h: t = √(2h/a). Thrust adds jetAccel to gravity g, so the fall
+    // shortens by about √(g / (g + jetAccel)): 0.54 here (g ≈ 4.8), 0.22 on the home world.
+    const g = ASTEROID.mu / ASTEROID.radius ** 2
+    expect(tDown / tFall).toBeLessThan(1.1 * Math.sqrt(g / (g + P.jetAccel)))
+    // Landed: flight is over, and the movement keys walk again.
+    step(thrust)
+    expect(thrust.flying).toBe(false)
+  })
+})
+
 describe('coasting', () => {
   it('follows the Kepler orbit exactly, conserving energy', () => {
     const s = launched(200, 0, Math.sqrt(ASTEROID.mu / (ASTEROID.radius + 200)))

@@ -131,6 +131,12 @@ describe('First Light, end to end', () => {
     world.structures.scope.condition!.focuser = +(focus.products[0].data as FocusCurve).best.toFixed(3)
     expect(progress()).toEqual(['find', 'power', 'clean', 'bias', 'flat', 'focus', 'science'])
     for (const r of [bias, flat, calibrated, sources, solved]) r.products.forEach(p => store.put(p))
+    // The automatic solution does not count: the last step is done by hand.
+    expect(progress()).toEqual(fl.steps.map(s => s.id).slice(0, -1))
+    const cat = solved.products[0].data as CalibratedCatalog
+    const pairs = cat.match.map((id, i) => [i, id] as [number, string]).filter(([, id]) => id).slice(0, 12)
+    const byHand = run('plate-solve', { sources: sources.products }, { pairs: JSON.stringify(pairs) })
+    byHand.products.forEach(p => store.put(p))
     expect(progress()).toEqual(fl.steps.map(s => s.id))
   }, 60000) // seven focus frames are made on the way
 })

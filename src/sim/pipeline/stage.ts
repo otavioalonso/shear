@@ -24,6 +24,11 @@ export interface Stage {
   description: string
   inputs: StageInput[]
   params: Record<string, ParamSpec>
+  /**
+   * Knowledge needed before a player may run it (ids of the knowledge
+   * graph): automatic versions of work first done by hand are earned.
+   */
+  requires?: string[]
   outputKinds: string[]
   run(inputs: Record<string, DataProduct[]>, params: ParamValues, ctx: StageContext): StageOutput
 }
@@ -43,6 +48,12 @@ export type ParamSpec =
   | { type: 'number', label: string, default: number, min?: number, max?: number, step?: number, unit?: string, help?: string }
   | { type: 'boolean', label: string, default: boolean, help?: string }
   | { type: 'select', label: string, default: string, options: string[], help?: string }
+  /**
+   * Pairings the player made by hand, of an item of an input (by index)
+   * with a named thing (e.g. a detection with a catalog star), as JSON:
+   * [[index, "name"], ...]. Set by a dedicated tool, not typed.
+   */
+  | { type: 'pairs', label: string, help?: string }
 
 export type ParamValues = Record<string, number | boolean | string>
 
@@ -71,6 +82,8 @@ export function resolveParams(stage: Stage, given: Partial<ParamValues> = {}): P
       out[key] = x
     } else if (spec.type === 'boolean') {
       out[key] = typeof v === 'boolean' ? v : spec.default
+    } else if (spec.type === 'pairs') {
+      out[key] = JSON.stringify(parsePairs(v))
     } else {
       out[key] = typeof v === 'string' && spec.options.includes(v) ? v : spec.default
     }
@@ -120,4 +133,23 @@ export function runStage(
     ...meta,
   }))
   return { products, qa }
+}
+
+/** The pairs of a 'pairs' param: well-formed entries only, each index once, sorted by index. */
+export function parsePairs(v: unknown): [number, string][] {
+  let raw: unknown = v
+  if (typeof v === 'string') {
+    try { raw = JSON.parse(v) } catch { return [] }
+  }
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<number>()
+  const out: [number, string][] = []
+  for (const e of raw) {
+    if (!Array.isArray(e) || e.length !== 2) continue
+    const [i, name] = e
+    if (!Number.isInteger(i) || i < 0 || typeof name !== 'string' || !name || seen.has(i)) continue
+    seen.add(i)
+    out.push([i, name])
+  }
+  return out.sort((a, b) => a[0] - b[0])
 }

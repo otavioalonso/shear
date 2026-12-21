@@ -69,6 +69,15 @@ describe('instruments', () => {
   }
 })
 
+describe('stages that must be earned', () => {
+  const granted = new Set([...campaigns.values()].flatMap(c => c.grants))
+  for (const stage of stages.values()) {
+    for (const r of stage.requires ?? []) {
+      it(`${stage.id}: some campaign grants ${r}`, () => expect(granted).toContain(r))
+    }
+  }
+})
+
 describe('campaigns', () => {
   const granted = new Set([...campaigns.values()].flatMap(c => c.grants))
   for (const c of campaigns.values()) {

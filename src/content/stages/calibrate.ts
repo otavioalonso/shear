@@ -39,11 +39,13 @@ function fitPlane(xs: number[], ys: number[], vs: number[]): [number, number, nu
 export const stage: Stage = {
   id: 'calibrate',
   version: '1',
-  name: 'Astrometric and photometric calibration',
+  name: 'Plate solve (automatic)',
   description:
     'Match your detections to known stars to find exactly where the telescope pointed, turn pixel positions into '
     + 'sky coordinates, and fluxes into magnitudes.',
   inputs: [{ name: 'sources', label: 'Source catalog', kind: KIND.SOURCE_CATALOG }],
+  // The automatic version of plate solving: earned by doing it by hand first (plate-solve).
+  requires: ['plate-solving'],
   params: {
     searchRadius: { type: 'number', label: 'Pointing search radius', default: 1, min: 0.1, max: 5, step: 0.1, unit: '°',
       help: 'How far from the reported pointing to look for the pattern of known stars.' },

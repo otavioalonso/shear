@@ -134,3 +134,16 @@
   color: var(--ink-soft); font: 12px var(--ui-font); background: var(--glass-strong); padding: 6px 12px; border-radius: 999px;
   border: 1px solid var(--line); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .seat-hint button { font: inherit; margin-left: 6px; }
+
+/* Plate solving: the chart, square, filling its space; the panel of pairs. */
+.viewer.plate { align-items: center !important; justify-content: center; }
+.plate-chart { height: 100%; display: flex; align-items: center; justify-content: center; }
+.plate-chart canvas { height: 100%; max-width: 100%; aspect-ratio: 1; cursor: crosshair; touch-action: none; display: block; }
+.monitor-body.chart { display: flex; overflow: hidden; }
+.monitor-body.chart .viewer { flex: 1; min-height: 0; }
+.plate-panel .steps { margin: 6px 0; padding-left: 18px; }
+.plate-panel .steps li.done { color: var(--good); }
+.plate-panel .pairs { list-style: none; margin: 6px 0; padding: 0; max-height: 120px; overflow: auto; }
+.plate-panel .pairs li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 1px 0; }
+.plate-panel .pairs button { padding: 0 6px; font-size: 11px; }
+.monitor-body .plate-panel .steps li.done { color: #7fe9a4; }

@@ -79,7 +79,9 @@ Walk, hop and fly over your world to find what you need:
 | Power | a radioisotope generator, as on New Horizons (sunlight at 35 AU is 1/1,200 of Earth's) | everything; the budget, not day and night, limits you |
 
 Movement is physical (already implemented): Kepler orbits, real escape speed,
-ground contact that keeps momentum. Propellant is finite, so leaving the
+ground contact that keeps momentum. The jetpack pushes up (Space) or down
+(Shift), and once it has fired, the movement keys steer it sideways: enough,
+with patience, to reach orbit. Propellant is finite, so leaving the
 ground has a cost and getting into orbit is an achievement.
 
 ### 4.2 The session loop: observe → process → learn → build

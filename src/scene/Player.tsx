@@ -25,7 +25,7 @@ const AUTOSAVE_INTERVAL = 10_000 // ms
 const WARPS = [1, 10, 100]
 
 const KEY_MAP: Record<string, string> = {
-  KeyW: 'forward', KeyS: 'backward', KeyA: 'left', KeyD: 'right', Space: 'up',
+  KeyW: 'forward', KeyS: 'backward', KeyA: 'left', KeyD: 'right', Space: 'up', ShiftLeft: 'down', ShiftRight: 'down',
   ArrowUp: 'lookUp', ArrowDown: 'lookDown', ArrowLeft: 'lookLeft', ArrowRight: 'lookRight',
 }
 
@@ -206,9 +206,11 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     input.forward = (k.forward ? 1 : 0) - (k.backward ? 1 : 0)
     input.right = (k.right ? 1 : 0) - (k.left ? 1 : 0)
     input.jet = !!k.up
+    input.down = !!k.down
     store(h, input.heading)
     const alpha = advance(runner, delta, () => ({ [localId]: input }))
-    setJetpackSound(input.jet)
+    // The jetpack sounds whenever it pushes: up, down, or steering in flight.
+    setJetpackSound(input.jet || (!me.grounded && (input.down === true || (me.flying === true && (input.forward !== 0 || input.right !== 0)))))
 
     const renderPos = load(displayPos(runner, localId, alpha, t.display), game.renderPos)
     game.renderTime = displayTime(runner, alpha)

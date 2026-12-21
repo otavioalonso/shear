@@ -1,6 +1,8 @@
 import { describe, shortId } from './describe'
 import ImageView from './ImageView'
 import Plot from './Plot'
+import { MIN_PAIRS } from '../content/stages/plate-solve'
+import PlateChart from './PlateChart'
 import { candidates, useWorkbench, type WorkbenchState } from './workbenchState'
 
 
@@ -35,7 +37,9 @@ export function ProductsPanel({ wb }: { wb: WorkbenchState }) {
 
 /** The selected product, as an image (catalogs drawn over theirs). */
 export function ViewerPanel({ wb }: { wb: WorkbenchState }) {
-  const { viewed } = wb
+  const { viewed, plate } = wb
+  // Plate solving: the viewer becomes the chart.
+  if (plate) return <section className="viewer plate"><PlateChart plate={plate} /></section>
   return (
     <section className="viewer">
       {viewed ? <ImageView product={viewed} /> : <p className="note">Select a product to see it.</p>}
@@ -43,15 +47,59 @@ export function ViewerPanel({ wb }: { wb: WorkbenchState }) {
   )
 }
 
+/** Plate solving: how to, your pairs, and the live fit (the same numbers the stage will report). */
+function PlatePanel({ plate }: { plate: NonNullable<WorkbenchState['plate']> }) {
+  const { pairs, score, selected, setPairs, setSelected, placement } = plate
+  const px = (v: number) => (Number.isFinite(v) ? `${v.toFixed(2)} px` : '—')
+  const looGood = score.loo < 0.5
+  return (
+    <div className="plate-panel">
+      <ol className="steps note">
+        <li className={placement.fit ? 'done' : ''}>Drag the chart until its stars sit on yours (shift-drag or scroll to turn it).</li>
+        <li className={pairs.length >= 3 ? 'done' : ''}>Click a chart star, then the detection that is it.</li>
+        <li className={pairs.length >= MIN_PAIRS ? 'done' : ''}>Six pairs or more, spread across the frame; then save.</li>
+      </ol>
+      {selected && <p className="note">Pairing <b>{selected}</b>: click its detection (or the star again to let go).</p>}
+      <table className="kv"><tbody>
+        <tr><td>Pairs</td><td className={pairs.length >= MIN_PAIRS ? 'good' : ''}>{pairs.length}</td></tr>
+        <tr><td>Scatter about the fit</td><td>{px(score.rms)}</td></tr>
+        <tr title="Each pair predicted by a fit to the others: if much worse than the scatter, the model is too free for your pairs.">
+          <td>Predicting each from the others</td><td className={Number.isFinite(score.loo) ? (looGood ? 'good' : 'bad') : ''}>{px(score.loo)}</td>
+        </tr>
+      </tbody></table>
+      {pairs.length > 0 && (
+        <ul className="pairs">
+          {pairs.map(([i, id], k) => {
+            const r = score.residuals[k]
+            const off = r ? Math.hypot(r[0], r[1]) : NaN
+            return (
+              <li key={`${i}-${id}`}>
+                <span>{id}</span>
+                <span className={Number.isFinite(off) && off > 1 ? 'bad' : 'meta'}>{Number.isFinite(off) ? `${off.toFixed(2)} px` : ''}</span>
+                <button onClick={() => setPairs(ps => ps.filter(([j]) => j !== i))} title="Remove this pair">✕</button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <div className="row">
+        <button onClick={() => { setPairs(() => []); setSelected(null) }} disabled={!pairs.length}>Clear pairs</button>
+      </div>
+    </div>
+  )
+}
+
 /** Choose a stage, its inputs and parameters, run it, and read its diagnostics. */
 export function StagePanel({ wb }: { wb: WorkbenchState }) {
   const { products, stageList, stageId, stage, chooseStage, selection, setSelection, params, setParams,
-    running, result, run, problems } = wb
+    running, result, run, problems, isLocked, plate } = wb
   return (
     <section className="runner">
       <h3>Run a stage</h3>
       <select value={stageId} onChange={e => chooseStage(e.target.value)}>
-        {stageList.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        {stageList.map(s => (
+          <option key={s.id} value={s.id} disabled={isLocked(s)}>{s.name}{isLocked(s) ? ' (learn it by hand first)' : ''}</option>
+        ))}
       </select>
       <p className="note">{stage.description}</p>
       {stage.inputs.map(spec => {
@@ -80,7 +128,7 @@ export function StagePanel({ wb }: { wb: WorkbenchState }) {
       {Object.keys(stage.params).length > 0 && (
         <fieldset>
           <legend>Parameters</legend>
-          {Object.entries(stage.params).map(([key, spec]) => (
+          {Object.entries(stage.params).filter(([, spec]) => spec.type !== 'pairs').map(([key, spec]) => (
             <label key={key} className="param" title={spec.help}>
               <span>{spec.label}{spec.type === 'number' && spec.unit ? ` (${spec.unit})` : ''}</span>
               {spec.type === 'number' && (
@@ -100,9 +148,10 @@ export function StagePanel({ wb }: { wb: WorkbenchState }) {
           ))}
         </fieldset>
       )}
+      {plate && <PlatePanel plate={plate} />}
       {problems.length > 0 && <ul className="problems">{[...new Set(problems)].map(p => <li key={p}>{p}</li>)}</ul>}
       <button className="primary" disabled={problems.length > 0 || running} onClick={run}>
-        {running ? 'Running…' : 'Run'}
+        {running ? 'Running…' : plate ? 'Save the solution' : 'Run'}
       </button>
       {result && result.stage === stage.id && (
         <div className="diagnostics">

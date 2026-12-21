@@ -60,6 +60,11 @@ export interface Wcs {
   crpix: [number, number]
   /** ξ = a[0] dx + a[1] dy + a[2]; η = a[3] dx + a[4] dy + a[5] (radians) */
   a: [number, number, number, number, number, number]
+  /**
+   * Lens distortion, if solved for: with u = dx / norm, v = dy / norm, add
+   * xi[0] u² + xi[1] u v + xi[2] v² to ξ, and likewise eta to η (radians).
+   */
+  distortion?: { norm: number, xi: number[], eta: number[] }
 }
 
 /**
