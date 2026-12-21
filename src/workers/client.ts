@@ -1,4 +1,5 @@
 import type { StarCatalog } from '../sim/sky/catalog'
+import type { StarTile, StarTileIndex } from '../sim/sky/tiles'
 import { createComputer } from './compute'
 import type { ComputeRequest, ComputeResult, FromWorker, ToWorker } from './protocol'
 
@@ -32,9 +33,15 @@ export interface ComputeClientOptions {
   size?: number
 }
 
+/** Real faint stars the client holds: each worker is sent every tile once. */
+export interface ClientTiles {
+  index: StarTileIndex
+  tiles: StarTile[]
+}
+
 export interface ComputeClient {
-  /** Run a request with this star catalog; resolves with the products made. */
-  run(catalog: StarCatalog, request: ComputeRequest): Promise<ComputeResult>
+  /** Run a request with this star catalog (and these star tiles); resolves with the products made. */
+  run(catalog: StarCatalog, request: ComputeRequest, tiles?: ClientTiles | null): Promise<ComputeResult>
   /** Requests queued or running. */
   readonly pending: number
   dispose(): void
@@ -43,6 +50,7 @@ export interface ComputeClient {
 interface Task {
   id: number
   catalog: StarCatalog
+  tiles: ClientTiles | null
   request: ComputeRequest
   resolve(r: ComputeResult): void
   reject(e: Error): void
@@ -52,6 +60,16 @@ interface Slot {
   worker: WorkerLike
   catalog: StarCatalog | null
   task: Task | null
+  /** Tiles this worker already holds. */
+  sent: Set<number>
+}
+
+/** The tiles of `tiles` not yet in `sent` (and marks them sent). */
+function newTiles(tiles: ClientTiles | null, sent: Set<number>): StarTile[] {
+  if (!tiles) return []
+  const out = tiles.tiles.filter(t => !sent.has(t.pix))
+  for (const t of out) sent.add(t.pix)
+  return out
 }
 
 /** Delay before running inline, so the "running…" state gets painted first. */
@@ -65,6 +83,7 @@ export function createComputeClient(opts: ComputeClientOptions = {}): ComputeCli
   let nextId = 1
   let running = 0
   let inline: ReturnType<typeof createComputer> | null = null
+  const inlineSent = new Set<number>()
 
   const runInline = (task: Task) => {
     running++
@@ -72,6 +91,8 @@ export function createComputeClient(opts: ComputeClientOptions = {}): ComputeCli
       try {
         inline ??= createComputer()
         inline.init(task.catalog)
+        const fresh = newTiles(task.tiles, inlineSent)
+        if (task.tiles && fresh.length) inline.addTiles({ index: task.tiles.index, tiles: fresh })
         task.resolve(inline.handle(task.request))
       } catch (err) {
         task.reject(err instanceof Error ? err : new Error(String(err)))
@@ -86,6 +107,10 @@ export function createComputeClient(opts: ComputeClientOptions = {}): ComputeCli
     if (slot.catalog !== task.catalog) {
       slot.worker.postMessage({ type: 'init', catalog: task.catalog } satisfies ToWorker)
       slot.catalog = task.catalog
+    }
+    const fresh = newTiles(task.tiles, slot.sent)
+    if (task.tiles && fresh.length) {
+      slot.worker.postMessage({ type: 'tiles', update: { index: task.tiles.index, tiles: fresh } } satisfies ToWorker)
     }
     slot.worker.postMessage({ type: 'request', id: task.id, request: task.request } satisfies ToWorker)
   }
@@ -108,7 +133,7 @@ export function createComputeClient(opts: ComputeClientOptions = {}): ComputeCli
       giveUp(err)
       return undefined
     }
-    const slot: Slot = { worker, catalog: null, task: null }
+    const slot: Slot = { worker, catalog: null, task: null, sent: new Set() }
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
       const task = slot.task
       if (!task || task.id !== e.data.id) return
@@ -140,9 +165,9 @@ export function createComputeClient(opts: ComputeClientOptions = {}): ComputeCli
   }
 
   return {
-    run(catalog, request) {
+    run(catalog, request, tiles = null) {
       return new Promise<ComputeResult>((resolve, reject) => {
-        queue.push({ id: nextId++, catalog, request, resolve, reject })
+        queue.push({ id: nextId++, catalog, tiles, request, resolve, reject })
         pump()
       })
     },

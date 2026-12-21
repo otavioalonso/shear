@@ -5,7 +5,8 @@ import { runStage } from '../sim/pipeline/stage'
 import { seedRandom } from '../sim/random'
 import type { StarCatalog } from '../sim/sky/catalog'
 import { createSkyModel, type SkyModel } from '../sim/sky/model'
-import type { ComputeRequest, ComputeResult } from './protocol'
+import type { StarTile, StarTileIndex, StarTileSource } from '../sim/sky/tiles'
+import type { ComputeRequest, ComputeResult, TileUpdate } from './protocol'
 
 /**
  * The work a pipeline worker does, without the messaging: given the star
@@ -16,18 +17,26 @@ import type { ComputeRequest, ComputeResult } from './protocol'
  */
 export interface Computer {
   init(catalog: StarCatalog): void
+  /** Add real faint stars (Gaia tiles); later images include them. */
+  addTiles(update: TileUpdate): void
   readonly ready: boolean
   handle(request: ComputeRequest): ComputeResult
 }
 
 export function createComputer(): Computer {
   let catalog: StarCatalog | null = null
+  // Real faint stars received so far; the sky models read this source, so
+  // tiles that arrive later are seen without rebuilding them.
+  let tileIndex: StarTileIndex | null = null
+  const tiles = new Map<number, StarTile>()
+  const tileSource = (): StarTileSource | undefined =>
+    tileIndex ? { index: tileIndex, tile: pix => tiles.get(pix) } : undefined
   // One sky model per universe seed (a client normally sees exactly one).
   const skies = new Map<string, SkyModel>()
   const skyFor = (seed: string): SkyModel => {
     if (!catalog) throw new Error('the star catalog has not been loaded')
     let sky = skies.get(seed)
-    if (!sky) { sky = createSkyModel(catalog, seed); skies.set(seed, sky) }
+    if (!sky) { sky = createSkyModel(catalog, seed, tileSource()); skies.set(seed, sky) }
     return sky
   }
 
@@ -36,6 +45,11 @@ export function createComputer(): Computer {
       if (c === catalog) return
       catalog = c
       skies.clear()
+    },
+    addTiles(update) {
+      if (!tileIndex) skies.clear() // models built before had no tile source
+      tileIndex = update.index
+      for (const t of update.tiles) tiles.set(t.pix, t)
     },
     get ready() { return catalog !== null },
     handle(req) {

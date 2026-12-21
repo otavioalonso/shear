@@ -22,6 +22,7 @@ export function serve(port: PortLike): void {
   port.onmessage = (e: MessageEvent<ToWorker>) => {
     const msg = e.data
     if (msg.type === 'init') { computer.init(msg.catalog); return }
+    if (msg.type === 'tiles') { computer.addTiles(msg.update); return }
     let reply: FromWorker
     try {
       reply = { id: msg.id, ok: true, result: computer.handle(msg.request) }

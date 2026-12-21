@@ -4,6 +4,7 @@ import { checkInputs, resolveParams, type ParamValues, type Stage } from '../sim
 import type { DataProduct, QA } from '../sim/products'
 import { game, toast } from '../scene/game'
 import { pipeline } from '../workers/client'
+import { workerTiles } from '../scene/skyData'
 import { describe, shortId } from './describe'
 import ImageView from './ImageView'
 import Plot from './Plot'
@@ -84,7 +85,7 @@ export default function Workbench({ onClose }: { onClose: () => void }) {
     pipeline().run(catalog, {
       type: 'stage', seed: world.universe.seed, stageId: stage.id, inputs, params,
       meta: { createdBy: game.localId, createdTick: world.tick },
-    }).then(out => {
+    }, workerTiles()).then(out => {
       for (const p of out.products) game.products.put(p)
       if (out.qa) setResult({ stage: stage.id, qa: out.qa })
       if (out.products[0]) setViewing(out.products[0].id)

@@ -2,6 +2,9 @@ import { instruments } from '../content/registry'
 import type { Job } from '../sim/world'
 import { game, toast } from '../scene/game'
 import { pipeline } from '../workers/client'
+import { prefetchStars, workerTiles } from '../scene/skyData'
+import { DEG } from '../sim/astro/constants'
+import { pixelScale } from '../sim/optics/instrument'
 
 /**
  * Turns finished observation jobs into raw images, in a pipeline worker so
@@ -40,7 +43,13 @@ export function processFinishedJobs(): void {
   if (!structure || !body || !instrument) { done.add(next.id); return }
   reading = next
   const restored = next.endTick <= sessionStart
-  pipeline().run(catalog, { type: 'observe', universe: world.universe, body, job: next, instrumentId: instrument.id })
+  // The field (with room for the mount's pointing error) must have its real
+  // stars loaded before the frame is made, or simulated ones stand in.
+  const { nx, ny } = instrument.detector
+  const radius = 0.5 * Math.hypot(nx, ny) * pixelScale(instrument) + 5 * instrument.pointingError * DEG
+  prefetchStars({ ra: next.request.ra * DEG, dec: next.request.dec * DEG, radius, magLimit: 99 })
+    .then(() => pipeline().run(catalog,
+      { type: 'observe', universe: world.universe, body, job: next, instrumentId: instrument.id }, workerTiles()))
     .then(({ products }) => {
       for (const p of products) game.products.put(p)
       if (!restored) toast(`${capitalised(next.request.frame)} frame read out (${next.request.exposure} s)`, 'good')

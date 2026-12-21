@@ -10,6 +10,11 @@ import { firstLightData, stageContext } from '../testing/fixtures'
 import { createComputeClient, type WorkerLike } from './client'
 import type { ComputeRequest } from './protocol'
 import { serve, type PortLike } from './serve'
+import { instruments } from '../content/registry'
+import { getBody } from '../sim/body'
+import { observationProduct } from '../sim/pipeline/observe'
+import { createSkyModel } from '../sim/sky/model'
+import { loadGaiaTiles } from '../testing/gaia'
 
 /**
  * A pipeline "worker" on a real MessageChannel: every message goes through
@@ -168,4 +173,30 @@ describe('serve', () => {
     port.onmessage!({ data: { type: 'request', id: 7, request: observe(job('b1', 'bias', 0)) } } as MessageEvent)
     expect(sent).toEqual(['refused', { id: 7, ok: false, error: expect.stringMatching(/cannot leave the worker: could not be cloned/) }])
   })
+})
+
+describe('workers with real faint stars (Gaia tiles)', () => {
+  it('make the same frame as the main thread with the same tiles, and not the simulated-only frame', async () => {
+    const catalog = loadCatalog()
+    const tiles = loadGaiaTiles()
+    const index = tiles.index
+    const all = Object.keys(index.tiles).map(Number).map(p => tiles.tile(p)!).filter(Boolean)
+    const j = job('gaia-sci', 'science', 10)
+    const real = observationProduct(UNIVERSE_DEFAULTS, getBody(ASTEROID_PARAMS), j,
+      instruments.get('starter-camera')!, createSkyModel(catalog, UNIVERSE_DEFAULTS.seed, tiles))
+    const simulated = observationProduct(UNIVERSE_DEFAULTS, getBody(ASTEROID_PARAMS), j,
+      instruments.get('starter-camera')!, createSkyModel(catalog, UNIVERSE_DEFAULTS.seed))
+    expect(real.id).not.toBe(simulated.id)
+
+    const client = createComputeClient({ spawn: channelWorker, size: 1 })
+    try {
+      // Tiles split over two requests: the worker must keep what it was sent before.
+      const first = await client.run(catalog, observe(j), { index, tiles: all.slice(0, 40) })
+      const second = await client.run(catalog, observe(j), { index, tiles: all })
+      expect(second.products[0].id).toBe(real.id)
+      expect(first.products[0].id).not.toBe(real.id)
+    } finally {
+      client.dispose()
+    }
+  }, 120_000)
 })

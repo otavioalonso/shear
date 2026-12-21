@@ -29,6 +29,8 @@ const PRELOAD_LIMIT = 256
 /** Gaia tiles in the browser: a synchronous source over what has arrived, and a way to ask for more. */
 export interface BrowserTiles {
   source: StarTileSource
+  /** Every tile loaded so far. */
+  loaded(): StarTile[]
   /** Fetch every tile overlapping the cone; resolves when they are all loaded (or failed). */
   prefetch(q: ConeQuery): Promise<void>
 }
@@ -62,6 +64,7 @@ export async function loadStarTiles(base = TILES_URL): Promise<BrowserTiles | nu
   }
   const tiles: BrowserTiles = {
     source: { index, tile: pix => loaded.get(pix) },
+    loaded: () => [...loaded.values()],
     async prefetch(q) {
       const c = radecToVector(q.ra, q.dec)
       await Promise.all(queryCone(index.order, c.x, c.y, c.z, q.radius).map(fetchTile))
@@ -84,4 +87,9 @@ let active: BrowserTiles | null = null
  */
 export function prefetchStars(q: ConeQuery): Promise<void> {
   return active ? active.prefetch(q) : Promise.resolve()
+}
+
+/** The loaded Gaia tiles, for the pipeline workers (null without a tile set). */
+export function workerTiles(): { index: StarTileIndex, tiles: StarTile[] } | null {
+  return active ? { index: active.source.index, tiles: active.loaded() } : null
 }

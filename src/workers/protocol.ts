@@ -2,6 +2,7 @@ import type { BodyParams } from '../sim/body'
 import type { ParamValues } from '../sim/pipeline/stage'
 import type { DataProduct, QA } from '../sim/products'
 import type { StarCatalog } from '../sim/sky/catalog'
+import type { StarTile, StarTileIndex } from '../sim/sky/tiles'
 import type { Job, Universe } from '../sim/world'
 
 /**
@@ -41,9 +42,16 @@ export interface ComputeResult {
   qa?: QA
 }
 
+/** Real faint stars for the sky model: the tile index, and tiles the worker has not been sent yet. */
+export interface TileUpdate {
+  index: StarTileIndex
+  tiles: StarTile[]
+}
+
 /** Client → worker. */
 export type ToWorker =
   | { type: 'init', catalog: StarCatalog }
+  | { type: 'tiles', update: TileUpdate }
   | { type: 'request', id: number, request: ComputeRequest }
 
 /** Worker → client. */
