@@ -64,13 +64,15 @@ export interface Toast { id: number, text: string, tone: 'info' | 'good' | 'bad'
 
 export const ui = {
   workbench: false,
-  /** Where the workbench was opened: your field laptop (B) or a control-room console (E). */
-  workbenchAt: 'laptop' as 'laptop' | 'console',
+  /** Seated at a control-room console (E): which one, and which of its two monitors you face. */
+  seat: null as null | { structureId: string, consoleId: string, focus: 0 | 1 },
+  /** The product open in the workbench, if any (the control room's wall screen shows it). */
+  viewing: null as string | null,
   observe: false,
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.workbench || ui.observe || ui.wait },
+  get blocking() { return ui.workbench || ui.observe || ui.wait || ui.seat !== null },
 }
 
 const listeners = new Set<() => void>()

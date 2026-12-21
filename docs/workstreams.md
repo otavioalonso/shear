@@ -177,8 +177,11 @@ playable end to end. Everything below builds on it.
 
 ### W4. Interface
 - **Owns:** `src/ui/`.
-- **Plan:** a visual redesign of the HUD, workbench and dialogs (it should
-  look as good as the sky); a first-minute tutorial; explanations behind every
+- **Done:** a first redesign (`src/ui/theme.css`): warm glass cards, one
+  accent; a compass across the top with the beacon on it; a small
+  position card, flight data only in flight; objectives as the current step
+  with progress (J for all); controls behind H.
+- **Plan:** more of the redesign (the workbench's layout, the dialogs); a first-minute tutorial; explanations behind every
   diagnostic; plots that read like a scientist's notebook; accessibility.
   The image view's ~100 ms redraw (I3's report) belongs here too.
 
@@ -193,9 +196,13 @@ playable end to end. Everything below builds on it.
   Light in physical units relative to the Sun at your distance
   (`src/scene/light.ts`): lamps at about 300 lux, bounce light at the
   EN 12464-1 ratios, monitors at 80 cd/m²; the eye adapts indoors.
+- **Done (consoles):** sitting at a console (E) puts the workbench on its
+  monitors: interactive HTML panels warped each frame onto the monitors'
+  projected corners (a projective map, `src/scene/seat.ts`, tested), the
+  camera seated in front of the one you face.
 - **Next:** the data centre (racks that need power and cooling, where heavy
-  stages run); analysis drawn on the monitors themselves rather than in the
-  overlay; a dome over the telescope; doors that open; lamp light kept
+  stages run); more screens per console (the image on one, its catalog on
+  another); a dome over the telescope; doors that open; lamp light kept
   inside walls (lights without shadows reach the ground beyond the walls a
   little); more than one building plan, from content files.
 

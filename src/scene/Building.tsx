@@ -4,8 +4,9 @@ import * as THREE from 'three'
 
 import type { Box, Building as BuildingData, Fixture } from '../sim/observatory'
 import type { Structure } from '../sim/world'
-import { game } from './game'
+import { game, ui } from './game'
 import { Screen, type ScreenKind } from './screens'
+import { FACE, MONITORS, seatDom } from './seat'
 import { luxToIntensity, nitsToRadiance } from './light'
 
 /**
@@ -27,6 +28,15 @@ export default function Building({ structure }: { structure: Structure }) {
   const screens = useMemo(() => makeScreens(), [])
   useEffect(() => () => Object.values(screens).forEach(s => s.dispose()), [screens])
 
+  // The monitor faces of each console, so a seat can look at them and draw on them.
+  const faces = useRef(new Map<string, (THREE.Object3D | null)[]>())
+  useFrame(() => {
+    const seat = ui.seat
+    const mine = seat && seat.structureId === structure.id ? faces.current.get(seat.consoleId) : undefined
+    if (mine) { seatDom.faces[0] = mine[0]; seatDom.faces[1] = mine[1] }
+    else if (!seat) { seatDom.faces[0] = null; seatDom.faces[1] = null }
+  })
+
   // Screens follow the world and your products; once a second is plenty.
   const last = useRef(-1)
   useFrame(({ clock }) => {
@@ -43,7 +53,14 @@ export default function Building({ structure }: { structure: Structure }) {
       {b.boxes.map((box, i) => <Solid key={i} box={box} />)}
       <Lining b={b} floor={floor} powered={powered} />
       <Trim b={b} floor={floor} />
-      {b.fixtures.map(f => <FixtureView key={f.id} fixture={f} powered={powered} screens={screens} floor={floor} />)}
+      {b.fixtures.map(f => (
+        <FixtureView key={f.id} fixture={f} powered={powered} screens={screens} floor={floor}
+          onFace={(k, o) => {
+            const list = faces.current.get(f.id) ?? [null, null]
+            list[k] = o
+            faces.current.set(f.id, list)
+          }} />
+      ))}
       <DoorLamp b={b} floor={floor} powered={powered} />
     </group>
   )
@@ -200,8 +217,9 @@ const CONSOLE_SCREENS: ScreenKind[][] = [
   ['telescope', 'objectives'], ['image', 'focus'], ['objectives', 'products'], ['focus', 'telescope'], ['products', 'image'],
 ]
 
-function FixtureView({ fixture: f, powered, screens, floor }: {
+function FixtureView({ fixture: f, powered, screens, floor, onFace }: {
   fixture: Fixture, powered: boolean, screens: Record<string, Screen>, floor: number,
+  onFace: (k: 0 | 1, face: THREE.Object3D | null) => void,
 }) {
   if (f.kind === 'console') {
     const k = Number(f.id.split('-')[1]) || 0
@@ -209,8 +227,10 @@ function FixtureView({ fixture: f, powered, screens, floor }: {
     const pick = (kind: ScreenKind) => (kind === 'image' ? screens.image : screens[kind])
     return (
       <group position={[f.p[0], floor + 0.9, f.p[2]]} rotation={[0, yawOf(f), 0]}>
-        <Monitor screen={pick(a)} position={[-0.68, 0.42, -0.15]} yaw={0.12} powered={powered} />
-        <Monitor screen={pick(b)} position={[0.68, 0.42, -0.15]} yaw={-0.12} powered={powered} />
+        {([a, b] as const).map((kind, k) => (
+          <Monitor key={k} screen={pick(kind)} position={MONITORS[k].pos} yaw={MONITORS[k].yaw} pitch={MONITORS[k].pitch}
+            powered={powered} onFace={o => onFace(k as 0 | 1, o)} />
+        ))}
         {/* keyboard */}
         <mesh position={[0, 0.01, 0.18]}><boxGeometry args={[0.5, 0.02, 0.16]} /><meshStandardMaterial color="#20242b" /></mesh>
       </group>
@@ -229,26 +249,29 @@ function FixtureView({ fixture: f, powered, screens, floor }: {
   return null
 }
 
-function Monitor({ screen, position, yaw, powered }: {
-  screen: Screen, position: [number, number, number], yaw: number, powered: boolean,
+function Monitor({ screen, position, yaw, pitch, powered, onFace }: {
+  screen: Screen, position: [number, number, number], yaw: number, pitch: number, powered: boolean,
+  onFace: (face: THREE.Object3D | null) => void,
 }) {
   return (
-    <group position={position} rotation={[-0.08, yaw, 0]}>
-      <mesh position={[0, 0, -0.03]}><boxGeometry args={[1.12, 0.72, 0.05]} /><meshStandardMaterial color="#15181d" /></mesh>
+    <group position={position} rotation={[pitch, yaw, 0]}>
+      <mesh position={[0, 0, -0.03]}><boxGeometry args={[FACE.width + 0.08, FACE.height + 0.08, 0.05]} /><meshStandardMaterial color="#15181d" /></mesh>
       <mesh position={[0, -0.42, -0.05]}><boxGeometry args={[0.06, 0.2, 0.06]} /><meshStandardMaterial color="#15181d" /></mesh>
-      <ScreenFace screen={screen} width={1.04} height={0.64} powered={powered} />
+      <ScreenFace screen={screen} width={FACE.width} height={FACE.height} powered={powered} faceRef={onFace} />
     </group>
   )
 }
 
 /** A glowing face showing a screen's canvas, at a monitor's luminance (80 cd/m²). */
-function ScreenFace({ screen, width, height, powered }: { screen: Screen, width: number, height: number, powered: boolean }) {
+function ScreenFace({ screen, width, height, powered, faceRef }: {
+  screen: Screen, width: number, height: number, powered: boolean, faceRef?: (face: THREE.Object3D | null) => void,
+}) {
   const mat = useRef<THREE.MeshBasicMaterial>(null)
   useFrame(() => {
     if (mat.current) mat.current.color.setScalar(powered ? nitsToRadiance(80) : 0.02)
   })
   return (
-    <mesh>
+    <mesh ref={faceRef}>
       <planeGeometry args={[width, height]} />
       <meshBasicMaterial ref={mat} map={screen.texture} />
     </mesh>

@@ -12,6 +12,7 @@ import { NOBODY, bodyOf, worldTime } from '../sim/world'
 import { DERELICT_ID, beaconSignal } from '../sim/derelict'
 import { load, store, type Vec3 } from '../sim/vec'
 import { setDepthRange } from './depthRange'
+import { seatView } from './seat'
 import { game, toast, ui } from './game'
 import { saveWorld } from './save'
 import type { HudHandle, HudStats } from './HUD'
@@ -93,6 +94,8 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
   const pitch = useRef(0)
   const heading = useRef<THREE.Vector3 | null>(null) // body-fixed
   const beacon = useRef({ time: -Infinity, dbm: -Infinity })
+  /** Seated: -1 when standing, so the first seated frame starts the glide from the standing view. */
+  const seatBlend = useRef(-1)
   if (heading.current === null) {
     const me = runner.world.players[localId]
     heading.current = toBodyFixed(bodyOf(runner.world, me.bodyId), worldTime(runner.world), load(me.heading))
@@ -160,6 +163,11 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     pos: new THREE.Vector3(),
     vel: new THREE.Vector3(),
     display: [0, 0, 0] as Vec3,
+    seatEye: new THREE.Vector3(),
+    north: new THREE.Vector3(),
+    east: new THREE.Vector3(),
+    seatLook: new THREE.Vector3(),
+    seatLookNow: new THREE.Vector3(),
   }), [])
 
   const input = useMemo<PlayerInput>(() => ({ forward: 0, right: 0, jet: false, heading: [0, 0, 0] }), [])
@@ -209,14 +217,27 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     toInertial(body, game.renderTime, heading.current!, h)
     h.addScaledVector(t.up, -h.dot(t.up)).normalize()
 
-    // --- First-person camera ---
+    // --- First-person camera (or, seated at a console, the view of its monitors) ---
     if (surfaceView) {
-      camera.position.copy(renderPos).addScaledVector(t.up, params.eyeOffset)
-      t.lookDir.copy(h).multiplyScalar(Math.cos(pitch.current)).addScaledVector(t.up, Math.sin(pitch.current))
-      camera.up.copy(t.up)
-      camera.lookAt(t.target.copy(camera.position).add(t.lookDir))
-      setDepthRange(camera, 0.3, 4e5)
-      game.lookDir.copy(t.lookDir)
+      const seated = ui.seat !== null && seatView(ui.seat.focus, game.renderTime, t.seatEye, t.seatLook)
+      if (seated) {
+        // Glide over about a third of a second from wherever the eyes were.
+        const k = seatBlend.current < 0 ? 1 : Math.min(1, delta * 8)
+        if (seatBlend.current < 0) { seatBlend.current = 0; t.seatLookNow.copy(camera.position).add(game.lookDir) }
+        camera.position.lerp(t.seatEye, k)
+        t.seatLookNow.lerp(t.seatLook, k)
+        camera.up.copy(t.up)
+        camera.lookAt(t.seatLookNow)
+        setDepthRange(camera, 0.05, 4e5)
+      } else {
+        seatBlend.current = -1
+        camera.position.copy(renderPos).addScaledVector(t.up, params.eyeOffset)
+        t.lookDir.copy(h).multiplyScalar(Math.cos(pitch.current)).addScaledVector(t.up, Math.sin(pitch.current))
+        camera.up.copy(t.up)
+        camera.lookAt(t.target.copy(camera.position).add(t.lookDir))
+        setDepthRange(camera, 0.3, 4e5)
+        game.lookDir.copy(t.lookDir)
+      }
     }
 
     // --- Where does the current coast end? ---
@@ -233,7 +254,15 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       const { lat, lon } = latLon(toBodyFixed(body, game.renderTime, renderPos, t.fixed))
       const sunAlt = Math.asin(Math.max(-1, Math.min(1, game.sunDir.dot(t.up)))) / DEG
       const stats: HudStats = {
-        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp,
+        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp, seated: ui.seat !== null,
+      }
+      // Heading for the compass: clockwise from north, where north is towards the spin pole (+y)
+      // along the ground and east is the way the ground turns (north × up).
+      const north = t.north.set(0, 1, 0).addScaledVector(t.up, -t.up.y)
+      if (north.lengthSq() > 1e-12) {
+        north.normalize()
+        const east = t.east.crossVectors(north, t.up)
+        stats.heading = (Math.atan2(h.dot(east), h.dot(north)) / DEG + 360) % 360
       }
       if (!me.grounded) {
         const impact = game.prediction?.reason === 'impact' ? game.prediction.time : null

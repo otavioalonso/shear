@@ -7,6 +7,7 @@ import { game, toast, ui, uiChanged } from '../scene/game'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
 import { claimNearby, cleanNearby, interact, interactPrompt } from './actions'
 import { processFinishedJobs, readoutStatus } from './jobs'
+import ConsoleSeat from './ConsoleSeat'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
 import WaitDialog from './WaitDialog'
@@ -32,9 +33,20 @@ function deployAstrograph() {
   else deployCamera(ASTROGRAPH, 'Astrograph')
 }
 
-function setOverlay(which: 'workbench' | 'observe' | 'wait' | null, where: 'laptop' | 'console' = 'laptop') {
+/** Sit at the console in front of you: its monitors become your workbench. */
+function sit(seat: { structureId: string, consoleId: string }) {
+  ui.seat = { ...seat, focus: 0 }
+  if (document.pointerLockElement) document.exitPointerLock()
+  uiChanged()
+}
+
+function stand() {
+  ui.seat = null
+  uiChanged()
+}
+
+function setOverlay(which: 'workbench' | 'observe' | 'wait' | null) {
   ui.workbench = which === 'workbench'
-  ui.workbenchAt = where
   ui.observe = which === 'observe'
   ui.wait = which === 'wait'
   if (which && document.pointerLockElement) document.exitPointerLock()
@@ -63,11 +75,20 @@ export default function Overlay() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || (e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'SELECT') return
+      if (ui.seat) {
+        // At a console: Esc or E stands you up; ←/→ turn to the other monitor.
+        if (e.code === 'Escape' || e.code === 'KeyE') stand()
+        else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+          ui.seat.focus = e.code === 'ArrowLeft' ? 0 : 1
+          uiChanged()
+        }
+        return
+      }
       if (e.code === 'Escape') setOverlay(null)
       else if (e.code === 'KeyB') setOverlay(ui.workbench ? null : 'workbench')
       else if (ui.blocking) return
       else if (e.code === 'KeyO') setOverlay('observe')
-      else if (e.code === 'KeyE') { if (interact() === 'console') setOverlay('workbench', 'console') }
+      else if (e.code === 'KeyE') { const seat = interact(); if (seat) sit(seat) }
       else if (e.code === 'KeyF') claimNearby()
       else if (e.code === 'KeyC') cleanNearby()
       else if (e.code === 'KeyY') deployAstrograph()
@@ -82,7 +103,7 @@ export default function Overlay() {
 
   return (
     <div className="overlay">
-      <Objectives />
+      {!ui.seat && <Objectives />}
       {exposing && (
         <div className="panel status">
           Exposing {exposing.request.frame}: {((exposing.endTick - world!.tick) * SIM_DT).toFixed(1)} s left
@@ -96,7 +117,8 @@ export default function Overlay() {
       </div>
       {ui.observe && <ObserveDialog onClose={() => setOverlay(null)} />}
       {ui.wait && <WaitDialog onClose={() => setOverlay(null)} />}
-      {ui.workbench && <Workbench where={ui.workbenchAt} onClose={() => setOverlay(null)} />}
+      {ui.workbench && <Workbench onClose={() => setOverlay(null)} />}
+      {ui.seat && <ConsoleSeat onStand={stand} />}
     </div>
   )
 }

@@ -7,7 +7,7 @@ import type { DataProduct } from '../sim/products'
 import type { Structure } from '../sim/world'
 import { SIM_DT } from '../sim/player'
 import { describe } from '../ui/describe'
-import { game } from './game'
+import { game, ui } from './game'
 
 /**
  * What the control room's monitors show: your own data and your telescope,
@@ -71,6 +71,7 @@ function contentKey(kind: ScreenKind, s: Structure): string {
     return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}`
   }
   if (kind === 'objectives') return `${n}|${JSON.stringify(world?.progress[game.localId] ?? {})}`
+  if (kind === 'image') return `${n}|${ui.viewing}`
   return `${n}`
 }
 
@@ -94,12 +95,20 @@ function lines(g: CanvasRenderingContext2D, rows: [string, string?][], y0: numbe
 
 const stretched = new Map<string, ImageData>()
 
+/** The image behind the product open in the workbench (a catalog's image, for catalogs). */
+function viewedImage(): DataProduct | undefined {
+  let p = ui.viewing ? game.products.get(ui.viewing) : undefined
+  for (let hops = 0; p && p.kind !== KIND.IMAGE && hops < 3; hops++) {
+    const d = p.data as { image?: string, sources?: string }
+    p = game.products.get(d.image ?? d.sources ?? '')
+  }
+  return p?.kind === KIND.IMAGE ? p : undefined
+}
+
 /** The newest image, stretched like the workbench's viewer (asinh from just below the background). */
 function drawImage(g: CanvasRenderingContext2D, w: number, h: number) {
-  const latest = game.products.list(KIND.IMAGE).filter(p => {
-    const f = imageOf(p).header.frame
-    return f === 'science'
-  }).at(-1)
+  // What you are looking at in the workbench, else the newest star frame.
+  const latest = viewedImage() ?? game.products.list(KIND.IMAGE).filter(p => imageOf(p).header.frame === 'science').at(-1)
   if (!latest) {
     title(g, 'NO SKY YET', w)
     lines(g, [['Take a science frame and it shows here.']], 90, 22)

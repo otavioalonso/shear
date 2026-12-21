@@ -60,7 +60,11 @@ export default function ProceduralPlanet({ body, children }: { body: Body, child
   const centre = useMemo(() => new THREE.Vector3(), [])
 
   useFrame((state) => {
-    if (groupRef.current) groupRef.current.rotation.set(0, spinAngle(body, game.renderTime), 0)
+    if (groupRef.current) {
+      groupRef.current.rotation.set(0, spinAngle(body, game.renderTime), 0)
+      // For anything that must place itself on the body earlier in a frame (scene/seat.ts).
+      groupRef.current.userData.spinAt = (t: number) => spinAngle(body, t)
+    }
     toBodyFixed(body, game.renderTime, camera.position, cameraFixed)
     setRegolithOrigin(cameraFixed)
 

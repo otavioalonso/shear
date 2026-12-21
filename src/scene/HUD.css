@@ -1,81 +1,61 @@
 .hud {
   position: fixed;
-  bottom: 32px;
-  left: 32px;
-  top: unset;
+  inset: 0;
   z-index: 9999;
-  font-family: 'JetBrains Mono', 'Courier New', Courier, monospace;
-  font-size: 14px;
-  color: #00ffcc;
   pointer-events: none;
   user-select: none;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  background: none;
+  font-family: var(--ui-font);
+  color: var(--ink);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
-.hud-panel {
-  background: rgba(4, 16, 24, 0.7);
-  border: 1px solid rgba(0, 255, 204, 0.2);
-  border-left: 3px solid #00ffcc;
-  border-radius: 2px 8px 8px 2px;
-  padding: 12px 16px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5), inset 0 0 16px rgba(0, 255, 204, 0.05);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  position: relative;
-  overflow: hidden;
-}
+.hud-card { position: absolute; padding: 10px 14px; }
 
-.hud-panel::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(135deg, rgba(0, 255, 204, 0.05) 0%, transparent 60%);
-  pointer-events: none;
-}
+/* Where you are: bottom left, small. */
+.hud .where { left: 20px; bottom: 20px; min-width: 210px; }
+.hud .where .pos { font: 500 15px/1.2 var(--ui-font); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; white-space: pre; }
+.hud .where .row { display: grid; grid-template-columns: auto auto auto auto; gap: 4px 8px; align-items: baseline; margin-top: 6px; }
+.hud .where .val { font: 500 13px var(--ui-font); font-variant-numeric: tabular-nums; color: var(--ink-soft); margin-right: 6px; }
+.hud .where .warp { color: var(--accent); font-size: 12px; margin-top: 4px; }
+.hud .where .warp:empty { display: none; }
 
-.hud-title {
-  color: #00ffcc;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  margin-bottom: 8px;
-  opacity: 0.9;
-  border-bottom: 1px solid rgba(0, 255, 204, 0.2);
-  padding-bottom: 4px;
-}
+/* Flight data, only in the air: just above it. */
+.hud .flight { left: 20px; bottom: 100px; min-width: 210px; }
+.hud dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 6px 0 0; }
+.hud dt { color: var(--ink-faint); font-size: 12px; }
+.hud dd { margin: 0; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
 
-.hud-grid {
-  display: grid;
-  grid-template-columns: 4ch 1fr;
-  gap: 4px 16px;
-  align-items: baseline;
+/* The compass, top centre. */
+.compass { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; }
+.compass-window {
+  position: relative; height: 30px; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 18%, #000 82%, transparent);
 }
+.compass-card { position: absolute; top: 0; left: 0; height: 100%; will-change: transform; }
+.compass .tick { position: absolute; top: 0; width: 1px; height: 7px; background: rgba(245, 236, 220, 0.45); }
+.compass .tick.major { height: 11px; background: var(--ink); }
+.compass .tick span { position: absolute; top: 12px; left: 0; transform: translateX(-50%); font: 500 11px var(--ui-font); color: var(--ink-soft); letter-spacing: 0.05em; }
+.compass .tick.major span { color: var(--ink); font-weight: 700; font-size: 12px; }
+.compass-centre { position: absolute; left: 50%; top: 0; width: 2px; height: 14px; margin-left: -1px; background: var(--accent); border-radius: 1px; }
+.compass-beacon {
+  position: absolute; left: 50%; top: 1px; width: 10px; height: 10px; margin-left: -5px;
+}
+.compass-beacon::before {
+  content: ''; position: absolute; inset: 0; background: #ff6b4a; border-radius: 2px; rotate: 45deg;
+  box-shadow: 0 0 8px rgba(255, 107, 74, 0.8);
+}
+/* Behind you: a chevron showing which way to turn. */
+.compass-beacon.left::after, .compass-beacon.right::after {
+  position: absolute; top: -3px; font: 700 13px var(--ui-font); color: #ff9b84;
+}
+.compass-beacon.left::after { content: '‹'; left: -12px; }
+.compass-beacon.right::after { content: '›'; right: -12px; }
+.compass-readout { display: flex; gap: 12px; font: 500 11px var(--ui-font); color: var(--ink-soft); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.compass-readout .signal { color: #ff9b84; }
+.compass-readout .signal:empty { display: none; }
 
-.hud-label {
-  color: #88ccee;
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  opacity: 0.7;
-}
-
-.hud-value {
-  color: #ffffff;
-  font-weight: 500;
-  text-shadow: 0 0 8px rgba(0, 255, 204, 0.4);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.hud-hint {
-  margin-top: 8px;
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  color: #88ccee;
-  opacity: 0.6;
-}
+/* Controls: a chip that opens into the list (H). */
+.hud .keys-chip { position: absolute; right: 20px; bottom: 20px; padding: 6px 10px; font-size: 12px; color: var(--ink-soft); border-radius: 999px; }
+.hud .keys { left: 20px; top: 16px; }
+.hud .keys dd { text-align: left; color: var(--ink-soft); }

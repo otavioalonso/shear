@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { campaigns } from '../content/registry'
 import { stepsDone } from '../sim/progress/campaign'
 import { submit } from '../sim/runner'
@@ -13,6 +13,15 @@ import { useTick } from './useUi'
 export default function Objectives() {
   useTick(500)
   const reported = useRef(new Set<string>())
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName
+      if (e.code === 'KeyJ' && !e.repeat && tag !== 'INPUT' && tag !== 'SELECT') setExpanded(v => !v)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const runner = game.runner
   const world = runner?.world
   const known = new Set(world?.knowledge[game.localId] ?? [])
@@ -47,24 +56,41 @@ export default function Objectives() {
 
   if (!campaign) {
     return known.size ? (
-      <div className="panel objectives"><h3>Knowledge</h3><ul>{[...known].map(k => <li key={k} className="done">{k}</li>)}</ul></div>
+      <div className="panel objectives glass">
+        <div className="eyebrow">Knowledge</div>
+        <ul className="all">{[...known].map(k => <li key={k} className="done">{k}</li>)}</ul>
+      </div>
     ) : null
   }
   const next = campaign.steps[done.length]
+  const total = campaign.steps.length
   return (
-    <div className="panel objectives">
-      <h3>{campaign.title}</h3>
-      <ol>
-        {campaign.steps.map((s, i) => (
-          <li key={s.id} className={i < done.length ? 'done' : i === done.length ? 'current' : ''}>{s.title}</li>
-        ))}
-      </ol>
+    <div className="panel objectives glass">
+      <div className="head">
+        <span className="eyebrow">{campaign.title}</span>
+        <span className="count">{done.length} / {total}</span>
+      </div>
+      <div className="progress"><div style={{ width: `${(100 * done.length) / total}%` }} /></div>
       {next && (
-        <div className="next">
+        <div className="current">
+          <h4>{next.title}</h4>
           <p>{next.description}</p>
-          {next.hint && <p className="hint">{next.hint}</p>}
+          {next.hint && <p className="hint">{withKeys(next.hint)}</p>}
         </div>
       )}
+      {expanded && (
+        <ol className="all">
+          {campaign.steps.map((s, i) => (
+            <li key={s.id} className={i < done.length ? 'done' : i === done.length ? 'now' : ''}>{s.title}</li>
+          ))}
+        </ol>
+      )}
+      <div className="toggle"><kbd>J</kbd> {expanded ? 'fewer' : 'all steps'}</div>
     </div>
   )
+}
+
+/** Show single capital letters standing alone in a hint ("press F") as keys (not A or I, which are words). */
+function withKeys(text: string) {
+  return text.split(/\b([B-HJ-Z])\b/).map((part, i) => (i % 2 ? <kbd key={i}>{part}</kbd> : part))
 }

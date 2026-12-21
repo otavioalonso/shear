@@ -233,9 +233,13 @@ the work grows:
    outdoors at the telescope, and is where First Light's first stages run.
    It is the "NERSC is down, use your laptop" fallback for the whole game.
 2. **The control room** of the old observatory (done). A building you walk
-   into: restore its power at the breaker, and its consoles (E) open the
-   workbench, its monitors show your telescope, your objectives, your focus
-   curve and your newest frame, the wall screen your latest image. From a
+   into: restore its power at the breaker and sit at a console (E). The
+   analysis is then on its two monitors, in the room: your data and the
+   product you pick on the left, the stage you run (inputs, parameters,
+   diagnostics, plots) on the right; turn between them with ←/→ or a click.
+   The other consoles' monitors show your telescope, your objectives, your
+   focus curve and your products; the wall screen the image you are
+   looking at. From a
    powered control room you also run the telescope (observe, focus)
    without walking out to it, as real observatories do.
 3. **The data centre** (next): racks you power and cool, which is where
@@ -244,10 +248,8 @@ the work grows:
 4. **The facility** (multiplayer, section 12): the shared machine room,
    persistent, the in-game Perlmutter.
 
-Along the way the analysis should move off the overlay and onto the
-screens themselves: plots, images and diagnostics drawn on the monitors you
-stand at, and the overlay kept for typing parameters. The laptop stays as
-the always-available, slow and small option.
+The laptop stays as the always-available, slow and small option; the
+consoles are where the work grows (more screens, more stages at once).
 
 ## 8. The universe: real data, simulated for now
 

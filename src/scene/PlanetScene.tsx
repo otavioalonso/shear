@@ -15,6 +15,7 @@ import SkyStars from './SkyStars'
 import Sun from './Sun'
 import Haze from './Haze'
 import Structures from './Structures'
+import SeatProjector from './SeatProjector'
 import Overlay from '../ui/Overlay'
 
 export default function PlanetScene() {
@@ -40,6 +41,7 @@ export default function PlanetScene() {
         <ProceduralPlanet body={body}>
           <Structures bodyId={body.id} />
         </ProceduralPlanet>
+        <SeatProjector />
         <Trajectory body={body} />
         <MapCamera body={body} />
       </Canvas>

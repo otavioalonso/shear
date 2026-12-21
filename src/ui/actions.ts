@@ -89,8 +89,8 @@ export function interactPrompt(): string | null {
   return near.powered ? 'E: sit at the console' : 'The console is dark'
 }
 
-/** E: use what is in front of you. Returns 'console' when a console should open. */
-export function interact(): 'console' | null {
+/** E: use what is in front of you. Returns the console to sit at, if that is what is here. */
+export function interact(): { structureId: string, consoleId: string } | null {
   const runner = game.runner
   const near = nearestFixture()
   if (!runner || !near) return null
@@ -103,5 +103,5 @@ export function interact(): 'console' | null {
     return null
   }
   if (!near.powered) { toast('The screens are dark. The breaker is by the door.', 'bad'); return null }
-  return 'console'
+  return { structureId: near.structureId, consoleId: near.fixture.id }
 }
