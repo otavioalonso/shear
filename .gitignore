@@ -52,3 +52,5 @@ target/
 *.swp
 *~ 
 *.tmp
+# Agent worktrees
+.claude/worktrees/
