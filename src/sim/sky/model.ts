@@ -1,15 +1,20 @@
 import { radecToVector } from '../astro/frames'
 import type { StarCatalog } from './catalog'
+import { vCompleteness } from './gaia'
+import { maxPixelRadius, pixToVec, queryCone, vecToPix } from './healpix'
 import { SYNTHETIC_BRIGHT, syntheticStarsInCone } from './synthetic'
+import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './tiles'
 
 /**
  * The sky: what stars exist (`stars`) and what the player can look up
  * (`reference`). One interface, so real catalogs (Gaia tiles) can replace the
  * simulated part without touching image synthesis or the pipeline.
  *
- * Today: the real catalog brighter than its limit (V = 8), simulated stars
- * fainter than that (sky/synthetic.ts). Only the real ones are in the
- * reference catalog: they are what the seed "knows" at the start.
+ * The bright catalog (HYG, V < 8) everywhere; real Gaia DR3 stars to G = 15
+ * where star tiles are loaded (sky/tiles.ts); simulated stars
+ * (sky/synthetic.ts) everywhere else, and deeper than the tiles reach. Only
+ * the bright catalog is in the reference catalog: it is what the seed
+ * "knows" at the start.
  */
 export interface SkyStar {
   id: string
@@ -20,7 +25,8 @@ export interface SkyStar {
   pmra: number      // mas/yr, includes cos dec
   pmdec: number     // mas/yr
   parallax: number  // mas, 0 if unknown
-  source: 'catalog' | 'simulated'
+  /** catalog: the bright catalog; gaia: a Gaia DR3 tile; simulated: the generator. */
+  source: 'catalog' | 'gaia' | 'simulated'
 }
 
 export interface ConeQuery {
@@ -33,9 +39,33 @@ export interface ConeQuery {
 export interface SkyModel {
   stars(q: ConeQuery): SkyStar[]
   reference(q: ConeQuery): SkyStar[]
+  /**
+   * Star tiles that cover part of this cone but are not loaded yet (empty
+   * without tiles). While any are pending, `stars(q)` fills them with
+   * simulated stars, so an observation should wait until this is empty.
+   */
+  pending?(q: ConeQuery): number[]
 }
 
-export function createSkyModel(catalog: StarCatalog, seed: string): SkyModel {
+/**
+ * A Gaia star this close to a bright-catalog star (both at J2000) is taken
+ * to be the same star, or a companion blended into the catalog's combined
+ * magnitude, and dropped: the catalog keeps it. Of the 426 catalog stars
+ * with a Gaia star within 30″ in the shipped fields, 421 have one within
+ * 1″ and 4 more within 1.9″ (the last, too bright for Gaia, has none within
+ * 9″). 3″ is below the resolution of any instrument in the game. Left out:
+ * light of a real star within 3″ of a V < 8 star that the catalog's
+ * magnitude does not already include (Hipparcos magnitudes of such close
+ * pairs are usually their combined light).
+ */
+export const CROSS_MATCH_RADIUS = 3 / 206264.806 // rad
+
+/**
+ * The sky. `catalog`: the bright catalog; `seed`: the universe seed for the
+ * simulated stars; `tiles`: real stars (optional; without it the faint sky
+ * is all simulated, as before).
+ */
+export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarTileSource): SkyModel {
   const fromCatalog = (q: ConeQuery): SkyStar[] => {
     const c = radecToVector(q.ra, q.dec)
     const cosR = Math.cos(q.radius)
@@ -53,13 +83,76 @@ export function createSkyModel(catalog: StarCatalog, seed: string): SkyModel {
     return out
   }
 
+  // Per tile, the stars that the bright catalog already holds.
+  const duplicates = new WeakMap<StarTile, Uint8Array>()
+  const duplicatesOf = (t: StarTile): Uint8Array => {
+    let dup = duplicates.get(t)
+    if (dup) return dup
+    dup = new Uint8Array(t.count)
+    const [tx, ty, tz] = pixToVec(t.order, t.pix)
+    const near = Math.cos(maxPixelRadius(t.order) + CROSS_MATCH_RADIUS)
+    // Compare chord lengths, not dot products: the catalog's unit vectors
+    // are float32, normalised only to ~1e-7, which in 1 − cos θ is ~90″,
+    // but in the chord only ~0.02″.
+    const chord2 = (2 * Math.sin(CROSS_MATCH_RADIUS / 2)) ** 2
+    const u = catalog.unit
+    for (let i = 0; i < catalog.count; i++) {
+      const cx = u[3 * i], cy = u[3 * i + 1], cz = u[3 * i + 2]
+      if (cx * tx + cy * ty + cz * tz < near) continue
+      for (let k = 0; k < t.count; k++) {
+        const dx = cx - t.unit[3 * k], dy = cy - t.unit[3 * k + 1], dz = cz - t.unit[3 * k + 2]
+        if (dx * dx + dy * dy + dz * dz < chord2) dup[k] = 1
+      }
+    }
+    duplicates.set(t, dup)
+    return dup
+  }
+
+  /** The cone's tiles: loaded ones, and listed ones still pending. */
+  const tilesIn = (q: ConeQuery) => {
+    const loaded: StarTile[] = []
+    const pending: number[] = []
+    if (!tiles) return { loaded, pending }
+    const c = radecToVector(q.ra, q.dec)
+    for (const pix of queryCone(tiles.index.order, c.x, c.y, c.z, q.radius)) {
+      if (!covers(tiles.index, pix)) continue
+      const t = tiles.tile(pix)
+      if (t) loaded.push(t)
+      else pending.push(pix)
+    }
+    return { loaded, pending }
+  }
+
   return {
     reference: fromCatalog,
+    pending: q => tilesIn(q).pending,
     stars(q) {
       const out = fromCatalog(q)
+      const c = radecToVector(q.ra, q.dec)
+      const cosR = Math.cos(q.radius)
+      const { loaded } = tilesIn(q)
+      // V to which each loaded tile is complete: the simulated stars stand
+      // aside there (none of the generator's stars, V < 15, survive a G = 15 tile).
+      const complete = new Map<number, number>()
+      for (const t of loaded) {
+        complete.set(t.pix, vCompleteness(t.gLimit))
+        const dup = duplicatesOf(t)
+        for (let k = 0; k < t.count; k++) {
+          if (t.vmag[k] >= q.magLimit || dup[k]) continue
+          if (t.unit[3 * k] * c.x + t.unit[3 * k + 1] * c.y + t.unit[3 * k + 2] * c.z < cosR) continue
+          out.push({
+            id: gaiaDesignation(t, k), ra: t.ra[k], dec: t.dec[k], vmag: t.vmag[k], bv: t.bv[k],
+            pmra: t.pmra[k], pmdec: t.pmdec[k], parallax: t.parallax[k], source: 'gaia',
+          })
+        }
+      }
       if (q.magLimit > SYNTHETIC_BRIGHT) {
-        const c = radecToVector(q.ra, q.dec)
+        const order = tiles?.index.order ?? 0
         for (const s of syntheticStarsInCone(seed, c, q.radius, q.magLimit)) {
+          if (complete.size) {
+            const limit = complete.get(vecToPix(order, s.unit.x, s.unit.y, s.unit.z))
+            if (limit !== undefined && s.vmag < limit) continue
+          }
           out.push({
             id: s.id, ra: Math.atan2(s.unit.y, s.unit.x), dec: Math.asin(s.unit.z), vmag: s.vmag, bv: s.bv,
             pmra: s.pmra, pmdec: s.pmdec, parallax: s.parallax, source: 'simulated',
