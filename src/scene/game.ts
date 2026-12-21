@@ -63,9 +63,10 @@ export interface Toast { id: number, text: string, tone: 'info' | 'good' | 'bad'
 export const ui = {
   workbench: false,
   observe: false,
+  wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.workbench || ui.observe },
+  get blocking() { return ui.workbench || ui.observe || ui.wait },
 }
 
 const listeners = new Set<() => void>()
