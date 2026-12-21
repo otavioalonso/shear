@@ -3,6 +3,7 @@ import type { Impact } from '../sim/predict'
 import type { Runner } from '../sim/runner'
 import type { ProductStore } from '../sim/pipeline/store'
 import { createMemoryStore } from '../sim/pipeline/store'
+import { createPersistentStore } from '../ui/store-idb'
 import type { SkyModel } from '../sim/sky/model'
 import type { StarCatalog } from '../sim/sky/catalog'
 
@@ -26,7 +27,29 @@ export const game = {
   view: { mode: 'surface' as ViewMode },
   catalog: null as StarCatalog | null,
   sky: null as SkyModel | null,
-  products: createMemoryStore() as ProductStore,
+  products: createProductStore(),
+}
+
+/**
+ * The local data products, kept in IndexedDB across reloads. Raw frames are
+ * not saved: each is a pure function of its observation job, which the world
+ * save keeps, so ui/jobs.ts recomputes them (in a worker, ~0.5 s each)
+ * rather than spend 4 MB of storage per frame. What the player derived from
+ * them (master frames, calibrated images, catalogs) is saved. `?fresh`
+ * starts a new world, so it also erases the saved products.
+ */
+function createProductStore(): ProductStore {
+  if (typeof window === 'undefined') return createMemoryStore()
+  let warned = false
+  return createPersistentStore({
+    clear: new URLSearchParams(window.location.search).has('fresh'),
+    keep: p => p.stage.name !== 'observe',
+    onError: err => {
+      console.warn('Product store:', err)
+      if (!warned) toast(`Data products will not survive a reload: ${err.message}`, 'bad')
+      warned = true
+    },
+  })
 }
 
 export function localPlayer() {
