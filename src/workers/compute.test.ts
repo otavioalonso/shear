@@ -153,7 +153,7 @@ describe('every stage in a worker', () => {
       expect(there.products.map(p => p.id)).toEqual(here.products.map(p => p.id))
       expect(there.qa).toEqual(here.qa)
       for (const p of there.products) expect(verifyProduct(p)).toBe(true)
-    })
+    }, 120_000) // a stage and its example's inputs can take seconds, as in the contract tests
   }
 })
 

@@ -97,6 +97,15 @@ playable end to end. Everything below builds on it.
 
 ### A1. Act I campaigns: parallax, proper motion, variable stars
 - **Owns:** new files in `src/content/stages/` and `src/content/campaigns/`.
+- **Done:** the parallax campaign: an astrograph (20 cm f/16, 0.57″ pixels),
+  precise windowed centroids (`astrometry`), a five-parameter fit against the
+  background stars (`parallax`), and skipping ahead in time while everyone
+  rests (the `wait` command, Z). Recovers HIP 32984's parallax within its
+  error in tests and in the browser.
+- **Next:** proper motions and variable stars (the Cepheid period–luminosity
+  relation); a test on a sparse high-latitude field; the deploy command
+  should check knowledge (the astrograph is gated only in the client); finer
+  PSF sub-pixel sampling (I1) would cut the astrometric errors about 3×.
 - **Plan:** multi-epoch astrometry over the asteroid's year (needs time warp
   for long baselines), a parallax fit, the Cepheid period–luminosity relation.
   Uses real Hipparcos parallaxes and proper motions already in the catalog.

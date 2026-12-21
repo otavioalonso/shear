@@ -65,7 +65,7 @@ const HUD = forwardRef<HudHandle>(function HUD(_, ref) {
       <div className="hud-panel hud-coords">
         <div className="hud-title">NAVIGATION</div>
         <div className="hud-grid"><Fields fields={NAV_FIELDS} refs={valueRefs} /></div>
-        <div className="hud-hint">[T] camera · [O] observe · [B] workbench · [M] map · [L] lamp · [ ] time</div>
+        <div className="hud-hint">[T] camera · [Y] astrograph · [O] observe · [B] workbench · [Z] wait · [M] map · [L] lamp · [ ] time</div>
       </div>
       <div ref={orbitBlockRef} className="hud-panel hud-orbit" style={{ display: 'none' }}>
         <div className="hud-title">ORBITAL TELEMETRY</div>
