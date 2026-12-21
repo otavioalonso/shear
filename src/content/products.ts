@@ -10,6 +10,8 @@ export const KIND = {
   IMAGE: 'image',
   SOURCE_CATALOG: 'source-catalog',
   CALIBRATED_CATALOG: 'calibrated-catalog',
+  ASTROMETRIC_CATALOG: 'astrometric-catalog',
+  PARALLAX_SOLUTION: 'parallax-solution',
 } as const
 
 /** Detections on one image, in pixel coordinates (instrumental). */
@@ -57,6 +59,65 @@ export interface Wcs {
   crpix: [number, number]
   /** ξ = a[0] dx + a[1] dy + a[2]; η = a[3] dx + a[4] dy + a[5] (radians) */
   a: [number, number, number, number, number, number]
+}
+
+/**
+ * Precise pixel positions on one calibrated frame, with their errors, and the
+ * known (reference-catalog) stars identified in it. Positions only: no
+ * astrometric solution is assumed, so relative astrometry (parallax, proper
+ * motion) can be measured from a set of these without presupposing the answer.
+ */
+export interface AstrometricCatalog {
+  sources: string               // id of the source catalog
+  image: string                 // id of the calibrated image
+  header: ImageHeader           // of the image: epoch, pointing, observer position
+  epochJD: number               // mid-exposure
+  width: number
+  height: number
+  x: number[]                   // pixels, windowed centroid
+  y: number[]
+  xErr: number[]                // pixels, 1σ from photon and background noise
+  yErr: number[]
+  flux: number[]                // e⁻, from the source catalog
+  snr: number[]
+  flags: number[]               // Image MASK bits (saturated, cosmic ray, hot, edge) near the star
+  /** Reference-catalog id of each source if it is a known star ('HIP 54035'), else '' */
+  known: string[]
+  fwhm: number                  // arcsec, measured from bright unsaturated stars
+}
+
+/** One star's astrometric solution from several epochs. */
+export interface StarAstrometry {
+  id: string                    // reference-catalog id, or 'field:<index>' in the first frame
+  ra: number                    // deg, position used for the parallax factors
+  dec: number
+  parallax: number              // mas, relative to the reference stars
+  parallaxErr: number           // mas
+  pmra: number                  // mas/yr, μα cos δ, relative
+  pmdec: number                 // mas/yr
+  pmraErr: number
+  pmdecErr: number
+  chi2: number
+  dof: number
+  epochs: number                // frames used
+  /** The reference catalog's (Hipparcos) parallax for comparison, mas; 0 if none. */
+  catalogParallax: number
+}
+
+/**
+ * Parallax and proper motion from repeated frames of one field: per-frame
+ * plate solutions onto a reference frame of background stars, then a
+ * five-parameter fit for each target.
+ */
+export interface ParallaxSolution {
+  catalogs: string[]            // ids of the astrometric catalogs, by epoch
+  instrumentId: string
+  field: { ra: number, dec: number } // deg, the first frame's reported pointing
+  referenceEpochJD: number      // epoch of the fitted positions
+  references: number            // reference stars kept after clipping
+  errorFloor: number            // mas, added in quadrature to every position (from the reference stars' scatter)
+  frames: { jd: number, observerAU: [number, number, number], refRms: number, refs: number }[]
+  stars: StarAstrometry[]
 }
 
 export const imageOf = (p: DataProduct): Image => p.data as Image
