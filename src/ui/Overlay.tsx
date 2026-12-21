@@ -4,7 +4,7 @@ import { submit } from '../sim/runner'
 import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
-import { loadStarCatalog } from '../scene/skyData'
+import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
 import { processFinishedJobs } from './jobs'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
@@ -38,9 +38,9 @@ export default function Overlay() {
   // Load the real star catalog once; the sky model needs the universe's seed.
   useEffect(() => {
     if (game.catalog) return
-    loadStarCatalog().then(catalog => {
+    Promise.all([loadStarCatalog(), loadStarTiles()]).then(([catalog, tiles]) => {
       game.catalog = catalog
-      game.sky = createSkyModel(catalog, game.runner?.world.universe.seed ?? 'shear')
+      game.sky = createSkyModel(catalog, game.runner?.world.universe.seed ?? 'shear', tiles?.source)
     }).catch(err => toast(`Could not load the star catalog: ${err.message}`, 'bad'))
   }, [])
 
