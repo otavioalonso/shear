@@ -40,7 +40,7 @@ function defaultSelection(stage: Stage, products: DataProduct[]): Record<string,
  * can run on them. Every run makes new products with their provenance; the
  * diagnostics are what a pipeline scientist would look at.
  */
-export default function Workbench({ onClose }: { onClose: () => void }) {
+export default function Workbench({ onClose, where = 'laptop' }: { onClose: () => void, where?: 'laptop' | 'console' }) {
   const products = useProducts()
   const stageList = [...stages.values()]
   const [stageId, setStageId] = useState(stageList[0]?.id ?? '')
@@ -97,9 +97,9 @@ export default function Workbench({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="panel workbench">
+    <div className={`panel workbench ${where}`}>
       <header>
-        <h2>Workbench</h2>
+        <h2>{where === 'console' ? 'Control room' : 'Field laptop'}</h2>
         <button onClick={onClose}>Close <kbd>B</kbd></button>
       </header>
       <div className="columns">

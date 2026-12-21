@@ -5,7 +5,7 @@ import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
-import { claimNearby, cleanNearby } from './actions'
+import { claimNearby, cleanNearby, interact, interactPrompt } from './actions'
 import { processFinishedJobs, readoutStatus } from './jobs'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
@@ -32,8 +32,9 @@ function deployAstrograph() {
   else deployCamera(ASTROGRAPH, 'Astrograph')
 }
 
-function setOverlay(which: 'workbench' | 'observe' | 'wait' | null) {
+function setOverlay(which: 'workbench' | 'observe' | 'wait' | null, where: 'laptop' | 'console' = 'laptop') {
   ui.workbench = which === 'workbench'
+  ui.workbenchAt = where
   ui.observe = which === 'observe'
   ui.wait = which === 'wait'
   if (which && document.pointerLockElement) document.exitPointerLock()
@@ -66,6 +67,7 @@ export default function Overlay() {
       else if (e.code === 'KeyB') setOverlay(ui.workbench ? null : 'workbench')
       else if (ui.blocking) return
       else if (e.code === 'KeyO') setOverlay('observe')
+      else if (e.code === 'KeyE') { if (interact() === 'console') setOverlay('workbench', 'console') }
       else if (e.code === 'KeyF') claimNearby()
       else if (e.code === 'KeyC') cleanNearby()
       else if (e.code === 'KeyY') deployAstrograph()
@@ -87,13 +89,14 @@ export default function Overlay() {
         </div>
       )}
       {readoutStatus() && <div className="panel status">{readoutStatus()}</div>}
+      {!ui.blocking && interactPrompt() && <div className="prompt">{interactPrompt()}</div>}
       {!game.sky && <div className="panel status">Loading the star catalog…</div>}
       <div className="toasts">
         {ui.toasts.map(t => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}
       </div>
       {ui.observe && <ObserveDialog onClose={() => setOverlay(null)} />}
       {ui.wait && <WaitDialog onClose={() => setOverlay(null)} />}
-      {ui.workbench && <Workbench onClose={() => setOverlay(null)} />}
+      {ui.workbench && <Workbench where={ui.workbenchAt} onClose={() => setOverlay(null)} />}
     </div>
   )
 }

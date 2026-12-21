@@ -120,16 +120,16 @@ describe('First Light, end to end', () => {
       id: 'scope', kind: 'telescope', owner: 'p', bodyId: 'asteroid', site: [0, 1000, 0], instrumentId: camera.id,
       condition: { dust: 0.4, focuser: FOCUS_TRUTH + 0.06, bestFocus: FOCUS_TRUTH },
     }
-    expect(progress()).toEqual(['find'])
+    expect(progress()).toEqual(['find', 'power'])
     world.structures.scope.condition!.dust = 0
     for (const p of [...biases, ...flats, science]) store.put(p)
-    expect(progress()).toEqual(['find', 'clean', 'bias', 'flat'])
+    expect(progress()).toEqual(['find', 'power', 'clean', 'bias', 'flat'])
     // A focus run, then the focuser set where the curve bottoms out.
     const focus = runStage(stages.get('focus-curve')!, { frames: focusFrames() }, {}, ctx, meta)
     focus.products.forEach(p => store.put(p))
-    expect(progress()).toEqual(['find', 'clean', 'bias', 'flat'])
+    expect(progress()).toEqual(['find', 'power', 'clean', 'bias', 'flat'])
     world.structures.scope.condition!.focuser = +(focus.products[0].data as FocusCurve).best.toFixed(3)
-    expect(progress()).toEqual(['find', 'clean', 'bias', 'flat', 'focus', 'science'])
+    expect(progress()).toEqual(['find', 'power', 'clean', 'bias', 'flat', 'focus', 'science'])
     for (const r of [bias, flat, calibrated, sources, solved]) r.products.forEach(p => store.put(p))
     expect(progress()).toEqual(fl.steps.map(s => s.id))
   }, 60000) // seven focus frames are made on the way

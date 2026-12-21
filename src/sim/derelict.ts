@@ -1,12 +1,14 @@
 import { Vector3 } from 'three'
 import type { Body } from './body'
+import { buildObservatory } from './observatory'
 import { seedRandom } from './random'
 import { NOBODY, type Structure, type WorldState } from './world'
 
 /**
  * The abandoned telescope the player finds instead of being handed one: a
- * small wide-field camera on a mount, left on high ground long ago, its
- * lens dusty and its focuser slipped, its distress beacon still calling.
+ * small wide-field camera on a mount, left on high ground long ago next to
+ * its control building (dark: its breaker is off), the lens dusty and the
+ * focuser slipped, its distress beacon still calling.
  * Where it is and what state it is in follow from the universe's seed, so
  * everyone on a server finds the same one.
  */
@@ -65,6 +67,8 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
       bestFocus,
     },
   }
+  // Its control building, the door facing the way the player comes.
+  structure.building = buildObservatory(body, site, up.clone().multiplyScalar(body.radius))
   world.structures[structure.id] = structure
   return structure
 }

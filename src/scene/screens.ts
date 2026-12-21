@@ -1,0 +1,198 @@
+import * as THREE from 'three'
+import { campaigns } from '../content/registry'
+import { KIND, imageOf, type FocusCurve } from '../content/products'
+import { robustStats } from '../sim/pipeline/imageops'
+import { stepsDone } from '../sim/progress/campaign'
+import type { DataProduct } from '../sim/products'
+import type { Structure } from '../sim/world'
+import { SIM_DT } from '../sim/player'
+import { describe } from '../ui/describe'
+import { game } from './game'
+
+/**
+ * What the control room's monitors show: your own data and your telescope,
+ * drawn into canvases that the screens use as textures. Nothing here is
+ * made up for show: every number and image is from the world or your
+ * products.
+ */
+export type ScreenKind = 'image' | 'telescope' | 'focus' | 'objectives' | 'products'
+
+const BG = '#06121c'
+const INK = '#7fe9d2'
+const DIM = '#3d7f78'
+const WARM = '#ffb347'
+const FONT = '"JetBrains Mono", "Courier New", monospace'
+
+export class Screen {
+  readonly canvas = document.createElement('canvas')
+  readonly texture: THREE.CanvasTexture
+  private drawnKey = ''
+  constructor(readonly kind: ScreenKind, width: number, height: number) {
+    this.canvas.width = width
+    this.canvas.height = height
+    const g = this.canvas.getContext('2d')!
+    g.fillStyle = '#000'
+    g.fillRect(0, 0, width, height)
+    this.texture = new THREE.CanvasTexture(this.canvas)
+    this.texture.colorSpace = THREE.SRGBColorSpace
+    this.texture.anisotropy = 4
+  }
+
+  /** Redraw if what it shows has changed. */
+  update(structure: Structure, powered: boolean) {
+    const key = powered ? contentKey(this.kind, structure) : 'off'
+    if (key === this.drawnKey) return
+    this.drawnKey = key
+    const g = this.canvas.getContext('2d')!
+    const { width: w, height: h } = this.canvas
+    g.fillStyle = powered ? BG : '#000'
+    g.fillRect(0, 0, w, h)
+    if (!powered) return
+    if (this.kind === 'image') drawImage(g, w, h)
+    else if (this.kind === 'telescope') drawTelescope(g, w, h, structure)
+    else if (this.kind === 'focus') drawFocus(g, w, h)
+    else if (this.kind === 'objectives') drawObjectives(g, w, h)
+    else drawProducts(g, w, h)
+    // Scan lines, faintly: an old monitor.
+    g.fillStyle = 'rgba(0,0,0,0.18)'
+    for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1)
+    this.texture.needsUpdate = true
+  }
+
+  dispose() { this.texture.dispose() }
+}
+
+function contentKey(kind: ScreenKind, s: Structure): string {
+  const n = game.products.list().length
+  const world = game.runner?.world
+  if (kind === 'telescope') {
+    const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
+    const left = job && world ? Math.ceil((job.endTick - world.tick) * SIM_DT) : 0
+    return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}`
+  }
+  if (kind === 'objectives') return `${n}|${JSON.stringify(world?.progress[game.localId] ?? {})}`
+  return `${n}`
+}
+
+function title(g: CanvasRenderingContext2D, text: string, w: number) {
+  g.fillStyle = INK
+  g.font = `bold 22px ${FONT}`
+  g.fillText(text, 20, 34)
+  g.fillStyle = DIM
+  g.fillRect(20, 44, w - 40, 2)
+}
+
+function lines(g: CanvasRenderingContext2D, rows: [string, string?][], y0: number, size = 20) {
+  g.font = `${size}px ${FONT}`
+  rows.forEach(([a, b], i) => {
+    const y = y0 + i * (size + 10)
+    g.fillStyle = DIM
+    g.fillText(a, 20, y)
+    if (b !== undefined) { g.fillStyle = INK; g.fillText(b, 240, y) }
+  })
+}
+
+const stretched = new Map<string, ImageData>()
+
+/** The newest image, stretched like the workbench's viewer (asinh from just below the background). */
+function drawImage(g: CanvasRenderingContext2D, w: number, h: number) {
+  const latest = game.products.list(KIND.IMAGE).filter(p => {
+    const f = imageOf(p).header.frame
+    return f === 'science'
+  }).at(-1)
+  if (!latest) {
+    title(g, 'NO SKY YET', w)
+    lines(g, [['Take a science frame and it shows here.']], 90, 22)
+    return
+  }
+  const img = imageOf(latest)
+  const size = Math.min(w, h)
+  let data = stretched.get(latest.id + size)
+  if (!data) {
+    const { median, sigma } = robustStats(img.pixels, 50000)
+    const lo = median - 2 * sigma, soft = Math.max(1e-6, 3 * sigma), hi = median + 400 * sigma
+    const norm = Math.asinh((hi - lo) / soft)
+    data = g.createImageData(size, size)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        // Nearest of each block, flipped so north is up; the brightest of a 2×2 keeps stars visible.
+        const sx = Math.floor((x * img.width) / size), sy = img.height - 1 - Math.floor((y * img.height) / size)
+        let v = img.pixels[sy * img.width + sx]
+        if (sx + 1 < img.width) v = Math.max(v, img.pixels[sy * img.width + sx + 1])
+        if (sy > 0) v = Math.max(v, img.pixels[(sy - 1) * img.width + sx])
+        const s = Math.max(0, Math.min(1, Math.asinh(Math.max(0, v - lo) / soft) / norm))
+        const k = 4 * (y * size + x)
+        data.data[k] = 255 * s * 0.92; data.data[k + 1] = 255 * s; data.data[k + 2] = 255 * s; data.data[k + 3] = 255
+      }
+    }
+    stretched.clear()
+    stretched.set(latest.id + size, data)
+  }
+  g.putImageData(data, Math.floor((w - size) / 2), Math.floor((h - size) / 2))
+  g.fillStyle = INK
+  g.font = `18px ${FONT}`
+  g.fillText(describe(latest).toUpperCase(), 16, h - 16)
+}
+
+function drawTelescope(g: CanvasRenderingContext2D, w: number, _h: number, s: Structure) {
+  title(g, 'TELESCOPE', w)
+  const world = game.runner?.world
+  const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
+  const c = s.condition
+  lines(g, [
+    ['Owner', s.owner ? (s.owner === game.localId ? 'you' : s.owner) : 'nobody'],
+    ['Lens', c ? (c.dust > 0 ? `dusty, ${Math.round(c.dust * 100)} % covered` : 'clean') : '—'],
+    ['Focuser', c ? `${c.focuser.toFixed(3)} mm` : '—'],
+    ['Status', job && world ? `exposing ${job.request.frame}, ${Math.ceil((job.endTick - world.tick) * SIM_DT)} s` : 'idle'],
+  ], 84)
+}
+
+function drawFocus(g: CanvasRenderingContext2D, w: number, h: number) {
+  title(g, 'FOCUS', w)
+  const curve = game.products.list(KIND.FOCUS_CURVE).at(-1)?.data as FocusCurve | undefined
+  if (!curve) {
+    lines(g, [['No focus curve yet.'], ['Frames at several settings,'], ['then Focus curve.']], 90)
+    return
+  }
+  const L = 70, R = w - 20, T = 70, B = h - 60
+  const xs = curve.focuser, ys = curve.fwhm.filter(Number.isFinite)
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys) * 1.1
+  const px = (x: number) => L + ((x - x0) / (x1 - x0 || 1)) * (R - L)
+  const py = (y: number) => B - (y / y1) * (B - T)
+  g.strokeStyle = DIM; g.lineWidth = 2
+  g.strokeRect(L, T, R - L, B - T)
+  g.fillStyle = INK
+  xs.forEach((x, i) => { if (Number.isFinite(curve.fwhm[i])) { g.beginPath(); g.arc(px(x), py(curve.fwhm[i]), 5, 0, 2 * Math.PI); g.fill() } })
+  if (Number.isFinite(curve.best)) {
+    g.strokeStyle = WARM
+    g.beginPath(); g.moveTo(px(curve.best), T); g.lineTo(px(curve.best), B); g.stroke()
+    g.fillStyle = WARM
+    g.font = `20px ${FONT}`
+    g.fillText(`best ${curve.best.toFixed(3)} ± ${curve.bestErr.toFixed(3)} mm`, L, h - 22)
+  }
+}
+
+function drawObjectives(g: CanvasRenderingContext2D, w: number, _h: number) {
+  const world = game.runner?.world
+  const known = new Set(world?.knowledge[game.localId] ?? [])
+  const campaign = [...campaigns.values()].find(c => c.requires.every(r => known.has(r)) && !c.grants.every(k => known.has(k)))
+  title(g, campaign ? campaign.title.toUpperCase() : 'NOTHING PENDING', w)
+  if (!campaign || !world) return
+  const done = new Set(stepsDone(campaign, { world, playerId: game.localId, products: game.products }))
+  g.font = `20px ${FONT}`
+  campaign.steps.forEach((s, i) => {
+    g.fillStyle = done.has(s.id) ? DIM : i === done.size ? WARM : INK
+    g.fillText(`${done.has(s.id) ? '✓' : ' '} ${s.title}`, 20, 84 + i * 30)
+  })
+}
+
+function drawProducts(g: CanvasRenderingContext2D, w: number, _h: number) {
+  title(g, 'DATA', w)
+  const list: DataProduct[] = game.products.list().slice(-9).reverse()
+  g.font = `18px ${FONT}`
+  list.forEach((p, i) => {
+    g.fillStyle = p.qa?.passed === false ? WARM : INK
+    g.fillText(describe(p).slice(0, 40), 20, 84 + i * 28)
+  })
+  if (!list.length) lines(g, [['No data yet.']], 90)
+}

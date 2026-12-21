@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
-import { corotatingVelocity, ground, gravityAccel, toInertial, type Body } from './body'
+import { corotatingVelocity, ground, gravityAccel, toBodyFixed, toInertial, type Body } from './body'
 import { propagate } from './kepler'
+import { toFixed, toLocal, type Building } from './observatory'
 import { load, store, isFiniteVec3, type Vec3 } from './vec'
 
 /** Fixed simulation step. Clients interpolate between steps for display. */
@@ -8,7 +9,7 @@ export const SIM_DT = 1 / 120
 
 export const PLAYER_PARAMS = {
   radius: 1,           // collision sphere; its centre rides this far above the ground
-  eyeOffset: 2,        // camera height above the sphere centre
+  eyeOffset: 0.7,      // camera height above the sphere centre: eyes 1.7 m above the ground
   walkSpeed: 5,        // m/s: a lope; much faster and low gravity throws you off every bump (v²κ > g)
   groundAccel: 30,     // m/s², traction: how fast walking velocity changes, and landing slide braking
   jetAccel: 50 / ((4 / 3) * Math.PI), // m/s², ≈ 11.9 (old Rapier force 50 on the unit ball)
@@ -125,6 +126,7 @@ const _vRel = new Vector3()
  */
 export function stepPlayer(
   state: PlayerState, input: PlayerInput, body: Body, t: number, dt = SIM_DT, params = PLAYER_PARAMS,
+  buildings: readonly Building[] = [],
 ): void {
   const pos = load(state.pos, _pos)
   const vel = load(state.vel, _vel)
@@ -154,7 +156,7 @@ export function stepPlayer(
     // follow the exact Kepler orbit, so long flights do not drift from the
     // predicted path.
     propagate(pos, vel, body.mu, dt)
-    resolveContact(state, pos, vel, body, t + dt, false, false, params)
+    resolveContact(state, pos, vel, body, t + dt, false, false, params, buildings)
     return
   }
 
@@ -173,7 +175,8 @@ export function stepPlayer(
     // Traction: steer the along-ground velocity (relative to the turning
     // ground) towards the walking target, limited by groundAccel. This also
     // cancels the slope component of gravity.
-    ground.normalAt(body, t, pos, _n)
+    // On a floor, walk along the floor; else along the terrain.
+    if (!buildingSupport(pos, body, t, buildings, params.radius + params.contactTolerance, _n)) ground.normalAt(body, t, pos, _n)
     corotatingVelocity(body, pos, _u)
     _vRel.copy(vel).sub(_u)
     _vT.copy(_vRel).addScaledVector(_n, -_vRel.dot(_n))
@@ -189,12 +192,12 @@ export function stepPlayer(
   }
 
   pos.addScaledVector(vel, dt)
-  resolveContact(state, pos, vel, body, t + dt, jetting, wasGrounded, params)
+  resolveContact(state, pos, vel, body, t + dt, jetting, wasGrounded, params, buildings)
 }
 
 function resolveContact(
   state: PlayerState, pos: Vector3, vel: Vector3, body: Body, t: number,
-  jetting: boolean, wasGrounded: boolean, params: PlayerParams,
+  jetting: boolean, wasGrounded: boolean, params: PlayerParams, buildings: readonly Building[] = [],
 ): void {
   const r = pos.length()
   const contactR = ground.radiusAt(body, t, pos) + params.radius
@@ -221,6 +224,105 @@ function resolveContact(
     state.grounded = wasGrounded && gap < params.contactTolerance
   }
 
+  // Buildings: floors to stand on, walls to stop you.
+  if (collideBuildings(pos, vel, body, t, buildings, params.radius)) state.grounded = !jetting
+  else if (wasGrounded && buildingSupport(pos, body, t, buildings, params.radius + params.contactTolerance)) {
+    state.grounded = !jetting
+  }
+
   store(pos, state.pos)
   store(vel, state.vel)
+}
+
+// --- Buildings ---------------------------------------------------------------
+
+/** Buildings further than this from the player (m, from their origin) are not checked. */
+const BUILDING_RANGE = 80
+/** A contact whose normal is this close to the building's up counts as standing on it (about 45°). */
+const SUPPORT_COS = 0.7
+
+const _fixed = new Vector3()
+const _local = new Vector3()
+const _nl = new Vector3()
+const _nI = new Vector3()
+
+/**
+ * Overlap of a sphere (centre `p`, local frame) with a box: the outward
+ * normal (local) and depth, or null. A centre inside the box is pushed out
+ * through the nearest face.
+ */
+function sphereBox(p: Vector3, c: readonly number[], h: readonly number[], r: number, n: Vector3): number | null {
+  const dx = p.x - c[0], dy = p.y - c[1], dz = p.z - c[2]
+  const ox = dx - Math.max(-h[0], Math.min(h[0], dx))
+  const oy = dy - Math.max(-h[1], Math.min(h[1], dy))
+  const oz = dz - Math.max(-h[2], Math.min(h[2], dz))
+  const d2 = ox * ox + oy * oy + oz * oz
+  if (d2 >= r * r) return null
+  if (d2 > 1e-12) {
+    const d = Math.sqrt(d2)
+    n.set(ox / d, oy / d, oz / d)
+    return r - d
+  }
+  const px = h[0] - Math.abs(dx), py = h[1] - Math.abs(dy), pz = h[2] - Math.abs(dz)
+  if (py <= px && py <= pz) { n.set(0, Math.sign(dy) || 1, 0); return py + r }
+  if (px <= pz) { n.set(Math.sign(dx) || 1, 0, 0); return px + r }
+  n.set(0, 0, Math.sign(dz) || 1)
+  return pz + r
+}
+
+/**
+ * Push a sphere (inertial position and velocity) out of every building box
+ * it overlaps, dropping the part of its velocity (relative to the turning
+ * ground) that runs into each. Returns whether one of them holds it up.
+ */
+function collideBuildings(
+  pos: Vector3, vel: Vector3, body: Body, t: number, buildings: readonly Building[], r: number,
+): boolean {
+  let supported = false
+  for (const b of buildings) {
+    toBodyFixed(body, t, pos, _fixed)
+    toLocal(b, _fixed, _local)
+    if (_local.lengthSq() > BUILDING_RANGE * BUILDING_RANGE) continue
+    let moved = false
+    // Twice through: a push out of one box can push into its neighbour (a corner).
+    for (let pass = 0; pass < 2; pass++) {
+      for (const box of b.boxes) {
+        const depth = sphereBox(_local, box.c, box.h, r, _nl)
+        if (depth === null) continue
+        _local.addScaledVector(_nl, depth)
+        moved = true
+        if (_nl.y > SUPPORT_COS) supported = true
+        // The normal, body-fixed then inertial (a rotation: no origin).
+        _nI.set(0, 0, 0).addScaledVector(load(b.x, _vT), _nl.x).addScaledVector(load(b.y, _vT), _nl.y)
+          .addScaledVector(load(b.z, _vT), _nl.z)
+        toInertial(body, t, _nI, _nI)
+        corotatingVelocity(body, pos, _u)
+        const vn = vel.dot(_nI) - _u.dot(_nI)
+        if (vn < 0) vel.addScaledVector(_nI, -vn)
+      }
+    }
+    if (moved) toInertial(body, t, toFixed(b, [_local.x, _local.y, _local.z], _fixed), pos)
+  }
+  return supported
+}
+
+/**
+ * Whether a sphere of radius `r` at `pos` rests on a building's floor (or
+ * desk, or step): its up direction (inertial) in `normal` if so.
+ */
+function buildingSupport(
+  pos: Vector3, body: Body, t: number, buildings: readonly Building[], r: number, normal?: Vector3,
+): boolean {
+  for (const b of buildings) {
+    toBodyFixed(body, t, pos, _fixed)
+    toLocal(b, _fixed, _local)
+    if (_local.lengthSq() > BUILDING_RANGE * BUILDING_RANGE) continue
+    for (const box of b.boxes) {
+      if (sphereBox(_local, box.c, box.h, r, _nl) !== null && _nl.y > SUPPORT_COS) {
+        if (normal) toInertial(body, t, load(b.y, normal), normal)
+        return true
+      }
+    }
+  }
+  return false
 }

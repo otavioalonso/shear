@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
 import { NOBODY, type Structure } from '../sim/world'
+import Building from './Building'
 import { game } from './game'
 
 /**
@@ -16,16 +17,21 @@ export default function Structures({ bodyId }: { bodyId: string }) {
     let signature = ''
     const refresh = () => {
       const all = Object.values(game.runner?.world.structures ?? {}).filter(s => s.bodyId === bodyId)
-      const sig = all.map(s => `${s.id}|${s.owner}|${s.condition?.dust ?? ''}`).join(';')
+      const sig = all.map(s => `${s.id}|${s.owner}|${s.condition?.dust ?? ''}|${s.building?.powered ?? ''}`).join(';')
       if (sig === signature) return
       signature = sig
-      setList(all.map(s => ({ ...s, condition: s.condition && { ...s.condition } })))
+      setList(all.map(s => ({ ...s, condition: s.condition && { ...s.condition }, building: s.building && { ...s.building } })))
     }
     refresh()
     const id = window.setInterval(refresh, 300)
     return () => window.clearInterval(id)
   }, [bodyId])
-  return <>{list.map(s => (s.condition ? <Derelict key={s.id} structure={s} /> : <Telescope key={s.id} structure={s} />))}</>
+  return (
+    <>
+      {list.map(s => (s.condition ? <Derelict key={s.id} structure={s} /> : <Telescope key={s.id} structure={s} />))}
+      {list.filter(s => s.building).map(s => <Building key={`${s.id}-building`} structure={s} />)}
+    </>
+  )
 }
 
 /** Orientation that stands a model's +Y on the ground at its site. */

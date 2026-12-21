@@ -8,6 +8,7 @@ import {
   SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
 import type { OpticsState } from './optics/condition'
+import { FIXTURE_REACH, isInside, toFixed, type Building } from './observatory'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -53,6 +54,8 @@ export interface Structure {
   instrumentId?: string   // for telescopes: which instrument (content/instruments)
   /** For telescopes that can get dirty and out of focus (absent: perfect optics). */
   condition?: TelescopeCondition
+  /** A building that goes with it: walls to walk between, a control room (observatory.ts). */
+  building?: Building
 }
 
 /** The owner of a structure nobody has claimed. */
@@ -114,8 +117,10 @@ export type Command =
   | { type: 'claim', player: string, structureId: string }
   /** Clean the dust off your telescope's optics; next to it. */
   | { type: 'clean', player: string, structureId: string }
-  /** Turn your telescope's focuser to a reading (mm); next to it. */
+  /** Turn your telescope's focuser to a reading (mm); next to it, or from its powered control room. */
   | { type: 'focus', player: string, structureId: string, position: number }
+  /** Throw the main breaker of your structure's building; at the breaker panel. */
+  | { type: 'power', player: string, structureId: string }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
@@ -169,10 +174,24 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
   const t = worldTime(world)
   for (const id of Object.keys(world.players).sort()) {
     const player = world.players[id]
-    stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId), t)
+    stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId), t, SIM_DT, undefined,
+      buildingsOn(world, player.bodyId))
   }
   world.tick++
   return results
+}
+
+/** The buildings on a body, in id order. */
+export function buildingsOn(world: WorldState, bodyId: string): Building[] {
+  return Object.keys(world.structures).sort().map(k => world.structures[k])
+    .filter(s => s.bodyId === bodyId && s.building).map(s => s.building!)
+}
+
+/** Is the player inside this structure's building? */
+export function isIndoors(world: WorldState, s: Structure, playerId: string): boolean {
+  const p = world.players[playerId]
+  if (!p || !s.building || p.bodyId !== s.bodyId) return false
+  return isInside(s.building, toBodyFixed(bodyOf(world, s.bodyId), worldTime(world), load(p.pos)))
 }
 
 // --- Commands ----------------------------------------------------------------
@@ -254,12 +273,26 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       }
       return { ok: true }
     }
+    case 'power': {
+      const s = world.structures[cmd.structureId]
+      const breaker = s?.building?.fixtures.find(f => f.kind === 'breaker')
+      if (!s || !breaker) return fail('no breaker here')
+      if (s.owner !== cmd.player) return fail('not yours')
+      const body = bodyOf(world, s.bodyId)
+      const at = toInertial(body, t, toFixed(s.building!, breaker.p))
+      if (at.distanceTo(load(player.pos)) > FIXTURE_REACH) return fail('too far from the breaker')
+      s.building!.powered = true
+      return { ok: true }
+    }
     case 'claim':
     case 'clean':
     case 'focus': {
       const s = world.structures[cmd.structureId]
       if (!s) return fail('no such structure')
-      if (structurePosition(world, s).distanceTo(load(player.pos)) > REACH) return fail('too far away')
+      const near = structurePosition(world, s).distanceTo(load(player.pos)) <= REACH
+      // The focuser is motorised: its control room can drive it too, once it has power.
+      const remote = cmd.type === 'focus' && !!s.building?.powered && isIndoors(world, s, cmd.player)
+      if (!near && !remote) return fail('too far away')
       if (cmd.type === 'claim') {
         if (s.owner !== NOBODY) return fail('already claimed')
         s.owner = cmd.player

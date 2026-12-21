@@ -63,3 +63,14 @@
 .plot .tick.end { text-anchor: end; }
 .plot .tick.middle { text-anchor: middle; }
 .plot .ylabel { color: #6f8794; font-size: 10px; }
+
+/* What E would do, under the crosshair. */
+.prompt {
+  position: fixed; left: 50%; top: 58%; transform: translateX(-50%);
+  padding: 6px 14px; border-radius: 4px; pointer-events: none;
+  background: rgba(4, 16, 24, 0.75); border: 1px solid rgba(255, 179, 71, 0.5);
+  color: #ffd08a; font: 14px 'JetBrains Mono', monospace; letter-spacing: 0.04em;
+}
+/* At a console the workbench takes on the control room's amber. */
+.panel.workbench.console { border-left-color: #ffb347; }
+.panel.workbench.console h2 { color: #ffb347; }

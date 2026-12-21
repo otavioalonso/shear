@@ -182,6 +182,23 @@ playable end to end. Everything below builds on it.
   diagnostic; plots that read like a scientist's notebook; accessibility.
   The image view's ~100 ms redraw (I3's report) belongs here too.
 
+### W6. Buildings and the control room
+- **Done:** buildings as plain data in the world (`src/sim/observatory.ts`):
+  a local frame and solid boxes that players collide with (sphere against
+  box in `player.ts`, floors to stand on, walls, steps), fixtures (breaker,
+  consoles, wall screen, lamps), power (the `power` command). The derelict's
+  control room: a 24 × 14 m room on a foundation, windows, steps to the
+  door, five consoles, racks, a wall screen (`src/scene/Building.tsx`), its
+  monitors drawn from your products and the world (`src/scene/screens.ts`).
+  Light in physical units relative to the Sun at your distance
+  (`src/scene/light.ts`): lamps at about 300 lux, bounce light at the
+  EN 12464-1 ratios, monitors at 80 cd/m²; the eye adapts indoors.
+- **Next:** the data centre (racks that need power and cooling, where heavy
+  stages run); analysis drawn on the monitors themselves rather than in the
+  overlay; a dome over the telescope; doors that open; lamp light kept
+  inside walls (lights without shadows reach the ground beyond the walls a
+  little); more than one building plan, from content files.
+
 ### A0. Hands-on calibration (requested)
 - **Goal:** make the analysis hands-on without losing rigour. Automation is
   earned: each step is first done by hand, and the automatic stage unlocks

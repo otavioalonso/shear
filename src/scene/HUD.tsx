@@ -73,7 +73,7 @@ const HUD = forwardRef<HudHandle>(function HUD(_, ref) {
       <div className="hud-panel hud-coords">
         <div className="hud-title">NAVIGATION</div>
         <div className="hud-grid"><Fields fields={NAV_FIELDS} refs={valueRefs} /></div>
-        <div className="hud-hint">[F] claim · [C] clean · [O] observe · [B] workbench · [Y] astrograph · [Z] wait · [M] map · [L] lamp · [ ] time</div>
+        <div className="hud-hint">[E] use · [F] claim · [C] clean · [O] observe · [B] laptop · [Y] astrograph · [Z] wait · [M] map · [L] lamp · [ ] time</div>
       </div>
       <div ref={beaconBlockRef} className="hud-panel hud-beacon" style={{ display: 'none' }}>
         <div className="hud-title">BEACON · 406 MHz</div>

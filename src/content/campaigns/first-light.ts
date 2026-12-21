@@ -34,6 +34,15 @@ export const campaign: Campaign = {
       done: ctx => telescopes(ctx).length > 0,
     },
     {
+      id: 'power',
+      title: 'Restore power',
+      description:
+        'Beside the telescope stands its control building, dark and cold. Find the breaker panel inside the door '
+        + 'and bring the control room back to life.',
+      hint: 'Inside, by the door: stand at the breaker panel and press E.',
+      done: ctx => telescopes(ctx).some(s => !s.building || s.building.powered),
+    },
+    {
       id: 'clean',
       title: 'Clean the lens',
       description: 'Years of dust and frost cover the lens and steal its light. Clean it.',

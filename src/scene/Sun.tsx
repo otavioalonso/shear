@@ -2,33 +2,29 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 
-import type { Body } from '../sim/body'
+import { toBodyFixed, type Body } from '../sim/body'
 import { sunDirection } from '../sim/astro/sun'
+import { isInside } from '../sim/observatory'
+import { buildingsOn } from '../sim/world'
 import { DEG } from '../sim/astro/constants'
 import { game, toast, ui } from './game'
 import { STYLE } from './style'
+import { INTERIOR_LUX, SUN_INTENSITY, SUN_LUX_1AU, luxToIntensity } from './light'
 
 const DISTANCE = 80000
 
-/**
- * Light units. The Sun's illuminance at distance d is 127,000 lux / d² (d in
- * AU), about 18,000 lux in the main belt; it is drawn with intensity
- * SUN_INTENSITY, and every other light is scaled the same way, so their
- * ratios are real.
- */
-const SUN_INTENSITY = 3
-const LUX_TO_INTENSITY = SUN_INTENSITY / 18000
+
 /** A 1,000-lumen headlamp in a 30° beam: about 4,700 candela. */
 const HEADLAMP_CANDELA = 4700
 /** Shadows are drawn in a box this many metres around the player. */
 const SHADOW_HALF = 90
 
 /**
- * The Sun: the only light. Its direction comes from the asteroid's orbit
- * at the current world time, so day and night follow the rotation and the
- * season follows the orbit. Seen from 2–3 AU it is a small disk (about 0.2°
- * across). There is no air, so there is no sky glow and no light from the
- * sky into shadows: shadows are black. Starlight (well under a lux) is the
+ * The Sun: the main light. Its direction comes from the body's orbit at
+ * the current world time, so day and night follow the rotation and the
+ * season follows the orbit. Seen from 35 AU it is a tiny disk (under a
+ * minute of arc). The air is too thin to light shadows (its haze is drawn
+ * in Haze.tsx), so shadows are black. Starlight (well under a lux) is the
  * faint ambient term.
  *
  * Eye adaptation: when the Sun is down the view brightens about twelvefold
@@ -58,6 +54,11 @@ export default function Sun({ body }: { body: Body }) {
     if (!game.runner || !body.params.orbit) return
     const sun = sunDirection(body, game.runner.world.universe.epochJD, game.renderTime)
     game.sunDir.copy(sun.direction)
+    game.sunLux = SUN_LUX_1AU / sun.distanceAU ** 2
+    // Indoors? (The player's centre inside a building's room.)
+    const here = toBodyFixed(body, game.renderTime, game.renderPos)
+    const room = buildingsOn(game.runner.world, body.id).find(b => isInside(b, here))
+    game.indoors = room ? { powered: room.powered } : null
     if (light.current) {
       // The shadow map covers a box around the player, looking down the Sun's rays.
       light.current.position.copy(game.renderPos).addScaledVector(sun.direction, 600)
@@ -67,7 +68,11 @@ export default function Sun({ body }: { body: Body }) {
     // Eye adaptation to the Sun's altitude where the player stands.
     const up = game.renderPos.clone().normalize()
     const sunAlt = Math.asin(Math.max(-1, Math.min(1, sun.direction.dot(up)))) / DEG
-    const target = game.view.mode === 'surface' ? THREE.MathUtils.lerp(12, 1, THREE.MathUtils.smoothstep(sunAlt, -4, 2)) : 1
+    // Indoors with the lights on, the eye adapts to the room; in a dark room
+    // lit only through its windows, it opens up a few times.
+    const outdoors = THREE.MathUtils.lerp(12, 1, THREE.MathUtils.smoothstep(sunAlt, -4, 2))
+    const target = game.view.mode !== 'surface' ? 1
+      : game.indoors ? (game.indoors.powered ? game.sunLux / INTERIOR_LUX : Math.max(4, outdoors)) : outdoors
     exposure.current += (target - exposure.current) * Math.min(1, delta * 0.8)
     gl.toneMappingExposure = exposure.current
     const p = camera.position.clone().addScaledVector(sun.direction, DISTANCE)
@@ -119,13 +124,14 @@ function Headlamp() {
   useFrame(({ camera }) => {
     const l = lamp.current
     if (!l) return
+    l.intensity = HEADLAMP_CANDELA * luxToIntensity()
     l.visible = on.current && game.view.mode === 'surface'
     l.position.copy(camera.position)
     l.target.position.copy(camera.position).addScaledVector(game.lookDir, 10)
     l.target.updateMatrixWorld()
   })
   return (
-    <spotLight ref={lamp} intensity={HEADLAMP_CANDELA * LUX_TO_INTENSITY} angle={0.3} penumbra={0.6}
+    <spotLight ref={lamp} intensity={HEADLAMP_CANDELA * luxToIntensity()} angle={0.3} penumbra={0.6}
       decay={2} distance={0} color="#fff3e0" visible={false} />
   )
 }

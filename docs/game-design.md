@@ -224,6 +224,31 @@ Design rules for the workbenches:
   response or use a low-order PSF model; the final answer will be biased by
   the amount physics says it should be.
 
+### 7.1 Where the analysis happens: laptop, control room, facility
+
+The workbenches move from a screen you open to places you walk into, as
+the work grows:
+
+1. **The field laptop (B).** What you carry: it works anywhere, even
+   outdoors at the telescope, and is where First Light's first stages run.
+   It is the "NERSC is down, use your laptop" fallback for the whole game.
+2. **The control room** of the old observatory (done). A building you walk
+   into: restore its power at the breaker, and its consoles (E) open the
+   workbench, its monitors show your telescope, your objectives, your focus
+   curve and your newest frame, the wall screen your latest image. From a
+   powered control room you also run the telescope (observe, focus)
+   without walking out to it, as real observatories do.
+3. **The data centre** (next): racks you power and cool, which is where
+   the heavy stages run (image simulations, covariances from mocks,
+   sampling); compute is a built, physical thing (section 5).
+4. **The facility** (multiplayer, section 12): the shared machine room,
+   persistent, the in-game Perlmutter.
+
+Along the way the analysis should move off the overlay and onto the
+screens themselves: plots, images and diagnostics drawn on the monitors you
+stand at, and the overlay kept for typing parameters. The laptop stays as
+the always-available, slow and small option.
+
 ## 8. The universe: real data, simulated for now
 
 **Decision: the data should be real; it is simulated until the real
@@ -596,7 +621,9 @@ What exists:
    sunlit ground in view), the Sun as the only light, day and night from the
    home world's 9.5-hour rotation; a new player wakes in the morning.
 2. An abandoned telescope to find by its distress beacon (signal strength
-   and bearing on the HUD), claim (F) and restore: clean the dusty lens (C)
+   and bearing on the HUD), with its control building beside it: claim the
+   telescope (F), throw the building's breaker (E) to light the control room
+   and its screens, clean the dusty lens (C)
    and find focus by hand (frames at several focuser settings, a focus
    curve on the workbench). On it, a wide-field camera (25 mm f/2, 1024²
    CCD, 7° field) observing through validated commands (O): bias, flat,
@@ -611,7 +638,7 @@ What exists:
    with cosmic-ray rejection, source extraction (matched filter, fake-star
    completeness, false detections from the negative image), and astrometric
    and photometric calibration against the known stars.
-5. The First Light campaign: ten steps checked against the world and the
+5. The First Light campaign: eleven steps checked against the world and the
    player's products, granting the first knowledge.
 
 Measured in the end-to-end test: read noise and vignetting recovered to a
