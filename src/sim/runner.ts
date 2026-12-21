@@ -49,7 +49,10 @@ export function advance(runner: Runner, frameDt: number, inputsFor: (tick: numbe
   while (runner.accumulator >= SIM_DT && n < MAX_TICKS) {
     snapshotPositions(runner)
     const queued = runner.pending.splice(0)
+    const before = runner.world.tick
     const results = stepWorld(runner.world, inputsFor(runner.world.tick), queued.map(q => q.command))
+    // After a skip ahead (a 'wait' command) there is nothing to interpolate from.
+    if (runner.world.tick - before > 1) snapshotPositions(runner)
     queued.forEach((q, i) => q.done?.(results[i]))
     runner.accumulator -= SIM_DT
     n++

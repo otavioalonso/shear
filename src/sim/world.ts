@@ -1,9 +1,9 @@
 import { Vector3 } from 'three'
-import { getBody, ground, toBodyFixed, toInertial, type Body, type BodyParams } from './body'
+import { corotatingVelocity, getBody, ground, toBodyFixed, toInertial, type Body, type BodyParams } from './body'
 import { ASTEROID_PARAMS, UNIVERSE_DEFAULTS } from './asteroid'
 import { radecToVector } from './astro/frames'
 import { sunDirection } from './astro/sun'
-import { DEG } from './astro/constants'
+import { DAY, DEG } from './astro/constants'
 import {
   SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
@@ -82,6 +82,12 @@ export type Command =
   | { type: 'observe', player: string, id: string, structureId: string, request: ObservationRequest }
   | { type: 'complete-step', player: string, campaignId: string, stepId: string }
   | { type: 'learn', player: string, knowledgeId: string }
+  /**
+   * Skip ahead in time while everyone rests on the ground (see skipAhead).
+   * It is exact whoever asks; in a shared world the facility decides whether
+   * to allow it at all (docs/game-design.md, 11.3).
+   */
+  | { type: 'wait', player: string, seconds: number }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
@@ -224,7 +230,79 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       if (!known.includes(cmd.knowledgeId)) known.push(cmd.knowledgeId)
       return { ok: true }
     }
+    case 'wait': {
+      if (!(cmd.seconds > 0 && cmd.seconds <= MAX_WAIT)) return fail(`wait between a moment and ${MAX_WAIT / DAY} days`)
+      return skipAhead(world, Math.max(1, Math.round(cmd.seconds / SIM_DT)))
+    }
   }
+}
+
+// --- Skipping ahead ------------------------------------------------------------
+
+/** Longest single wait, s: a bit over one Earth year (the asteroid's year is about 4.3). */
+export const MAX_WAIT = 400 * DAY
+/** m/s: slower than this relative to the ground counts as at rest. */
+export const REST_SPEED = 0.05
+
+/**
+ * Why the world cannot skip ahead now, or null if it can. It can when every
+ * player stands on the ground at rest: then nothing in the world changes but
+ * the body's rotation and its orbit, both analytic.
+ */
+export function cannotSkip(world: WorldState): string | null {
+  const v = new Vector3(), u = new Vector3(), p = new Vector3()
+  for (const id of Object.keys(world.players).sort()) {
+    const player = world.players[id]
+    if (!player.grounded) return `${id} is not on the ground`
+    const body = bodyOf(world, player.bodyId)
+    load(player.pos, p)
+    v.fromArray(player.vel).sub(corotatingVelocity(body, p, u))
+    if (v.length() > REST_SPEED) return `${id} is moving`
+  }
+  return null
+}
+
+/**
+ * Jump the world `ticks` ahead in one step, the same as stepping that many
+ * ticks with nobody moving, but without the steps.
+ *
+ * A player at rest on the ground keeps a fixed body-fixed position: their
+ * inertial position is that point carried round by the spin, r(t) = R(W(t)) r_fixed,
+ * and their velocity the ground's, ω × r. So the jump recomputes each
+ * player's inertial position, velocity (keeping any tiny residual velocity
+ * relative to the ground, also carried round) and heading from their
+ * body-fixed values at the new time. Structures are body-fixed already;
+ * jobs finish when the clock passes their end tick, and every
+ * observation depends only on its own start tick, so they come out the same;
+ * the orbit and the Sun are functions of time. Refused (nothing changes)
+ * unless every player is at rest on the ground (cannotSkip).
+ *
+ * Left out: stepping a resting player also lets the integrator settle them by
+ * fractions of a millimetre on a slope; the jump does not.
+ */
+export function skipAhead(world: WorldState, ticks: number): CommandResult {
+  if (!Number.isInteger(ticks) || ticks < 1) return { ok: false, error: 'bad number of ticks' }
+  const why = cannotSkip(world)
+  if (why) return { ok: false, error: `cannot skip ahead: ${why}` }
+  const t0 = worldTime(world)
+  world.tick += ticks
+  const t1 = worldTime(world)
+  const pos = new Vector3(), rel = new Vector3(), heading = new Vector3(), spin = new Vector3()
+  for (const id of Object.keys(world.players).sort()) {
+    const player = world.players[id]
+    const body = bodyOf(world, player.bodyId)
+    load(player.pos, pos)
+    load(player.vel, rel).sub(corotatingVelocity(body, pos, spin))
+    load(player.heading, heading)
+    // Body-fixed at the old time, inertial at the new one.
+    toInertial(body, t1, toBodyFixed(body, t0, pos, pos), pos)
+    toInertial(body, t1, toBodyFixed(body, t0, rel, rel), rel)
+    toInertial(body, t1, toBodyFixed(body, t0, heading, heading), heading)
+    store(pos, player.pos)
+    store(rel.add(corotatingVelocity(body, pos, spin)), player.vel)
+    store(heading, player.heading)
+  }
+  return { ok: true }
 }
 
 /** Inertial position of a structure's site now (for drawing it). */
