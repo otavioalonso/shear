@@ -8,24 +8,34 @@ import { loadStarCatalog } from '../scene/skyData'
 import { processFinishedJobs } from './jobs'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
+import WaitDialog from './WaitDialog'
 import Workbench from './Workbench'
 import { useTick, useUi } from './useUi'
 import './Overlay.css'
 
 const STARTER = 'starter-camera'
+const ASTROGRAPH = 'astrograph'
 
-function deployCamera() {
+function deployCamera(instrumentId = STARTER, what = 'Camera') {
   const runner = game.runner
   if (!runner) return
-  if (!instruments.has(STARTER)) return
-  const id = `${game.localId}:camera:${runner.world.tick}`
-  submit(runner, { type: 'deploy', player: game.localId, id, kind: 'telescope', instrumentId: STARTER },
-    r => toast(r.ok ? 'Camera set up. Stand next to it and press O to observe.' : `Cannot set up here: ${r.error}`, r.ok ? 'good' : 'bad'))
+  if (!instruments.has(instrumentId)) return
+  const id = `${game.localId}:${instrumentId === STARTER ? 'camera' : instrumentId}:${runner.world.tick}`
+  submit(runner, { type: 'deploy', player: game.localId, id, kind: 'telescope', instrumentId },
+    r => toast(r.ok ? `${what} set up. Stand next to it and press O to observe.` : `Cannot set up here: ${r.error}`, r.ok ? 'good' : 'bad'))
 }
 
-function setOverlay(which: 'workbench' | 'observe' | null) {
+/** The astrograph comes after First Light: it needs what you learn there. */
+function deployAstrograph() {
+  const known = game.runner?.world.knowledge[game.localId] ?? []
+  if (!known.includes('calibrated-imaging')) toast('Finish First Light before building the astrograph.', 'bad')
+  else deployCamera(ASTROGRAPH, 'Astrograph')
+}
+
+function setOverlay(which: 'workbench' | 'observe' | 'wait' | null) {
   ui.workbench = which === 'workbench'
   ui.observe = which === 'observe'
+  ui.wait = which === 'wait'
   if (which && document.pointerLockElement) document.exitPointerLock()
   uiChanged()
 }
@@ -57,6 +67,8 @@ export default function Overlay() {
       else if (ui.blocking) return
       else if (e.code === 'KeyO') setOverlay('observe')
       else if (e.code === 'KeyT') deployCamera()
+      else if (e.code === 'KeyY') deployAstrograph()
+      else if (e.code === 'KeyZ') setOverlay('wait')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -78,6 +90,7 @@ export default function Overlay() {
         {ui.toasts.map(t => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}
       </div>
       {ui.observe && <ObserveDialog onClose={() => setOverlay(null)} />}
+      {ui.wait && <WaitDialog onClose={() => setOverlay(null)} />}
       {ui.workbench && <Workbench onClose={() => setOverlay(null)} />}
     </div>
   )

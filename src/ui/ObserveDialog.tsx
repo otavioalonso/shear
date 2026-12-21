@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Vector3 } from 'three'
-import { vectorToRadec } from '../sim/astro/frames'
+import { instruments } from '../content/registry'
+import { radecToVector, vectorToRadec } from '../sim/astro/frames'
+import { julianDate } from '../sim/astro/time'
 import { DEG } from '../sim/astro/constants'
 import { submit } from '../sim/runner'
 import { altitudeAt, bodyOf, worldTime, type ObservationRequest } from '../sim/world'
 import { game, toast } from '../scene/game'
 import { nearestTelescope } from './actions'
+import { nearbyStars } from './targets'
 
 const DEFAULT_EXPOSURE: Record<ObservationRequest['frame'], number> = { science: 10, bias: 0, flat: 5, dark: 10 }
 
@@ -18,18 +21,28 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
   const scope = nearestTelescope()
   const [frame, setFrame] = useState<ObservationRequest['frame']>('science')
   const [exposure, setExposure] = useState(DEFAULT_EXPOSURE.science)
+  // Point where you look, or at a named star (for coming back to the same field).
+  const [aim, setAim] = useState('look')
+  const stars = useMemo(() => (game.sky
+    ? nearbyStars(game.sky, julianDate(runner.world.universe.epochJD, worldTime(runner.world))) : []), [runner])
 
   const target = useMemo(() => {
     const world = runner.world
     const me = world.players[game.localId]
     const body = bodyOf(world, me.bodyId)
-    const icrs = new Vector3().copy(game.lookDir).applyMatrix3(body.inertialToIcrs)
-    const { ra, dec } = vectorToRadec(icrs)
+    const star = stars.find(s => s.id === aim)
+    const dir = star
+      ? radecToVector(star.ra * DEG, star.dec * DEG).applyMatrix3(body.icrsToInertial)
+      : new Vector3().copy(game.lookDir)
+    const icrs = vectorToRadec(dir.clone().applyMatrix3(body.inertialToIcrs))
+    const ra = star ? star.ra : icrs.ra / DEG
+    const dec = star ? star.dec : icrs.dec / DEG
     const s = scope ? world.structures[scope] : null
-    const alt = s ? altitudeAt(body, worldTime(world), s.site, ra / DEG, dec / DEG) : NaN
-    const sunSep = Math.acos(Math.max(-1, Math.min(1, game.lookDir.dot(game.sunDir)))) / DEG
-    return { ra: ra / DEG, dec: dec / DEG, alt, sunSep }
-  }, [runner, scope])
+    const alt = s ? altitudeAt(body, worldTime(world), s.site, ra, dec) : NaN
+    const sunSep = Math.acos(Math.max(-1, Math.min(1, dir.dot(game.sunDir)))) / DEG
+    return { ra, dec, alt, sunSep }
+  }, [runner, scope, aim, stars])
+  const instrument = scope ? instruments.get(runner.world.structures[scope]?.instrumentId ?? '') : undefined
 
   if (!scope) {
     return (
@@ -52,7 +65,7 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="panel dialog">
-      <h2>Observe</h2>
+      <h2>Observe{instrument ? `: ${instrument.name}` : ''}</h2>
       <div className="row">
         {(['science', 'bias', 'flat', 'dark'] as const).map(f => (
           <button key={f} className={f === frame ? 'on' : ''} onClick={() => { setFrame(f); setExposure(DEFAULT_EXPOSURE[f]) }}>
@@ -61,7 +74,7 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <p className="note">
-        {frame === 'science' && 'Photograph the sky where you are looking.'}
+        {frame === 'science' && (aim === 'look' ? 'Photograph the sky where you are looking.' : 'Photograph the field around this star.')}
         {frame === 'bias' && 'Shutter closed, zero seconds: the detector\'s offset and read noise.'}
         {frame === 'flat' && 'The calibration lamp lights the detector evenly: how each pixel responds.'}
         {frame === 'dark' && 'Shutter closed: the dark current that builds up during an exposure.'}
@@ -69,6 +82,12 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
       {frame !== 'bias' && (
         <label>Exposure (s) <input type="number" min={0.1} max={600} step={0.5} value={exposure}
           onChange={e => setExposure(Math.max(0.1, Math.min(600, Number(e.target.value) || 0.1)))} /></label>
+      )}
+      {frame === 'science' && stars.length > 0 && (
+        <label>Point at <select value={aim} onChange={e => setAim(e.target.value)}>
+          <option value="look">where you look</option>
+          {stars.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select></label>
       )}
       {frame === 'science' && (
         <table className="kv"><tbody>
