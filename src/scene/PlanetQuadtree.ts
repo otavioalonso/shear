@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { Terrain } from '../sim/terrain'
 
 /**
  * Cube-sphere quadtree LOD for procedural planet terrain.
@@ -16,7 +17,6 @@ interface CubeFace {
   axisB: THREE.Vector3
 }
 
-type SurfaceFn = (x: number, y: number, z: number) => THREE.Vector3
 
 // The 6 cube faces: center direction + two tangent axes
 const CUBE_FACES: CubeFace[] = [
@@ -122,37 +122,46 @@ export class QuadtreeNode {
   }
 }
 
+/** Weathered S-type regolith is slightly red; fresh material is greyer (space weathering). */
+const WEATHERED = new THREE.Color(1.0, 0.89, 0.76)
+const FRESH = new THREE.Color(0.93, 0.93, 0.94)
+
 /**
- * Build the geometry for a single quadtree leaf node.
- * @param {QuadtreeNode} node
- * @param {number} resolution - vertices per side of each chunk
- * @param {Function} getAltitude - (x, y, z) => THREE.Vector3 surface position
- * @returns {THREE.BufferGeometry}
+ * Build the geometry for a single quadtree leaf node: positions on the
+ * terrain, normals from the analytic terrain (so chunks join without seams),
+ * and vertex colours from the surface albedo (weathered or fresh).
  */
-export function buildChunkGeometry(node: QuadtreeNode, resolution: number, getAltitude: SurfaceFn): THREE.BufferGeometry {
+export function buildChunkGeometry(node: QuadtreeNode, resolution: number, terrain: Terrain): THREE.BufferGeometry {
   const { face, offsetA, offsetB, size } = node
   const step = size / resolution
 
   const vertices: number[] = []
+  const normals: number[] = []
+  const colors: number[] = []
   const indices: number[] = []
+  // Normals are measured over about one vertex spacing, so far chunks show
+  // the shape they can resolve rather than aliasing on small craters.
+  const spacing = Math.max(0.5, step * terrain.radius * 0.8)
+  const n = new THREE.Vector3()
+  const p = new THREE.Vector3()
+  const c = new THREE.Color()
 
   // Generate grid of vertices on the cube face, project to sphere, displace
   for (let j = 0; j <= resolution; j++) {
     for (let i = 0; i <= resolution; i++) {
       const a = offsetA + i * step
       const b = offsetB + j * step
-
-      // Point on cube face
       const cubePos = face.center.clone()
         .addScaledVector(face.axisA, a)
         .addScaledVector(face.axisB, b)
-
-      // Project to unit sphere
-      const spherePos = cubeToSphere(cubePos.x, cubePos.y, cubePos.z)
-
-      // Displace with terrain
-      const displaced = getAltitude(spherePos.x, spherePos.y, spherePos.z)
-      vertices.push(displaced.x, displaced.y, displaced.z)
+      const s = cubeToSphere(cubePos.x, cubePos.y, cubePos.z)
+      terrain.surfacePoint(s.x, s.y, s.z, p)
+      vertices.push(p.x, p.y, p.z)
+      terrain.normalAt(p, n, spacing)
+      normals.push(n.x, n.y, n.z)
+      const albedo = terrain.albedoAt(s.x, s.y, s.z)
+      c.copy(WEATHERED).lerp(FRESH, terrain.freshnessAt(s.x, s.y, s.z)).multiplyScalar(albedo)
+      colors.push(c.r, c.g, c.b)
     }
   }
 
@@ -193,8 +202,10 @@ export function buildChunkGeometry(node: QuadtreeNode, resolution: number, getAl
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geometry.setIndex(indices)
-  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
 
   return geometry
 }

@@ -137,16 +137,48 @@ playable end to end. Everything below builds on it.
 
 ### W3. Rendering and art
 - **Owns:** `src/scene/` (except `Player.tsx`'s simulation calls), new assets.
-- **Plan:** regolith materials and normal detail, real terrain shading
-  (no ambient light on an airless body: a headlamp for the night side),
-  structure models, the Milky Way from star counts, a faint outline of the
-  night side in the map view.
+- **Done:** craters in the terrain (`src/sim/craters.ts`: power-law sizes,
+  simple-crater profiles, size-dependent degradation, fresh bright
+  material); smooth analytic normals and albedo vertex colours; lunar-Lambert
+  regolith shading with fine relief near the viewer (`src/scene/regolith.ts`);
+  black shadows around the player; eye adaptation at night; a headlamp (L).
+- **Next:** boulders as real collision objects (the physics must know them);
+  the remaining shadow acne on crater rims in grazing light; the opposition
+  surge; structure models; the Milky Way from star counts; a faint outline of
+  the night side in the map view.
 - **Done when:** screenshots in a pull request, no change to simulation results.
 
-### W4. Onboarding and UI
+### W4. Interface
 - **Owns:** `src/ui/`.
-- **Plan:** a first-minute tutorial, explanations behind every diagnostic,
-  plots that read like a scientist's notebook, accessibility.
+- **Plan:** a visual redesign of the HUD, workbench and dialogs (it should
+  look as good as the sky); a first-minute tutorial; explanations behind every
+  diagnostic; plots that read like a scientist's notebook; accessibility.
+  The image view's ~100 ms redraw (I3's report) belongs here too.
+
+### A0. Hands-on calibration (requested)
+- **Goal:** make the analysis hands-on without losing rigour. Automation is
+  earned: each step is first done by hand, and the automatic stage unlocks
+  after a few good manual solutions.
+- **Plate solving by hand:** drag, rotate and scale the known star chart
+  over your image to find the field (star-hopping; a lost-in-space puzzle
+  when the mount is far off); click detection–catalog pairs; the solution is
+  fitted live with residual whiskers; reject outliers; choose the model
+  (linear or with distortion); held-out stars score the fit, so overfitting
+  costs. Photometry the same way, on an instrumental-versus-catalog plot.
+- **Consequences:** solved fields build the mount's pointing model (as at
+  real observatories), so it points better; better astrometry makes later
+  parallaxes more precise. A personal star atlas fills in.
+
+### W5. The abandoned telescope (requested)
+- **Goal:** instead of being handed a camera, the player finds an abandoned
+  telescope somewhere on the asteroid and restores it. A narrative hook (who
+  left it?) and a reason to explore.
+- **Plan:** a structure placed deterministically from the universe seed at
+  world creation, findable by physics (a specular glint in sunlight seen
+  from afar, a faint radio beacon); claiming it (a world command); its state
+  (dust on the optics raises scattered light, a misaligned mount, a
+  degraded detector) shows up in its images and is fixed through campaign
+  steps. First Light starts from it.
 
 ## Open design questions
 

@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import { createNoise3D } from 'simplex-noise'
 import { seedRandom } from './random'
+import { createCraters, type CraterParams } from './craters'
 
 export interface TerrainParams {
   seed: string
@@ -8,11 +9,15 @@ export interface TerrainParams {
   octaves: number
   lacunarity: number
   gain: number
+  /** Impact craters on top of the noise (craters.ts); none if absent. */
+  craters?: CraterParams
+  /** Mean normal albedo of the weathered surface (Bond-like, 0..1); 0.2 if absent. */
+  albedo?: number
 }
 
 export interface Terrain {
   radius: number
-  /** Upper bound on |surface radius - radius|. */
+  /** Upper bound on surface radius − radius (for noise alone, also on how far below). */
   maxHeight: number
   /** Surface radius along the direction (x, y, z), which need not be normalised. */
   radiusAt(x: number, y: number, z: number): number
@@ -20,11 +25,15 @@ export interface Terrain {
   surfacePoint(x: number, y: number, z: number, target?: Vector3): Vector3
   /** Outward terrain normal below p, by finite differences over `step` metres. */
   normalAt(p: Vector3, target?: Vector3, step?: number): Vector3
+  /** Normal albedo of the surface along a direction: weathered regolith, brighter where fresh. */
+  albedoAt(x: number, y: number, z: number): number
+  /** How fresh (unweathered) the surface is along a direction, 0..1: fresh material is brighter and less red. */
+  freshnessAt(x: number, y: number, z: number): number
 }
 
 /**
  * Analytic terrain for a roughly spherical body: the surface radius along any
- * direction is `radius + roughness * fbm(direction)`.
+ * direction is `radius + roughness * fbm(direction) + craters(direction)`.
  *
  * Everything that needs the ground (mesh building, player contact, trajectory
  * prediction) samples this one function, so they always agree.
@@ -33,8 +42,12 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
   const { seed, roughness, octaves, lacunarity, gain } = params
   const noise3D = createNoise3D(seedRandom(seed))
 
-  // |fbm| <= sum of octave amplitudes, so this bounds the terrain height.
-  const maxHeight = roughness * (1 - gain ** octaves) / (1 - gain)
+  const craters = params.craters ? createCraters(radius, seed, params.craters) : null
+  // |fbm| <= sum of octave amplitudes; craters add at most their bounded rims.
+  const maxHeight = roughness * (1 - gain ** octaves) / (1 - gain) + (craters?.maxRise ?? 0)
+  const albedo = params.albedo ?? 0.2
+  // A second, independent noise field for slow variations in composition.
+  const noiseAlbedo = createNoise3D(seedRandom(`${seed}:albedo`))
 
   function fbm(x: number, y: number, z: number): number {
     let value = 0
@@ -50,7 +63,27 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
 
   function radiusAt(x: number, y: number, z: number): number {
     const len = Math.hypot(x, y, z)
-    return radius + roughness * fbm(x / len, y / len, z / len)
+    const ux = x / len, uy = y / len, uz = z / len
+    return radius + roughness * fbm(ux, uy, uz) + (craters ? craters.height(ux, uy, uz) : 0)
+  }
+
+  function freshnessAt(x: number, y: number, z: number): number {
+    if (!craters) return 0
+    const len = Math.hypot(x, y, z)
+    return craters.freshness(x / len, y / len, z / len)
+  }
+
+  /**
+   * Weathered regolith darkens over time (space weathering: solar wind and
+   * micrometeorites); fresh crater material is up to about 40 % brighter
+   * (as on Eros and Itokawa). Composition varies by about ±10 % on large
+   * scales.
+   */
+  function albedoAt(x: number, y: number, z: number): number {
+    const len = Math.hypot(x, y, z)
+    const ux = x / len, uy = y / len, uz = z / len
+    const patchy = 1 + 0.1 * noiseAlbedo(3 * ux, 3 * uy, 3 * uz)
+    return albedo * patchy * (1 + 0.4 * freshnessAt(ux, uy, uz))
   }
 
   function surfacePoint(x: number, y: number, z: number, target = new Vector3()): Vector3 {
@@ -82,5 +115,5 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     return target
   }
 
-  return { radius, maxHeight, radiusAt, surfacePoint, normalAt }
+  return { radius, maxHeight, radiusAt, surfacePoint, normalAt, albedoAt, freshnessAt }
 }

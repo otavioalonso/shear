@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { spinAngle, toBodyFixed, type Body } from '../sim/body'
 import { game } from './game'
 import { createRootNodes, buildChunkGeometry } from './PlanetQuadtree'
+import { createRegolithMaterial } from './regolith'
 
 import './Planet.css'
 
@@ -13,16 +14,13 @@ const maxLODLevel = 8       // maximum quadtree depth (higher = more detail up c
 const chunkResolution = 8   // vertices per side of each chunk grid
 const LOD_UPDATE_INTERVAL = 0.25 // seconds between LOD recalculations
 
-// One material shared by every chunk. Ground contact is computed analytically
-// from the terrain function, so chunks need no physics colliders.
-const terrainMaterial = new THREE.MeshStandardMaterial({
-  color: '#8B5A2B',
-  flatShading: true,
-  roughness: 0.8,
-})
+// One material shared by every chunk (regolith.ts). Ground contact is
+// computed analytically from the terrain function, so chunks need no
+// physics colliders.
+const terrainMaterial = createRegolithMaterial()
 
 const TerrainChunk = memo(function TerrainChunk({ geometry }: { geometry: THREE.BufferGeometry }) {
-  return <mesh geometry={geometry} material={terrainMaterial} />
+  return <mesh geometry={geometry} material={terrainMaterial} castShadow receiveShadow />
 })
 
 /**
@@ -72,7 +70,7 @@ export default function ProceduralPlanet({ body, children }: { body: Body, child
     for (const leaf of leaves) {
       let geo = cache.get(leaf.key)
       if (!geo) {
-        geo = buildChunkGeometry(leaf, chunkResolution, terrain.surfacePoint)
+        geo = buildChunkGeometry(leaf, chunkResolution, terrain)
         cache.set(leaf.key, geo)
       }
       newChunks.push({ key: leaf.key, geometry: geo })

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
-import { ASTEROID } from './asteroid'
-import { corotatingVelocity, toBodyFixed } from './body'
+import { ASTEROID, ASTEROID_PARAMS } from './asteroid'
+import { corotatingVelocity, getBody, toBodyFixed } from './body'
 import {
   PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer,
   type PlayerInput, type PlayerState,
@@ -77,17 +77,39 @@ describe('player on the ground', () => {
     expect(s.grounded).toBe(true)
   })
 
-  it('walks at walking speed and stays on the ground', () => {
-    const s = fresh()
+  it('walks at walking speed and stays on smooth ground', () => {
+    const smooth = getBody({ ...ASTEROID_PARAMS, id: 'smooth', terrain: { ...ASTEROID_PARAMS.terrain, craters: undefined } })
+    t = 0
+    const s = createPlayer('p', smooth, dir, 0)
     let groundedSteps = 0
     const n = Math.round(20 / SIM_DT)
     for (let i = 0; i < n; i++) {
-      step(s, { forward: 1 })
+      stepPlayer(s, input(s, { forward: 1 }), smooth, t)
+      t += SIM_DT
       if (s.grounded) groundedSteps++
     }
-    expect(relVelOf(s).length()).toBeGreaterThan(P.walkSpeed * 0.9)
-    expect(relVelOf(s).length()).toBeLessThan(P.walkSpeed * 1.1)
+    const rel = velOf(s).sub(corotatingVelocity(smooth, posOf(s))).length()
+    expect(rel).toBeGreaterThan(P.walkSpeed * 0.9)
+    expect(rel).toBeLessThan(P.walkSpeed * 1.1)
     expect(groundedSteps / n).toBeGreaterThan(0.99)
+  })
+
+  it('on cratered ground, a slow walk stays down and a fast run bounds over rims (v²κ > g)', () => {
+    const fraction = (walkSpeed: number) => {
+      t = 0
+      const params = { ...P, walkSpeed }
+      const s = createPlayer('p', ASTEROID, dir, 0, params)
+      let grounded = 0
+      const n = Math.round(30 / SIM_DT)
+      for (let i = 0; i < n; i++) {
+        stepPlayer(s, input(s, { forward: 1 }), ASTEROID, t, SIM_DT, params)
+        t += SIM_DT
+        if (s.grounded) grounded++
+      }
+      return grounded / n
+    }
+    expect(fraction(1.5)).toBeGreaterThan(0.99)
+    expect(fraction(10)).toBeLessThan(0.97)
   })
 
   it('brakes to a stop at the traction limit when input is released', () => {

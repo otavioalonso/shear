@@ -25,6 +25,7 @@ export default function PlanetScene() {
   return (
     <div className="planet-canvas">
       <Canvas
+        shadows
         camera={{ near: 0.1, far: 200000 }}
         onCreated={(state) => {
           // No air: the sky is black, day or night.
