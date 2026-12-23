@@ -27,6 +27,8 @@ export const game = {
   lookDir: new Vector3(0, 0, -1),    // where the first-person camera looks, inertial
   prediction: null as Impact | null, // where the local player's coast ends, while airborne
   view: { mode: 'surface' as ViewMode },
+  /** Turn the first-person view to face this point (inertial) once; for tools, tests and cutscenes. */
+  faceTo: null as Vector3 | null,
   catalog: null as StarCatalog | null,
   sky: null as SkyModel | null,
   products: createProductStore(),
@@ -68,11 +70,17 @@ export const ui = {
   seat: null as null | { structureId: string, consoleId: string, focus: 0 | 1 },
   /** The product open in the workbench, if any (the control room's wall screen shows it). */
   viewing: null as string | null,
+  /**
+   * A full-screen menu: the title screen at start (skip it with ?play), or
+   * the pause menu (Esc). The world stands still while one is open.
+   */
+  menu: (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('play') ? null : 'title') as
+    null | 'title' | 'pause',
   observe: false,
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.workbench || ui.observe || ui.wait || ui.seat !== null },
+  get blocking() { return ui.workbench || ui.observe || ui.wait || ui.seat !== null || ui.menu !== null },
 }
 
 const listeners = new Set<() => void>()
@@ -97,3 +105,6 @@ export function toast(text: string, tone: Toast['tone'] = 'info'): void {
     uiChanged()
   }, 6000)
 }
+
+// In development, a handle for tools and browser tests (the same object the game uses).
+if (import.meta.env?.DEV && typeof window !== 'undefined') (window as unknown as { __shear: typeof game }).__shear = game

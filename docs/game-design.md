@@ -453,7 +453,9 @@ the spirit of stylised games, without copying any particular one.
 presentation may exaggerate, and only through named factors in
 `src/scene/style.ts` (colour saturation, haze brightness, glare size).
 Images taken by in-game instruments are never stylised: they come from the
-physics alone. This is how Outer Wilds treats its small planets: the
+physics alone. The factors so far: saturation and a colour grade, haze
+brightness and aerial perspective, glare and bloom, the Milky Way's
+perceived brightness. This is how Outer Wilds treats its small planets: the
 physics is real, the painting is a choice.
 
 ### 11.6 Real facility names

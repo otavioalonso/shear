@@ -84,6 +84,7 @@ const HUD = forwardRef<HudHandle>(function HUD(_, ref) {
         const b = s.beaconBearing as Value
         const on = b != null && s.beaconDbm != null
         beacon.style.display = on ? '' : 'none'
+        if (!on) text('signal', '')
         if (on) {
           // Bearing relative to where you face; out of view, it waits at the edge of the visible
           // part of the strip (the ends fade out), pointing the way to turn.

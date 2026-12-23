@@ -29,13 +29,17 @@ const vertexShader = /* glsl */ `
 `
 
 const fragmentShader = /* glsl */ `
+  uniform float invExposure;
   varying vec3 vColor;
   varying float vAlpha;
   void main() {
     vec2 d = gl_PointCoord - 0.5;
     float a = exp(-dot(d, d) * 14.0) * vAlpha;
     if (a < 0.02) discard;
-    gl_FragColor = vec4(vColor * a, 1.0);
+    // Brightness is in perceived units already: take the eye's exposure back out
+    // (the post-processing applies it to the whole frame). The brightest stars
+    // reach the glow threshold, as they do in a camera.
+    gl_FragColor = vec4(vColor * a * 1.6 * invExposure, 1.0);
   }
 `
 
@@ -76,7 +80,7 @@ export default function SkyStars({ body }: { body: Body }) {
     geo.setAttribute('mag', new THREE.BufferAttribute(mag, 1))
     const mat = new THREE.ShaderMaterial({
       vertexShader, fragmentShader,
-      uniforms: { limitMag: { value: 6.5 }, pixelRatio: { value: window.devicePixelRatio } },
+      uniforms: { limitMag: { value: 6.5 }, pixelRatio: { value: window.devicePixelRatio }, invExposure: { value: 1 } },
       blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false, transparent: false,
     })
     const p = new THREE.Points(geo, mat)
@@ -91,8 +95,9 @@ export default function SkyStars({ body }: { body: Body }) {
   }, [points])
 
   const limit = useRef(6.5)
-  useFrame(({ camera }, delta) => {
+  useFrame(({ camera, gl }, delta) => {
     if (!points) return
+    ;(points.material as THREE.ShaderMaterial).uniforms.invExposure.value = 1 / Math.max(gl.toneMappingExposure, 1e-3)
     points.position.copy(camera.position)
     // Eye adaptation: sunlit ground in view raises the limit; adapt over a few seconds.
     const up = game.renderPos.clone().normalize()

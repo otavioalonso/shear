@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { settings, settingsVersion, subscribeSettings } from './settings'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 
@@ -31,7 +32,11 @@ const SHADOW_HALF = 90
  * over a few seconds, so the headlamp (L) lights the ground as the dark-
  * adapted eye would see it. (A real eye adapts by far more, but more slowly.)
  */
+const SUN_DISK = new THREE.Color(1, 0.97, 0.92).multiplyScalar(80)
+
 export default function Sun({ body }: { body: Body }) {
+  useSyncExternalStore(subscribeSettings, settingsVersion)
+  const shadowSize = settings.shadows === 'high' ? 4096 : 1024
   const light = useRef<THREE.DirectionalLight>(null)
   const { gl } = useThree()
   const exposure = useRef(1)
@@ -68,11 +73,19 @@ export default function Sun({ body }: { body: Body }) {
     // Eye adaptation to the Sun's altitude where the player stands.
     const up = game.renderPos.clone().normalize()
     const sunAlt = Math.asin(Math.max(-1, Math.min(1, sun.direction.dot(up)))) / DEG
+    // Once set, the Sun is behind the world: no light at all (the shadow map
+    // alone would let it light things from below). Its disk is far under a
+    // degree across here, so it goes out over the last fraction of a degree.
+    if (light.current) light.current.intensity = SUN_INTENSITY * THREE.MathUtils.smoothstep(sunAlt, -0.6, 0.3)
     // Indoors with the lights on, the eye adapts to the room; in a dark room
     // lit only through its windows, it opens up a few times.
     const outdoors = THREE.MathUtils.lerp(12, 1, THREE.MathUtils.smoothstep(sunAlt, -4, 2))
+    // Near a lit building at night the eye adapts partly to its windows (they fill much of the view).
+    const nearLit = game.runner ? buildingsOn(game.runner.world, body.id).some(b => b.powered
+      && toBodyFixed(body, game.renderTime, game.renderPos).distanceTo(new THREE.Vector3(...b.origin)) < 120) : false
     const target = game.view.mode !== 'surface' ? 1
-      : game.indoors ? (game.indoors.powered ? game.sunLux / INTERIOR_LUX : Math.max(4, outdoors)) : outdoors
+      : game.indoors ? (game.indoors.powered ? game.sunLux / INTERIOR_LUX : Math.max(4, outdoors))
+        : nearLit ? Math.min(outdoors, 2.5) : outdoors
     exposure.current += (target - exposure.current) * Math.min(1, delta * 0.8)
     gl.toneMappingExposure = exposure.current
     const p = camera.position.clone().addScaledVector(sun.direction, DISTANCE)
@@ -90,7 +103,8 @@ export default function Sun({ body }: { body: Body }) {
     <>
       <directionalLight
         ref={light} intensity={SUN_INTENSITY} color="#fff6ea" castShadow
-        shadow-mapSize-width={2048} shadow-mapSize-height={2048} shadow-bias={-0.0008} shadow-normalBias={0.25}
+        shadow-mapSize-width={shadowSize} shadow-mapSize-height={shadowSize} shadow-bias={-0.0008} shadow-normalBias={0.25}
+        shadow-radius={3}
         shadow-camera-left={-SHADOW_HALF} shadow-camera-right={SHADOW_HALF}
         shadow-camera-top={SHADOW_HALF} shadow-camera-bottom={-SHADOW_HALF}
         shadow-camera-near={100} shadow-camera-far={1200}
@@ -99,7 +113,8 @@ export default function Sun({ body }: { body: Body }) {
       <Headlamp />
       <mesh ref={disk} renderOrder={-900}>
         <sphereGeometry args={[1, 24, 16]} />
-        <meshBasicMaterial color="#fffaf0" toneMapped={false} depthWrite={false} />
+        {/* Far brighter than anything lit (a 1e8 ratio, really): drawn at a level that saturates and glows. */}
+        <meshBasicMaterial color={SUN_DISK} toneMapped={false} depthWrite={false} />
       </mesh>
       <sprite ref={glare} renderOrder={-899}>
         <spriteMaterial map={glareTexture} blending={THREE.AdditiveBlending} depthWrite={false} transparent />

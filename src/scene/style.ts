@@ -12,6 +12,22 @@ export const STYLE = {
   hazeBoost: 4,
   /** Size of the Sun's glare, in solar radii. */
   sunGlare: 400,
+  /** Strength of the glow around bright things (bloom; 0 = none). */
+  bloom: 0.55,
+  /** How bright (after the eye's exposure, before the tone curve) something must be to glow. */
+  bloomThreshold: 1.1,
+  /**
+   * Aerial perspective: distant ground fades into the haze this many times
+   * faster than the real haze's extinction would make it (about 2 % over
+   * the whole sky at this pressure, too little to see).
+   */
+  aerialPerspective: 40,
+  /** Brightness of the Milky Way, as perceived (see MilkyWay.tsx). */
+  milkyWay: 1.6,
+  /** Colour grade after the tone curve: saturation added (0 = none, 1 = double). */
+  gradeSaturation: 0.22,
+  /** Colour grade: contrast added (0 = none). */
+  gradeContrast: 0.08,
 }
 
 /**

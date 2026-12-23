@@ -13,11 +13,11 @@ import { DERELICT_ID, beaconSignal } from '../sim/derelict'
 import { load, store, type Vec3 } from '../sim/vec'
 import { setDepthRange } from './depthRange'
 import { seatView } from './seat'
+import { settings } from './settings'
 import { game, toast, ui } from './game'
 import { saveWorld } from './save'
 import type { HudHandle, HudStats } from './HUD'
 
-const mouseSensitivity = 0.002
 const keyLookSpeed = 1.5
 const PREDICT_HORIZON = 3600 // s; impacts further ahead are not searched for
 const AUTOSAVE_INTERVAL = 10_000 // ms
@@ -119,8 +119,8 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     const onBlur = () => { keys.current = {} }
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement !== dom) return
-      yawDelta.current -= (e.movementX || 0) * mouseSensitivity
-      pitchDelta.current -= (e.movementY || 0) * mouseSensitivity
+      yawDelta.current -= (e.movementX || 0) * settings.mouseSensitivity
+      pitchDelta.current -= (e.movementY || 0) * settings.mouseSensitivity
     }
     const onPointerDown = () => {
       if (game.view.mode === 'surface' && !ui.blocking) dom.requestPointerLock()
@@ -198,6 +198,16 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       if (k.lookUp) pitchAmount += keyLookSpeed * delta
       if (k.lookDown) pitchAmount -= keyLookSpeed * delta
     }
+    // Behind the title screen the view drifts slowly across the land.
+    if (ui.menu === 'title') yaw += 0.035 * delta
+    if (game.faceTo) {
+      const d = game.faceTo.clone().sub(load(me.pos))
+      const level = d.clone().addScaledVector(t.up, -d.dot(t.up))
+      const across = level.length()
+      if (across > 1e-3) h.copy(level).divideScalar(across)
+      pitch.current = Math.atan2(d.dot(t.up), across)
+      game.faceTo = null
+    }
     if (yaw !== 0) h.applyQuaternion(t.quat.setFromAxisAngle(t.up, yaw)).normalize()
     toBodyFixed(body, now, h, heading.current!)
     pitch.current = THREE.MathUtils.clamp(pitch.current + pitchAmount, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01)
@@ -208,7 +218,8 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     input.jet = !!k.up
     input.down = !!k.down
     store(h, input.heading)
-    const alpha = advance(runner, delta, () => ({ [localId]: input }))
+    // A menu stops the clock (single player; a shared world would keep running).
+    const alpha = advance(runner, ui.menu ? 0 : delta, () => ({ [localId]: input }))
     // The jetpack sounds whenever it pushes: up, down, or steering in flight.
     setJetpackSound(input.jet || (!me.grounded && (input.down === true || (me.flying === true && (input.forward !== 0 || input.right !== 0)))))
 
@@ -256,7 +267,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       const { lat, lon } = latLon(toBodyFixed(body, game.renderTime, renderPos, t.fixed))
       const sunAlt = Math.asin(Math.max(-1, Math.min(1, game.sunDir.dot(t.up)))) / DEG
       const stats: HudStats = {
-        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp, seated: ui.seat !== null,
+        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp, seated: ui.seat !== null || ui.menu !== null,
       }
       // Heading for the compass: clockwise from north, where north is towards the spin pole (+y)
       // along the ground and east is the way the ground turns (north × up).

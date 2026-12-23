@@ -147,3 +147,68 @@
 .plate-panel .pairs li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 1px 0; }
 .plate-panel .pairs button { padding: 0 6px; font-size: 11px; }
 .monitor-body .plate-panel .steps li.done { color: #7fe9a4; }
+
+/* ---- Menus: title screen and pause ---------------------------------------- */
+.menu-screen {
+  position: fixed; inset: 0; pointer-events: auto; z-index: 30;
+  display: flex; flex-direction: column; justify-content: center;
+  padding: 0 8vw; animation: menu-in 0.6s ease both;
+}
+.menu-screen.title {
+  background:
+    radial-gradient(120% 90% at 85% 40%, transparent 0%, rgba(10, 7, 6, 0.25) 55%, rgba(10, 7, 6, 0.85) 100%),
+    linear-gradient(90deg, rgba(12, 8, 7, 0.82) 0%, rgba(12, 8, 7, 0.45) 38%, transparent 70%);
+}
+.menu-screen.pause { background: rgba(14, 10, 8, 0.55); backdrop-filter: blur(10px) saturate(0.9); -webkit-backdrop-filter: blur(10px) saturate(0.9); }
+.menu-inner { max-width: none; }
+.menu-list, .menu-page, .menu-confirm, .menu-heading { max-width: 420px; }
+.wordmark h1 {
+  margin: 0; font: 800 clamp(64px, 11vw, 148px)/0.9 var(--ui-font); letter-spacing: 0.08em;
+  background: linear-gradient(180deg, #fff6e6 0%, #ffd6a0 55%, #ff9f5a 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 6px 30px rgba(255, 150, 80, 0.25));
+  animation: rise 1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.wordmark .tagline {
+  margin: 14px 0 44px 0.4em; font: 500 15px var(--ui-font); letter-spacing: 0.32em; text-transform: uppercase; white-space: nowrap;
+  color: var(--ink-soft); animation: rise 1s 0.15s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.menu-heading { font: 700 13px var(--ui-font) !important; letter-spacing: 0.3em !important; text-transform: uppercase; color: var(--ink-soft) !important; margin-bottom: 24px !important; }
+.menu-list { display: flex; flex-direction: column; gap: 6px; animation: rise 1s 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.overlay .menu-item {
+  text-align: left; font: 600 17px var(--ui-font); letter-spacing: 0.02em; padding: 12px 18px;
+  background: transparent; border: 1px solid transparent; border-radius: 10px; color: var(--ink);
+  transition: background 0.18s, border-color 0.18s, transform 0.18s;
+}
+.overlay .menu-item:hover:not(:disabled) { background: rgba(255, 236, 210, 0.08); border-color: var(--line); transform: translateX(4px); }
+.overlay .menu-item.primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 8px 30px rgba(255, 160, 80, 0.25); }
+.overlay .menu-item.primary:hover:not(:disabled) { background: #ffc37a; }
+.overlay .menu-item.danger { background: rgba(255, 120, 90, 0.18); border-color: rgba(255, 143, 115, 0.45); }
+.menu-confirm { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--glass); }
+.menu-confirm p { margin: 0 0 8px; color: var(--ink-soft); line-height: 1.45; }
+.menu-page { display: flex; flex-direction: column; gap: 4px; animation: rise 0.4s ease both; }
+.menu-page h3 { font: 700 12px var(--ui-font) !important; letter-spacing: 0.3em !important; margin-bottom: 14px !important; }
+.setting { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.setting span { display: flex; flex-direction: column; gap: 2px; }
+.setting b { font-weight: 600; }
+.setting small { color: var(--ink-faint); font-size: 12px; }
+.setting input[type=range] { width: 140px; accent-color: var(--accent); }
+.setting input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+.controls { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; margin: 0 0 16px; align-items: center; }
+.controls dd { margin: 0; color: var(--ink-soft); }
+.menu-footer { position: absolute; left: 8vw; bottom: 28px; color: var(--ink-faint); font-size: 12px; letter-spacing: 0.04em; }
+
+/* ---- In play --------------------------------------------------------------- */
+.crosshair {
+  position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%;
+  background: rgba(255, 246, 230, 0.85); box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.35); pointer-events: none;
+}
+
+/* ---- Motion ---------------------------------------------------------------- */
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes menu-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+.toast { animation: pop 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.overlay .dialog, .overlay .workbench { animation: pop 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.objectives .current { animation: rise 0.5s ease both; }
+.prompt { animation: pop 0.25s ease both; }

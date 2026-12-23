@@ -34,6 +34,21 @@ const PERIOD = 2048 // m
 const uniforms = {
   uOriginHi: { value: new THREE.Vector3() },
   uOriginLo: { value: new THREE.Vector3() },
+  uHaze: { value: new THREE.Color(0, 0, 0) },
+  uHazeBeta: { value: 0 },
+}
+
+/**
+ * Aerial perspective: light from the ground is dimmed by the haze between
+ * it and you, and haze lit by the Sun adds its own glow, so distant ground
+ * fades towards the colour of the sky near the horizon:
+ *   L = L₀ e^{−βd} + L_haze (1 − e^{−βd})
+ * with β the haze's extinction coefficient at the ground (per metre) and d
+ * the distance. Haze.tsx sets both each frame.
+ */
+export function setAerialPerspective(haze: THREE.Color, beta: number): void {
+  uniforms.uHaze.value.copy(haze)
+  uniforms.uHazeBeta.value = beta
 }
 
 /** Move the anchor of the fine relief near `bodyFixed` (call once per frame). */
@@ -55,6 +70,8 @@ export function createRegolithMaterial(): THREE.MeshStandardMaterial {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uOriginHi = uniforms.uOriginHi
     shader.uniforms.uOriginLo = uniforms.uOriginLo
+    shader.uniforms.uHaze = uniforms.uHaze
+    shader.uniforms.uHazeBeta = uniforms.uHazeBeta
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec3 aCenterHi;
@@ -69,7 +86,13 @@ export function createRegolithMaterial(): THREE.MeshStandardMaterial {
         vBodyPos = ( ( aCenterHi - uOriginHi ) + ( aCenterLo - uOriginLo ) ) + position;`)
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vBodyPos;\n${NOISE_GLSL}\n${PERTURB_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBodyPos;\nuniform vec3 uHaze;\nuniform float uHazeBeta;\n${NOISE_GLSL}\n${PERTURB_GLSL}`)
+      .replace('#include <opaque_fragment>', `{
+          // Aerial perspective (setAerialPerspective).
+          float t = 1.0 - exp( -uHazeBeta * length( vViewPosition ) );
+          outgoingLight = mix( outgoingLight, uHaze, t );
+        }
+        #include <opaque_fragment>`)
       .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
         'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
         `{
@@ -93,9 +116,21 @@ export function createRegolithMaterial(): THREE.MeshStandardMaterial {
             normal = perturbRegolith( -vViewPosition, normal, vec2( dFdx( h ), dFdy( h ) ), faceDirection );
             diffuseColor.rgb *= 1.0 + fade * ( 0.07 * pnoise( q * 2.0 + 31.0, ${PERIOD * 2}.0 ) + 0.05 * pnoise( q * 8.0 + 17.0, ${PERIOD * 8}.0 ) );
           }
+          // Patchiness from metres to a few hundred metres: drifts of frost and darker,
+          // redder ground (±15 % in albedo), which the mesh's vertices are too far apart to carry.
+          float far = 1.0 - smoothstep( 400.0, 1500.0, length( vViewPosition ) );
+          if ( far > 0.0 ) {
+            vec3 q = vBodyPos;
+            float m = 0.6 * pnoise( q / 64.0 + 7.0, ${PERIOD / 64}.0 ) + 0.4 * pnoise( q / 16.0 + 3.0, ${PERIOD / 16}.0 );
+            float frost = smoothstep( 0.25, 0.7, m ) * far;
+            float dark = smoothstep( -0.2, -0.65, m ) * far;
+            diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.86, 0.84, 0.86 ) * max( diffuseColor.r, 0.5 ), 0.35 * frost );
+            diffuseColor.rgb *= 1.0 - 0.18 * dark;
+            diffuseColor.r *= 1.0 + 0.06 * dark;
+          }
         }`)
   }
-  material.customProgramCacheKey = () => 'regolith-v3'
+  material.customProgramCacheKey = () => 'regolith-v4'
   return material
 }
 

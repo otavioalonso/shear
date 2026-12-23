@@ -3,7 +3,7 @@ import { toInertial } from '../sim/body'
 import { FIXTURE_REACH, toFixed, type Fixture } from '../sim/observatory'
 import { submit } from '../sim/runner'
 import { load } from '../sim/vec'
-import { game, toast } from '../scene/game'
+import { game, toast, ui, uiChanged } from '../scene/game'
 
 const NEAR = REACH // m: how close to the telescope you must be to use it
 
@@ -104,4 +104,13 @@ export function interact(): { structureId: string, consoleId: string } | null {
   }
   if (!near.powered) { toast('The screens are dark. The breaker is by the door.', 'bad'); return null }
   return { structureId: near.structureId, consoleId: near.fixture.id }
+}
+
+/** Back into the world from a menu: close it and take the mouse for looking. */
+export function play() {
+  ui.menu = null
+  uiChanged()
+  const canvas = document.querySelector('.planet-canvas canvas') as HTMLCanvasElement | null
+  // The browser may refuse without a click; a click on the view will do it.
+  canvas?.requestPointerLock?.()?.catch?.(() => {})
 }

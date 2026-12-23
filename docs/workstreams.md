@@ -175,6 +175,22 @@ playable end to end. Everything below builds on it.
   the night side in the map view.
 - **Done when:** screenshots in a pull request, no change to simulation results.
 
+### W7. Look and feel (done in a first pass)
+- **Done:** a render pipeline in linear light (`src/scene/Post.tsx`): bloom
+  that follows the eye's exposure, AgX tone mapping, a colour grade, SMAA,
+  vignette and grain, soft shadows, the Sun's light going out as it sets.
+  The Milky Way from a smooth Galaxy model with dust
+  (`src/sim/sky/milkyway.ts`, calibrated to Pioneer 10: 23.3 mag/arcsec² at
+  the poles, tested; drawn in perceived units, `src/scene/MilkyWay.tsx`).
+  Aerial perspective from the haze model, mid-scale ground patchiness,
+  small rocks with a measured size distribution (`src/scene/Rocks.tsx`).
+  A title screen, a pause menu (Esc) with graphics settings
+  (`src/scene/settings.ts`), bundled fonts, a crosshair, UI motion. Every
+  exaggeration is a named factor in `src/scene/style.ts`.
+- **Next:** chunk building in a worker (a jump across the world takes
+  seconds to refine); auto-exposure from the scene's own brightness; a
+  dome over the telescope; sound.
+
 ### W4. Interface
 - **Owns:** `src/ui/`.
 - **Done:** a first redesign (`src/ui/theme.css`): warm glass cards, one

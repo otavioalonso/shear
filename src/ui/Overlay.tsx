@@ -8,6 +8,7 @@ import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
 import { claimNearby, cleanNearby, interact, interactPrompt } from './actions'
 import { processFinishedJobs, readoutStatus } from './jobs'
 import ConsoleSeat from './ConsoleSeat'
+import Menus from './Menus'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
 import WaitDialog from './WaitDialog'
@@ -75,6 +76,11 @@ export default function Overlay() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || (e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'SELECT') return
+      // Menus: Esc resumes from the pause menu (the title screen stays until you choose).
+      if (ui.menu) {
+        if (e.code === 'Escape' && ui.menu === 'pause') { ui.menu = null; uiChanged() }
+        return
+      }
       if (ui.seat) {
         // At a console: Esc or E stands you up; ←/→ turn to the other monitor.
         if (e.code === 'Escape' || e.code === 'KeyE') stand()
@@ -84,7 +90,10 @@ export default function Overlay() {
         }
         return
       }
-      if (e.code === 'Escape') setOverlay(null)
+      if (e.code === 'Escape') {
+        if (ui.workbench || ui.observe || ui.wait) setOverlay(null)
+        else { ui.menu = 'pause'; uiChanged() }
+      }
       else if (e.code === 'KeyB') setOverlay(ui.workbench ? null : 'workbench')
       else if (ui.blocking) return
       else if (e.code === 'KeyO') setOverlay('observe')
@@ -95,7 +104,15 @@ export default function Overlay() {
       else if (e.code === 'KeyZ') setOverlay('wait')
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    // Losing the mouse (the browser takes Esc to release it) pauses, unless something here asked for it.
+    const onLock = () => {
+      if (!document.pointerLockElement && !ui.blocking) { ui.menu = 'pause'; uiChanged() }
+    }
+    document.addEventListener('pointerlockchange', onLock)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerlockchange', onLock)
+    }
   }, [])
 
   const world = game.runner?.world
@@ -103,7 +120,7 @@ export default function Overlay() {
 
   return (
     <div className="overlay">
-      {!ui.seat && <Objectives />}
+      {!ui.seat && !ui.menu && <Objectives />}
       {exposing && (
         <div className="panel status">
           Exposing {exposing.request.frame}: {((exposing.endTick - world!.tick) * SIM_DT).toFixed(1)} s left
@@ -119,6 +136,8 @@ export default function Overlay() {
       {ui.wait && <WaitDialog onClose={() => setOverlay(null)} />}
       {ui.workbench && <Workbench onClose={() => setOverlay(null)} />}
       {ui.seat && <ConsoleSeat onStand={stand} />}
+      {!ui.blocking && document.pointerLockElement && <div className="crosshair" />}
+      <Menus />
     </div>
   )
 }

@@ -6,6 +6,7 @@ import type { Body } from '../sim/body'
 import { hazeDepthAt } from '../sim/atmosphere'
 import { game } from './game'
 import { STYLE } from './style'
+import { setAerialPerspective } from './regolith'
 
 const RADIUS = 85000 // between the Sun's disk (80 km) and the stars (90 km), inside the far plane
 const SUN_INTENSITY = 3 // as in Sun.tsx: the Sun's illuminance in the scene's light units
@@ -59,6 +60,8 @@ const fragmentShader = /* glsl */ `
  * and a bright forward-scattering halo around the Sun, as New Horizons saw
  * over Pluto. Drawn additively over the stars and under everything else.
  */
+const aerial = new THREE.Color()
+
 export default function Haze({ body }: { body: Body }) {
   const atm = body.params.atmosphere
   const mesh = useMemo(() => {
@@ -103,6 +106,16 @@ export default function Haze({ body }: { body: Body }) {
     const sunAlt = Math.asin(Math.max(-1, Math.min(1, game.sunDir.dot(up))))
     const dip = Math.sqrt((2 * atm.hazeScaleHeight) / body.radius)
     u.uLit.value = THREE.MathUtils.smoothstep(sunAlt, -dip, 0.03)
+
+    // Aerial perspective for the ground (regolith.ts): extinction at the
+    // viewer's height, β = τ(550 nm)/H, and the glow of a thick column of
+    // sunlit haze, E ω / 4π (the phase function averaged over directions),
+    // bluer where the haze is thicker. Exaggerated by STYLE.aerialPerspective.
+    const t550 = hazeDepthAt(atm, 550)
+    const beta = ((t550 * k) / atm.hazeScaleHeight) * STYLE.aerialPerspective
+    const glow = (SUN_INTENSITY * 0.8) / (4 * Math.PI) * u.uLit.value
+    aerial.setRGB(glow * (hazeDepthAt(atm, 610) / t550), glow, glow * (hazeDepthAt(atm, 465) / t550))
+    setAerialPerspective(aerial, beta)
   })
 
   return mesh ? <primitive object={mesh} /> : null

@@ -4,7 +4,7 @@
  * monitors keep their own terminal look: they are screens in the room.)
  */
 :root {
-  --ui-font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ui-font: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --ui-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --ink: #f5ecdc;
   --ink-soft: #c9bba5;
