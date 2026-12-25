@@ -172,6 +172,37 @@ export interface Chunk {
   center: THREE.Vector3
 }
 
+/** Which chunk to build: a quadtree node's address. */
+export interface ChunkAddress { faceIndex: number, level: number, ia: number, ib: number }
+
+/** A chunk's arrays, plain data that moves between threads without copying. */
+export interface ChunkData {
+  position: Float32Array
+  normal: Float32Array
+  color: Float32Array
+  centerHi: Float32Array
+  centerLo: Float32Array
+  index: Uint16Array
+  center: [number, number, number]
+}
+
+/** Wrap a chunk's arrays as a three.js geometry (cheap: no copying). */
+export function chunkFromData(d: ChunkData): Chunk {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(d.position, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3))
+  geometry.setAttribute('color', new THREE.BufferAttribute(d.color, 3))
+  geometry.setAttribute('aCenterHi', new THREE.BufferAttribute(d.centerHi, 3))
+  geometry.setAttribute('aCenterLo', new THREE.BufferAttribute(d.centerLo, 3))
+  geometry.setIndex(new THREE.BufferAttribute(d.index, 1))
+  geometry.computeBoundingSphere()
+  return { geometry, center: new THREE.Vector3(...d.center) }
+}
+
+/** The buffers of a chunk, to transfer rather than copy in postMessage. */
+export const chunkTransfer = (d: ChunkData): ArrayBuffer[] =>
+  [d.position, d.normal, d.color, d.centerHi, d.centerLo, d.index].map(a => a.buffer as ArrayBuffer)
+
 /** Rec. 709 luminance of a linear colour. */
 const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
@@ -219,7 +250,9 @@ function surfaceColor(terrain: Terrain, x: number, y: number, z: number, height:
  *   parts (aCenterHi + aCenterLo), so the shader can rebuild the body-fixed
  *   position near the viewer to the millimetre (regolith.ts).
  */
-export function buildChunk(node: QuadtreeNode, resolution: number, terrain: Terrain): Chunk {
+export function buildChunkData(address: ChunkAddress, resolution: number, terrain: Terrain): ChunkData {
+  const { faceIndex, level, ia, ib } = address
+  const node = new QuadtreeNode(faceIndex, level, ia, ib, level)
   const { face, offsetA, offsetB, size } = node
   const step = size / resolution
   const stride = resolution + 1
@@ -321,15 +354,10 @@ export function buildChunk(node: QuadtreeNode, resolution: number, terrain: Terr
     lo.set(cl, 3 * k)
   }
 
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-  geometry.setAttribute('aCenterHi', new THREE.BufferAttribute(hi, 3))
-  geometry.setAttribute('aCenterLo', new THREE.BufferAttribute(lo, 3))
-  geometry.setIndex(indices)
-  geometry.computeBoundingSphere()
-  return { geometry, center: centre }
+  return {
+    position: new Float32Array(positions), normal: new Float32Array(normals), color: new Float32Array(colors),
+    centerHi: hi, centerLo: lo, index: new Uint16Array(indices), center: [centre.x, centre.y, centre.z],
+  }
 }
 
 /**

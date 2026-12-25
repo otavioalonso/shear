@@ -23,7 +23,8 @@ export const game = {
   renderTime: 0,                     // world seconds matching renderPos
   sunDir: new Vector3(0, 1, 0),      // towards the Sun, inertial
   sunLux: 104,                       // the Sun's illuminance where the player is (127,000 lux / d², d in AU)
-  indoors: null as null | { powered: boolean }, // the building the player is in, if any
+  /** The room the player is in, if any, and the light its lamps give now, lux (0: dark). */
+  indoors: null as null | { room: 'control' | 'dome', lux: number },
   lookDir: new Vector3(0, 0, -1),    // where the first-person camera looks, inertial
   prediction: null as Impact | null, // where the local player's coast ends, while airborne
   view: { mode: 'surface' as ViewMode },

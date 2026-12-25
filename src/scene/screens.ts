@@ -4,7 +4,7 @@ import { KIND, imageOf, type FocusCurve } from '../content/products'
 import { robustStats } from '../sim/pipeline/imageops'
 import { stepsDone } from '../sim/progress/campaign'
 import type { DataProduct } from '../sim/products'
-import type { Structure } from '../sim/world'
+import { pointingOf, type Structure } from '../sim/world'
 import { SIM_DT } from '../sim/player'
 import { describe } from '../ui/describe'
 import { game, ui } from './game'
@@ -68,7 +68,8 @@ function contentKey(kind: ScreenKind, s: Structure): string {
   if (kind === 'telescope') {
     const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
     const left = job && world ? Math.ceil((job.endTick - world.tick) * SIM_DT) : 0
-    return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}`
+    const at = world && pointingOf(world, s)
+    return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}|${at?.dir[1].toFixed(2)}|${at?.slit.toFixed(2)}`
   }
   if (kind === 'objectives') return `${n}|${JSON.stringify(world?.progress[game.localId] ?? {})}`
   if (kind === 'image') return `${n}|${ui.viewing}`
@@ -148,11 +149,16 @@ function drawTelescope(g: CanvasRenderingContext2D, w: number, _h: number, s: St
   const world = game.runner?.world
   const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
   const c = s.condition
+  const at = world ? pointingOf(world, s) : null
+  const deg = (r: number) => Math.round((r * 180) / Math.PI)
   lines(g, [
     ['Owner', s.owner ? (s.owner === game.localId ? 'you' : s.owner) : 'nobody'],
     ['Lens', c ? (c.dust > 0 ? `dusty, ${Math.round(c.dust * 100)} % covered` : 'clean') : '—'],
     ['Focuser', c ? `${c.focuser.toFixed(3)} mm` : '—'],
-    ['Status', job && world ? `exposing ${job.request.frame}, ${Math.ceil((job.endTick - world.tick) * SIM_DT)} s` : 'idle'],
+    ['Status', !job || !world ? 'idle'
+      : world.tick < job.startTick ? `turning, ${Math.ceil((job.startTick - world.tick) * SIM_DT)} s to target`
+        : `exposing ${job.request.frame}, ${Math.ceil((job.endTick - world.tick) * SIM_DT)} s`],
+    ...(at ? [['Pointing', `alt ${deg(Math.asin(at.dir[1]))}°`], ['Dome', `slit at ${((deg(at.slit) % 360) + 360) % 360}°`]] as [string, string][] : []),
   ], 84)
 }
 

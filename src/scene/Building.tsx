@@ -2,31 +2,49 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
-import type { Box, Building as BuildingData, Fixture } from '../sim/observatory'
-import type { Structure } from '../sim/world'
+import type { Pointing } from '../sim/mount'
+import { OBSERVATORY, type Box, type Building as BuildingData, type Fixture, type Ring } from '../sim/observatory'
+import type { Vec3 } from '../sim/vec'
+import { NOBODY, pointingOf, type Structure } from '../sim/world'
+import BigTelescope from './BigTelescope'
+import Dome from './Dome'
+import { Bars } from './Bars'
+import { MAT, PARTS, UNIT_BOX, domeLit, setInteriorLight } from './buildingMaterials'
 import { game, ui } from './game'
 import { Screen, type ScreenKind } from './screens'
 import { FACE, MONITORS, seatDom } from './seat'
+import { barMatrix, ringGeometry } from './shapes'
 import { luxToIntensity, nitsToRadiance } from './light'
 
 /**
- * A building drawn from its plain-data plan (sim/observatory.ts): the solid
- * boxes players collide with, dressed by part, and its fixtures: consoles
- * with monitors showing your data, the big screen, the breaker panel,
- * ceiling lamps and server racks. Lights and screens come on when the
- * breaker is thrown.
+ * The observatory drawn from its plain-data plan (sim/observatory.ts): the
+ * solids players collide with, dressed by part, and its fixtures: consoles
+ * with monitors showing your data, the big screen, the breaker panel, lamps
+ * and server racks; above, the telescope under its dome (Dome.tsx,
+ * BigTelescope.tsx). Lights and screens come on when the breaker is thrown.
  *
- * Light levels are physical, in the units of Sun.tsx: ceiling lamps give
- * about 300 lux on the floor, monitors are dimmed to 80 cd/m² (observatory
- * control rooms keep screens dim to spare the observers' night vision), the
- * lamp panels glow at 2,000 cd/m².
+ * Light levels are physical, in the units of light.ts: the control room's
+ * lamps give about 300 lux on the floor, monitors are dimmed to 80 cd/m²
+ * (observatory control rooms keep screens dim to spare the observers' night
+ * vision), the lamp panels glow at 2,000 cd/m². Under the dome there are
+ * only work lights, and they go out for every exposure.
  */
 export default function Building({ structure }: { structure: Structure }) {
   const b = structure.building!
   const { position, quaternion } = useMemo(() => frameOf(b), [b])
+  const steps = useMemo(() => b.rings.filter(r => r.part === 'step'), [b])
   const powered = b.powered
   const screens = useMemo(() => makeScreens(), [])
   useEffect(() => () => Object.values(screens).forEach(s => s.dispose()), [screens])
+
+  // Where the telescope and dome point now: worked out once a frame for everything that turns.
+  const pointing = useRef<Pointing | null>(null)
+  useFrame(() => {
+    const world = game.runner?.world
+    const s = world?.structures[structure.id]
+    if (world && s) pointing.current = pointingOf(world, s, game.renderTime)
+    setInteriorLight(powered, powered && domeLit(world, structure.id))
+  })
 
   // The monitor faces of each console, so a seat can look at them and draw on them.
   const faces = useRef(new Map<string, (THREE.Object3D | null)[]>())
@@ -47,21 +65,25 @@ export default function Building({ structure }: { structure: Structure }) {
     for (const screen of Object.values(screens)) screen.update(s, !!s.building?.powered)
   })
 
-  const floor = b.interior.c[1] - b.interior.h[1]
+  const floor = b.rooms.find(r => r.id === 'control')!.y0 + 0.1
   return (
     <group position={position} quaternion={quaternion}>
       {b.boxes.map((box, i) => <Solid key={i} box={box} />)}
-      <Lining b={b} floor={floor} powered={powered} />
-      <Trim b={b} floor={floor} />
+      {b.rings.map((r, i) => (r.part === 'rail' ? <Rail key={i} ring={r} /> : <Curved key={i} ring={r} observing={floor + OBSERVATORY.observing} />))}
+      <StairRail steps={steps} />
+      <Facade floor={floor} />
+      {b.dome && <Dome dome={b.dome} pointing={pointing} />}
+      {b.mount && <BigTelescope mount={b.mount} pointing={pointing} dusty={(structure.condition?.dust ?? 0) > 0} />}
       {b.fixtures.map(f => (
         <FixtureView key={f.id} fixture={f} powered={powered} screens={screens} floor={floor}
+          calling={structure.owner === NOBODY} lit={() => domeLit(game.runner?.world, structure.id)}
           onFace={(k, o) => {
             const list = faces.current.get(f.id) ?? [null, null]
             list[k] = o
             faces.current.set(f.id, list)
           }} />
       ))}
-      <DoorLamp b={b} floor={floor} powered={powered} />
+      <DoorLamp floor={floor} powered={powered} />
     </group>
   )
 }
@@ -82,130 +104,104 @@ function makeScreens(): Record<string, Screen> {
   }
 }
 
-// --- Materials ---------------------------------------------------------------
-
-const MATERIALS: Record<Box['part'], THREE.Material> = {
-  foundation: new THREE.MeshStandardMaterial({ color: '#8b8175', roughness: 0.95 }),
-  floor: new THREE.MeshStandardMaterial({ color: '#2f3946', roughness: 0.55, metalness: 0.1 }),
-  wall: new THREE.MeshStandardMaterial({ color: '#efe2c9', roughness: 0.8 }),
-  glass: new THREE.MeshPhysicalMaterial({
-    color: '#a9dcff', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.22, depthWrite: false,
-  }),
-  roof: new THREE.MeshStandardMaterial({ color: '#3b3f47', roughness: 0.7 }),
-  step: new THREE.MeshStandardMaterial({ color: '#9a8f82', roughness: 0.9 }),
-  desk: new THREE.MeshStandardMaterial({ color: '#46505f', roughness: 0.5, metalness: 0.2 }),
-  rack: new THREE.MeshStandardMaterial({ color: '#1d222b', roughness: 0.4, metalness: 0.5 }),
-  pier: new THREE.MeshStandardMaterial({ color: '#8b8175', roughness: 0.95 }),
-}
-const ACCENT = new THREE.MeshStandardMaterial({ color: '#d9603b', roughness: 0.6 })
-
-/**
- * Light that has bounced around the room. A real room is lit as much by
- * its walls and ceiling as by its lamps; three.js draws only direct light,
- * so the indirect part is added as a glow of the room's own surfaces when
- * the lamps are on: radiance ρ E / π for albedo ρ under illuminance E, with
- * E at the ratios lighting design aims for (EN 12464-1: walls about half
- * the illuminance of the work surfaces, the ceiling about a third, the
- * floor's share from the light bouncing back down). Interior faces only:
- * the outside of the walls stays lit by the Sun alone.
- */
-const FILL_LUX = { wall: 150, ceiling: 100, floor: 60, furniture: 120 }
-const LINING = {
-  wall: new THREE.MeshStandardMaterial({ color: '#d9d2c4', roughness: 0.85 }),
-  ceiling: new THREE.MeshStandardMaterial({ color: '#f1eee8', roughness: 0.9 }),
-}
-/** Set a material's bounce-light glow for illuminance `lux` (0 when the lights are off). */
-function fill(m: THREE.MeshStandardMaterial, lux: number) {
-  m.emissive.copy(m.color).multiplyScalar((lux * luxToIntensity()) / Math.PI)
-}
+// --- The building's parts ------------------------------------------------------
 
 function Solid({ box }: { box: Box }) {
-  const glass = box.part === 'glass'
-  // The pier is drawn by the telescope model.
-  if (box.part === 'pier') return null
   return (
-    <mesh position={box.c} material={MATERIALS[box.part]} castShadow={!glass} receiveShadow={!glass}
-      renderOrder={glass ? 10 : 0}>
+    <mesh position={box.c} rotation={[0, box.yaw ?? 0, 0]} material={PARTS[box.part]} castShadow receiveShadow>
       <boxGeometry args={[2 * box.h[0], 2 * box.h[1], 2 * box.h[2]]} />
     </mesh>
   )
 }
 
-/** The inside faces of the room: wall panels (round the window band), and the ceiling. */
-function Lining({ b, floor, powered }: { b: BuildingData, floor: number, powered: boolean }) {
-  useFrame(() => {
-    fill(LINING.wall, powered ? FILL_LUX.wall : 0)
-    fill(LINING.ceiling, powered ? FILL_LUX.ceiling : 0)
-    fill(MATERIALS.floor as THREE.MeshStandardMaterial, powered ? FILL_LUX.floor : 0)
-    fill(MATERIALS.desk as THREE.MeshStandardMaterial, powered ? FILL_LUX.furniture : 0)
-    fill(MATERIALS.rack as THREE.MeshStandardMaterial, powered ? FILL_LUX.furniture : 0)
-  })
-  const { c, h } = b.interior
-  const H = 2 * h[1], e = 0.01
-  const { bottom, top } = { bottom: 1.3, top: 3.6 } // the window band (observatory.ts)
-  // A panel on the inside of a wall: [centre along, half length] at height band [y0, y1].
-  const panels: { pos: [number, number, number], rot: number, w: number, hgt: number }[] = []
-  const wall = (side: 'n' | 's' | 'e' | 'w', y0: number, y1: number, from = -1, to = 1) => {
-    const along = side === 'n' || side === 's' ? h[0] : h[2]
-    const a0 = from * along, a1 = to * along
-    const mid = (a0 + a1) / 2, len = a1 - a0, y = floor + (y0 + y1) / 2
-    if (side === 'n') panels.push({ pos: [c[0] + mid, y, c[2] - h[2] + e], rot: 0, w: len, hgt: y1 - y0 })
-    if (side === 's') panels.push({ pos: [c[0] + mid, y, c[2] + h[2] - e], rot: Math.PI, w: len, hgt: y1 - y0 })
-    if (side === 'w') panels.push({ pos: [c[0] - h[0] + e, y, c[2] + mid], rot: Math.PI / 2, w: len, hgt: y1 - y0 })
-    if (side === 'e') panels.push({ pos: [c[0] + h[0] - e, y, c[2] + mid], rot: -Math.PI / 2, w: len, hgt: y1 - y0 })
-  }
-  wall('n', 0, H)
-  for (const side of ['e', 'w'] as const) { wall(side, 0, bottom); wall(side, top, H) }
-  // Front: either side of the door (2.2 m half width), and above it.
-  const d = 2.2 / h[0]
-  for (const [f0, f1] of [[-1, -d], [d, 1]]) { wall('s', 0, bottom, f0, f1); wall('s', top, H, f0, f1) }
-  wall('s', 4.6, H, -d, d)
+/** A curved wall, floor or stair, its faces dressed by what they face: outdoors, the control room, or the dome. */
+function Curved({ ring, observing }: { ring: Ring, observing: number }) {
+  // Floors run a little way into the wall, so no light shows between them.
+  const geometry = useMemo(() => ringGeometry(ring.part === 'floor' && ring.r1 === OBSERVATORY.inner ? { ...ring, r1: ring.r1 + 0.2 } : ring), [ring])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  const glass = ring.part === 'glass'
+  const material = useMemo(() => {
+    const m = PARTS[ring.part]
+    const up = ring.y0 > observing - 0.01
+    if (ring.part === 'wall') return [MAT.tower, up ? MAT.domeInside : MAT.lining, MAT.tower, MAT.lining]
+    // The slab between the rooms: the control room's ceiling below, the observing floor above.
+    if (ring.part === 'floor' && Math.abs(ring.y1 - observing) < 0.01) return [MAT.lining, MAT.lining, MAT.observingFloor, MAT.ceiling]
+    return [m, m, m, m]
+  }, [ring, observing])
+  return <mesh geometry={geometry} material={material} castShadow={!glass} receiveShadow={!glass} renderOrder={glass ? 10 : 0} />
+}
+
+/** A handrail: two bars and posts, along what is a solid barrier to walk into. */
+function Rail({ ring }: { ring: Ring }) {
+  const bars = useMemo(() => [ring.y1 - 0.06, (ring.y0 + ring.y1) / 2 - 0.02]
+    .map(y => ringGeometry({ ...ring, y0: y, y1: y + 0.06 })), [ring])
+  const posts = useMemo(() => {
+    const a0 = ring.a0 ?? 0, span = ring.a1 === undefined ? 2 * Math.PI : ring.a1 - a0
+    const out: THREE.Matrix4[] = []
+    const across = span * ring.r1 < 0.5 // a rail straight across, not along an arc
+    const n = across ? 3 : Math.max(2, Math.round((span * ring.r1) / 1.6))
+    for (let i = 0; i <= n; i++) {
+      const a = across ? a0 : a0 + (span * i) / n
+      const h = across ? ring.r0 + ((ring.r1 - ring.r0) * i) / n : (ring.r0 + ring.r1) / 2
+      const p = new THREE.Vector3(h * Math.sin(a), ring.y0, h * Math.cos(a))
+      out.push(barMatrix(p, p.clone().setY(ring.y1), 0.03))
+    }
+    return out
+  }, [ring])
   return (
     <group>
-      {panels.map((p, i) => (
-        <mesh key={i} position={p.pos} rotation={[0, p.rot, 0]} material={LINING.wall} receiveShadow>
-          <planeGeometry args={[p.w, p.hgt]} />
-        </mesh>
-      ))}
-      <mesh position={[c[0], floor + H - e, c[2]]} rotation={[Math.PI / 2, 0, 0]} material={LINING.ceiling} receiveShadow>
-        <planeGeometry args={[2 * h[0], 2 * h[2]]} />
-      </mesh>
+      {bars.map((g, i) => <mesh key={i} geometry={g} material={MAT.rail} castShadow />)}
+      <Bars matrices={posts} material={MAT.rail} />
     </group>
   )
 }
 
-/** A warm-coloured fascia round the roof and a stripe along the walls: the stylised accent. */
-function Trim({ b, floor }: { b: BuildingData, floor: number }) {
-  const roof = b.boxes.find(x => x.part === 'roof')!
-  const [cx, , cz] = roof.c
-  const [hx, , hz] = roof.h
-  const y = roof.c[1]
-  const t = 0.06
+/** The handrail up the open side of the stairs. */
+function StairRail({ steps }: { steps: Ring[] }) {
+  const bars = useMemo(() => {
+    const at = (s: Ring, up: number) => {
+      const a = (s.a0! + s.a1!) / 2, h = s.r0 + 0.06
+      return new THREE.Vector3(h * Math.sin(a), s.y1 + up, h * Math.cos(a))
+    }
+    return steps.flatMap((s, i) => [
+      ...(i % 3 === 0 || i === steps.length - 1 ? [barMatrix(at(s, 0), at(s, 1.05), 0.03)] : []),
+      ...(i ? [1.05, 0.55].map(up => barMatrix(at(steps[i - 1], up), at(s, up), 0.035)) : []),
+    ])
+  }, [steps])
+  return bars.length ? <Bars matrices={bars} material={MAT.rail} /> : null
+}
+
+/** The outside of the tower: shallow piers up the wall above a ledge, a warm band under the catwalk, the door's frame, the dome's track. */
+function Facade({ floor }: { floor: number }) {
+  const O = OBSERVATORY
+  const ribs = useMemo(() => Array.from({ length: 24 }, (_, i) => (i + 0.5) * (Math.PI / 12)).map(a =>
+    new THREE.Matrix4().compose(new THREE.Vector3((O.outer + 0.1) * Math.sin(a), floor + 8, (O.outer + 0.1) * Math.cos(a)),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a), new THREE.Vector3(0.7, 7.4, 0.35))), [floor, O])
+  const ribRef = useRef<THREE.InstancedMesh>(null)
+  useEffect(() => {
+    const m = ribRef.current
+    if (!m) return
+    ribs.forEach((x, i) => m.setMatrixAt(i, x))
+    m.instanceMatrix.needsUpdate = true
+    m.computeBoundingSphere()
+  }, [ribs])
+  const [ledge, pier, band, track] = useMemo(() => [
+    ringGeometry({ part: 'wall', r0: O.outer, r1: O.outer + 0.35, y0: floor + 3.95, y1: floor + 4.3, a0: 0.16, a1: 2 * Math.PI - 0.16 }),
+    ringGeometry({ part: 'wall', r0: O.pier, r1: O.pier + 0.03, y0: floor + 1.15, y1: floor + 1.45 }),
+    ringGeometry({ part: 'wall', r0: O.outer, r1: O.outer + 0.32, y0: floor + 11.6, y1: floor + 12.3 }),
+    ringGeometry({ part: 'wall', r0: O.inner - 0.25, r1: O.outer + 0.3, y0: floor + O.spring - 0.22, y1: floor + O.spring }),
+  ], [floor, O])
   return (
     <group>
-      {[[0, hz], [0, -hz]].map(([, z], i) => (
-        <mesh key={`z${i}`} position={[cx, y, cz + z + Math.sign(z) * t]} material={ACCENT} castShadow>
-          <boxGeometry args={[2 * hx + 2 * t, 0.62, t * 2]} />
-        </mesh>
+      <instancedMesh ref={ribRef} args={[UNIT_BOX, MAT.tower, ribs.length]} castShadow receiveShadow />
+      <mesh geometry={ledge} material={MAT.tower} castShadow receiveShadow />
+      <mesh geometry={pier} material={MAT.accent} />
+      <mesh geometry={band} material={MAT.accent} castShadow receiveShadow />
+      <mesh geometry={track} material={MAT.steel} castShadow receiveShadow />
+      {[-1, 1].map(s => (
+        <mesh key={s} position={[s * 2.4, floor + 2.4, O.outer]} material={MAT.accent} castShadow><boxGeometry args={[0.4, 4.9, 0.7]} /></mesh>
       ))}
-      {[hx, -hx].map((x, i) => (
-        <mesh key={`x${i}`} position={[cx + x + Math.sign(x) * t, y, cz]} material={ACCENT} castShadow>
-          <boxGeometry args={[t * 2, 0.62, 2 * hz]} />
-        </mesh>
-      ))}
-      {/* a stripe just under the windows, outside */}
-      {(() => {
-        const { c, h } = b.interior
-        const yy = floor + 1.2
-        return (
-          <group>
-            <mesh position={[c[0], yy, c[2] + h[2] + 0.42]} material={ACCENT}><boxGeometry args={[2 * h[0] + 0.9, 0.14, 0.04]} /></mesh>
-            <mesh position={[c[0], yy, c[2] - h[2] - 0.42]} material={ACCENT}><boxGeometry args={[2 * h[0] + 0.9, 0.14, 0.04]} /></mesh>
-            <mesh position={[c[0] + h[0] + 0.42, yy, c[2]]} material={ACCENT}><boxGeometry args={[0.04, 0.14, 2 * h[2] + 0.9]} /></mesh>
-            <mesh position={[c[0] - h[0] - 0.42, yy, c[2]]} material={ACCENT}><boxGeometry args={[0.04, 0.14, 2 * h[2] + 0.9]} /></mesh>
-          </group>
-        )
-      })()}
+      <mesh position={[0, floor + 4.85, O.outer]} material={MAT.accent} castShadow><boxGeometry args={[5.2, 0.45, 0.9]} /></mesh>
     </group>
   )
 }
@@ -217,8 +213,8 @@ const CONSOLE_SCREENS: ScreenKind[][] = [
   ['telescope', 'objectives'], ['image', 'focus'], ['objectives', 'products'], ['focus', 'telescope'], ['products', 'image'],
 ]
 
-function FixtureView({ fixture: f, powered, screens, floor, onFace }: {
-  fixture: Fixture, powered: boolean, screens: Record<string, Screen>, floor: number,
+function FixtureView({ fixture: f, powered, screens, floor, calling, lit, onFace }: {
+  fixture: Fixture, powered: boolean, screens: Record<string, Screen>, floor: number, calling: boolean, lit: () => boolean,
   onFace: (k: 0 | 1, face: THREE.Object3D | null) => void,
 }) {
   if (f.kind === 'console') {
@@ -246,6 +242,8 @@ function FixtureView({ fixture: f, powered, screens, floor, onFace }: {
   }
   if (f.kind === 'breaker') return <Breaker f={f} powered={powered} />
   if (f.kind === 'lamp') return <CeilingLamp f={f} powered={powered} />
+  if (f.kind === 'floodlight') return <Floodlight f={f} lit={lit} />
+  if (f.kind === 'antenna') return <Antenna f={f} calling={calling} />
   return null
 }
 
@@ -295,6 +293,21 @@ function Breaker({ f, powered }: { f: Fixture, powered: boolean }) {
   )
 }
 
+/** A lamp's light: a spotlight at p shining at `aim` (local), `candela` strong while `on()`. */
+function Spot({ p, aim, candela, on, angle, reach }: {
+  p: Vec3, aim: Vec3, candela: number, on: () => boolean, angle: number, reach: number,
+}) {
+  const light = useRef<THREE.SpotLight>(null)
+  const target = useMemo(() => new THREE.Object3D(), [])
+  useFrame(() => { if (light.current) light.current.intensity = on() ? candela * luxToIntensity() : 0 })
+  return (
+    <group>
+      <primitive object={target} position={aim} />
+      <spotLight ref={light} position={p} target={target} angle={angle} penumbra={0.8} decay={2} distance={reach} color="#ffe7c8" intensity={0} />
+    </group>
+  )
+}
+
 /**
  * A ceiling lamp: a glowing panel and a spotlight pointed at the floor,
  * about 12,000 cd so the floor 6 m below gets about 300 lux (E = I / d²).
@@ -302,38 +315,63 @@ function Breaker({ f, powered }: { f: Fixture, powered: boolean }) {
  * lights makes three.js recompile every material.
  */
 function CeilingLamp({ f, powered }: { f: Fixture, powered: boolean }) {
-  const light = useRef<THREE.SpotLight>(null)
   const panel = useRef<THREE.MeshBasicMaterial>(null)
-  const target = useMemo(() => new THREE.Object3D(), [])
+  useFrame(() => { panel.current?.color.setRGB(1, 0.93, 0.82).multiplyScalar(powered ? nitsToRadiance(2000) : 0.01) })
+  return (
+    <group>
+      <mesh rotation={[Math.PI / 2, 0, 0]} position={[f.p[0], f.p[1] - 0.02, f.p[2]]}>
+        <planeGeometry args={[2.4, 0.7]} />
+        <meshBasicMaterial ref={panel} side={THREE.DoubleSide} />
+      </mesh>
+      <Spot p={f.p} aim={[f.p[0], f.p[1] - 6, f.p[2]]} candela={12000} on={() => powered} angle={1.05} reach={14} />
+    </group>
+  )
+}
+
+/** A work light under the dome: 9,000 cd at the telescope, some 13 m off (about 50 lux). */
+function Floodlight({ f, lit }: { f: Fixture, lit: () => boolean }) {
+  const glass = useRef<THREE.MeshBasicMaterial>(null)
+  useFrame(() => { glass.current?.color.setRGB(1, 0.85, 0.62).multiplyScalar(lit() ? nitsToRadiance(6000) : 0.01) })
+  return (
+    <group>
+      <group position={f.p} rotation={[0, yawOf(f), 0]}>
+        <mesh position={[0, 0, -0.15]} material={MAT.steel}><boxGeometry args={[0.9, 0.5, 0.3]} /></mesh>
+        <mesh position={[0, 0, 0.02]}><planeGeometry args={[0.8, 0.4]} /><meshBasicMaterial ref={glass} /></mesh>
+      </group>
+      {/* It reaches to the far side of the dome and no further, so it does not light the ground outside. */}
+      <Spot p={f.p} aim={[f.p[0] + 13 * f.facing[0], f.p[1] + 0.5, f.p[2] + 13 * f.facing[2]]} candela={9000} on={lit} angle={0.75} reach={31} />
+    </group>
+  )
+}
+
+/** The beacon's whip antenna on the catwalk; its lamp blinks until someone claims the place. */
+function Antenna({ f, calling }: { f: Fixture, calling: boolean }) {
+  const lamp = useRef<THREE.MeshBasicMaterial>(null)
   useFrame(() => {
-    if (light.current) light.current.intensity = powered ? 12000 * luxToIntensity() : 0
-    if (panel.current) panel.current.color.setRGB(1, 0.93, 0.82).multiplyScalar(powered ? nitsToRadiance(2000) : 0.01)
+    // One flash a second, a fifth of a second long, in world time.
+    lamp.current?.color.setRGB(calling && game.renderTime % 1 < 0.2 ? 30 : 0.15, 0.05, 0.03)
   })
   return (
     <group position={f.p}>
-      <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
-        <planeGeometry args={[1.6, 0.6]} />
-        <meshBasicMaterial ref={panel} side={THREE.DoubleSide} />
-      </mesh>
-      <primitive object={target} position={[0, -6, 0]} />
-      <spotLight ref={light} target={target} angle={0.6} penumbra={0.7} decay={2} distance={0} color="#ffe7c8" intensity={0} />
+      <mesh position={[0, 0.2, 0]} material={MAT.steel}><boxGeometry args={[0.5, 0.4, 0.4]} /></mesh>
+      <mesh position={[0, 1.8, 0]} material={MAT.steel} castShadow><cylinderGeometry args={[0.02, 0.035, 3.2, 6]} /></mesh>
+      <mesh position={[0, 3.45, 0]}><sphereGeometry args={[0.09, 10, 8]} /><meshBasicMaterial ref={lamp} toneMapped={false} /></mesh>
     </group>
   )
 }
 
 /** A lamp over the door, about 60 cd, so the way in shows at night. */
-function DoorLamp({ b, floor, powered }: { b: BuildingData, floor: number, powered: boolean }) {
+function DoorLamp({ floor, powered }: { floor: number, powered: boolean }) {
   const light = useRef<THREE.PointLight>(null)
   const glow = useRef<THREE.MeshBasicMaterial>(null)
-  const { c, h } = b.interior
   useFrame(() => {
     if (light.current) light.current.intensity = powered ? 60 * luxToIntensity() : 0
-    if (glow.current) glow.current.color.setRGB(1, 0.8, 0.55).multiplyScalar(powered ? nitsToRadiance(3000) : 0.01)
+    glow.current?.color.setRGB(1, 0.8, 0.55).multiplyScalar(powered ? nitsToRadiance(3000) : 0.01)
   })
   return (
-    <group position={[c[0], floor + 5.0, c[2] + h[2] + 0.9]}>
-      <mesh><boxGeometry args={[1.2, 0.12, 0.3]} /><meshBasicMaterial ref={glow} /></mesh>
-      <pointLight ref={light} position={[0, -0.3, 0.3]} decay={2} distance={0} color="#ffd6a0" intensity={0} />
+    <group position={[0, floor + 5.25, OBSERVATORY.outer + 0.35]}>
+      <mesh><boxGeometry args={[1.6, 0.14, 0.3]} /><meshBasicMaterial ref={glow} /></mesh>
+      <pointLight ref={light} position={[0, -0.3, 0.5]} decay={2} distance={0} color="#ffd6a0" intensity={0} />
     </group>
   )
 }

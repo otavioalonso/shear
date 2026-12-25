@@ -123,7 +123,9 @@ export default function Overlay() {
       {!ui.seat && !ui.menu && <Objectives />}
       {exposing && (
         <div className="panel status">
-          Exposing {exposing.request.frame}: {((exposing.endTick - world!.tick) * SIM_DT).toFixed(1)} s left
+          {world!.tick < exposing.startTick
+            ? `Turning the telescope and dome to the target: ${((exposing.startTick - world!.tick) * SIM_DT).toFixed(0)} s`
+            : `Exposing ${exposing.request.frame}: ${((exposing.endTick - world!.tick) * SIM_DT).toFixed(1)} s left`}
         </div>
       )}
       {readoutStatus() && <div className="panel status">{readoutStatus()}</div>}

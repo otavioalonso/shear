@@ -21,3 +21,5 @@ export const luxToIntensity = () => SUN_INTENSITY / game.sunLux
 export const nitsToRadiance = (nits: number) => nits * luxToIntensity()
 /** Illuminance a lit room is designed for, lux (offices and control rooms: 300–500). */
 export const INTERIOR_LUX = 300
+/** Under the dome, with the work lights on: enough to walk and work by, lux. */
+export const DOME_LUX = 40

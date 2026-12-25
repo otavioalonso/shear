@@ -5,7 +5,8 @@ import { BEACON, DERELICT_ID, beaconSignal, knifeEdgeLoss } from './derelict'
 import { HOME, newHomeWorld } from './home'
 import { withOptics, defocusSigma } from './optics/condition'
 import { ARCSEC } from './astro/constants'
-import { applyCommand, NOBODY, REACH, structurePosition, worldTime, type WorldState } from './world'
+import { OBSERVATORY, toFixed } from './observatory'
+import { applyCommand, NOBODY, worldTime, type WorldState } from './world'
 import { load, store } from './vec'
 
 /** A perfectly smooth sphere the size of the home world. */
@@ -44,12 +45,16 @@ describe('the abandoned telescope', () => {
     const w: WorldState = structuredClone(world)
     const claim = (player: string) => applyCommand(w, { type: 'claim', player, structureId: DERELICT_ID })
     expect(claim('me')).toEqual({ ok: false, error: 'too far away' })
-    // Walk over (teleport next to it).
-    const site = toInertial(HOME, worldTime(w), load(w.structures[DERELICT_ID].site))
-    store(site.clone().addScaledVector(site.clone().normalize(), 1).add(new Vector3(3, 0, 0)), w.players.me.pos)
+    // Walk over (teleport): to the door, which is enough to claim the place, then up to the telescope.
+    const b = w.structures[DERELICT_ID].building!
+    const go = (x: number, y: number, z: number) =>
+      store(toInertial(HOME, worldTime(w), toFixed(b, [x, b.rooms[0].y0 + y, z])), w.players.me.pos)
+    go(0, 1, 18)
     expect(claim('me').ok).toBe(true)
     expect(claim('me')).toEqual({ ok: false, error: 'already claimed' })
-    expect(structurePosition(w, w.structures[DERELICT_ID]).distanceTo(load(w.players.me.pos))).toBeLessThan(REACH)
+    expect(applyCommand(w, { type: 'clean', player: 'me', structureId: DERELICT_ID })).toEqual({ ok: false, error: 'too far away' })
+    go(6, OBSERVATORY.observing + 1, 0)
+    b.powered = true
 
     expect(applyCommand(w, { type: 'focus', player: 'me', structureId: DERELICT_ID, position: 99 }).ok).toBe(false)
     expect(applyCommand(w, { type: 'focus', player: 'me', structureId: DERELICT_ID, position: 12.5 }).ok).toBe(true)
@@ -104,9 +109,10 @@ describe('the beacon', () => {
   })
 
   it('fades behind the curve of the world', () => {
-    // 10 km apart, 2 m up: the ground bulges d²/8R ≈ 11 m between them, a
-    // quarter of the first Fresnel zone's 43 m radius there: v ≈ 0.31, J ≈ 8.7 dB.
-    expect(beaconSignal(smooth, at(0, 0), at(10000, 2)).terrainLoss).toBeCloseTo(8.7, 0)
+    // 10 km apart, the beacon 14 m up and you 2 m: the ground bulges d²/8R ≈ 11 m
+    // between them, 3.4 m above the line of sight midway, where the first Fresnel
+    // zone's radius is 43 m: v ≈ 0.11, J ≈ 7.0 dB; a little more nearer you, where the line is lower.
+    expect(beaconSignal(smooth, at(0, 0), at(10000, 2)).terrainLoss).toBeCloseTo(7.3, 0)
     // 40 km: a 180 m bulge, v ≈ 3, J ≈ 22 dB.
     expect(beaconSignal(smooth, at(0, 0), at(40000, 2)).terrainLoss).toBeGreaterThan(20)
   })

@@ -234,16 +234,16 @@ the work grows:
 1. **The field laptop (B).** What you carry: it works anywhere, even
    outdoors at the telescope, and is where First Light's first stages run.
    It is the "NERSC is down, use your laptop" fallback for the whole game.
-2. **The control room** of the old observatory (done). A building you walk
-   into: restore its power at the breaker and sit at a console (E). The
+2. **The control room** of the old observatory (done), on the ground floor
+   under a 4-metre telescope in its dome, after the Mayall and the Blanco: restore its power at the breaker and sit at a console (E). The
    analysis is then on its two monitors, in the room: your data and the
    product you pick on the left, the stage you run (inputs, parameters,
    diagnostics, plots) on the right; turn between them with ←/→ or a click.
    The other consoles' monitors show your telescope, your objectives, your
    focus curve and your products; the wall screen the image you are
    looking at. From a
-   powered control room you also run the telescope (observe, focus)
-   without walking out to it, as real observatories do.
+   powered control room you also run the telescope (observe, focus): it and
+   the dome turn to each target before the exposure, as real ones do.
 3. **The data centre** (next): racks you power and cool, which is where
    the heavy stages run (image simulations, covariances from mocks,
    sampling); compute is a built, physical thing (section 5).
@@ -627,11 +627,12 @@ What exists:
    sunlit ground in view), the Sun as the only light, day and night from the
    home world's 9.5-hour rotation; a new player wakes in the morning.
 2. An abandoned telescope to find by its distress beacon (signal strength
-   and bearing on the HUD), with its control building beside it: claim the
-   telescope (F), throw the building's breaker (E) to light the control room
-   and its screens, clean the dusty lens (C)
-   and find focus by hand (frames at several focuser settings, a focus
-   curve on the workbench). On it, a wide-field camera (25 mm f/2, 1024²
+   and bearing on the HUD): a 4-metre telescope in its dome, long dark.
+   Claim it (F), throw the breaker (E) to light the control room and its
+   screens, climb to the observing floor to clean the finder camera's dusty
+   lens (C), and find focus by hand (frames at several focuser settings, a
+   focus curve on the workbench). The great mirror is past use for now;
+   what works is the finder on its tube, a wide-field camera (25 mm f/2, 1024²
    CCD, 7° field) observing through validated commands (O): bias, flat,
    dark and science frames, with a horizon limit and a 30° Sun-avoidance
    limit.

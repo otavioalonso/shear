@@ -166,9 +166,7 @@ playable end to end. Everything below builds on it.
   and swapped region by region so the ground never has holes
   (`displaySet`). Art direction in `src/scene/style.ts` (presentation only).
   A new player wakes in the morning (`morningSite`).
-- **Next:** a Sputnik-Planitia-like nitrogen basin as a landmark; chunk
-  building in a worker (about 2 ms a chunk on the main thread now, and a
-  jump across the world rebuilds about 1,000 chunks); far mountains' shading
+- **Next:** a Sputnik-Planitia-like nitrogen basin as a landmark; far mountains' shading
   (they are lit like the ground near you, with no haze between); boulders as real collision objects (the physics must know them);
   the remaining shadow acne on crater rims in grazing light; the opposition
   surge; structure models; the Milky Way from star counts; a faint outline of
@@ -187,9 +185,11 @@ playable end to end. Everything below builds on it.
   A title screen, a pause menu (Esc) with graphics settings
   (`src/scene/settings.ts`), bundled fonts, a crosshair, UI motion. Every
   exaggeration is a named factor in `src/scene/style.ts`.
-- **Next:** chunk building in a worker (a jump across the world takes
-  seconds to refine); auto-exposure from the scene's own brightness; a
-  dome over the telescope; sound.
+- **Done (terrain in workers):** chunks are built by a pool of workers
+  (`src/scene/chunkPool.ts`, `terrain.worker.ts`), nearest first, and only
+  handed to the GPU by the main thread, which builds them itself where there
+  are no workers.
+- **Next:** auto-exposure from the scene's own brightness; sound.
 
 ### W4. Interface
 - **Owns:** `src/ui/`.
@@ -201,26 +201,30 @@ playable end to end. Everything below builds on it.
   diagnostic; plots that read like a scientist's notebook; accessibility.
   The image view's ~100 ms redraw (I3's report) belongs here too.
 
-### W6. Buildings and the control room
-- **Done:** buildings as plain data in the world (`src/sim/observatory.ts`):
-  a local frame and solid boxes that players collide with (sphere against
-  box in `player.ts`, floors to stand on, walls, steps), fixtures (breaker,
-  consoles, wall screen, lamps), power (the `power` command). The derelict's
-  control room: a 24 × 14 m room on a foundation, windows, steps to the
-  door, five consoles, racks, a wall screen (`src/scene/Building.tsx`), its
-  monitors drawn from your products and the world (`src/scene/screens.ts`).
-  Light in physical units relative to the Sun at your distance
-  (`src/scene/light.ts`): lamps at about 300 lux, bounce light at the
-  EN 12464-1 ratios, monitors at 80 cd/m²; the eye adapts indoors.
-- **Done (consoles):** sitting at a console (E) puts the workbench on its
-  monitors: interactive HTML panels warped each frame onto the monitors'
-  projected corners (a projective map, `src/scene/seat.ts`, tested), the
-  camera seated in front of the one you face.
-- **Next:** the data centre (racks that need power and cooling, where heavy
-  stages run); more screens per console (the image on one, its catalog on
-  another); a dome over the telescope; doors that open; lamp light kept
-  inside walls (lights without shadows reach the ground beyond the walls a
-  little); more than one building plan, from content files.
+### W6. The observatory
+- **Done:** a 4-metre-class observatory after the Mayall and the Blanco, as
+  plain data in the world (`src/sim/observatory.ts`): a round tower on a
+  foundation, the control room on the ground floor round the telescope's own
+  pier, stairs to the observing floor, a catwalk, a dome with an open slit.
+  Everything you can walk into is solid (`src/sim/solids.ts`: boxes, arcs of
+  wall and floor, a dome with its slit; checked against brute-force
+  geometry), and you can fly in through the slit. On stairs you keep your
+  feet in spite of the low gravity (`keepFooting` in `player.ts`).
+- **Done (pointing):** the mount's polar axis is on this world's pole. For a
+  science frame the telescope and dome first turn to the target at 2° a
+  second (`Job.slew`; the exposure starts when they are there), then follow
+  it: `src/sim/mount.ts`, a pure function of the exposures and the time.
+- **Done (view):** `src/scene/Building.tsx`, `Dome.tsx`, `BigTelescope.tsx`
+  (horseshoe mount, Serrurier truss, f/2.7 mirror, prime-focus cage),
+  physical light levels, work lights under the dome that go out for each
+  exposure. Consoles with the workbench on their monitors (`seat.ts`).
+- **Note:** what takes the pictures is still the finder camera on the tube
+  (`starter-camera`). Saves from before (schema 2) get the new building on
+  the same site.
+- **Next:** bring the 4-metre mirror back (realuminise it, a prime-focus
+  camera): needs a deeper sky than the V = 15 there is now, and galaxies
+  (S2). Closing the dome; a lift; the data centre (racks that need power and
+  cooling, where heavy stages run); more building plans, from content files.
 
 ### A0. Hands-on calibration
 - **Goal:** make the analysis hands-on without losing rigour. Automation is

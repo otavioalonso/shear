@@ -100,7 +100,7 @@ export default function MilkyWay({ body }: { body: Body }) {
     const up = game.renderPos.clone().normalize()
     const sunAlt = Math.asin(Math.max(-1, Math.min(1, game.sunDir.dot(up)))) / DEG
     const dark = game.view.mode === 'map' ? 1 : 1 - THREE.MathUtils.smoothstep(sunAlt, -12, -2)
-    const indoorsLit = game.indoors?.powered ? 0 : 1
+    const indoorsLit = game.indoors?.lux ? 0 : 1
     seen.current += (dark * indoorsLit - seen.current) * Math.min(1, delta * 0.5)
     // Perceived units: take the eye's exposure back out (as the stars do).
     // Less dark-adapted (bright windows near you) sees less of it: by the square root of the

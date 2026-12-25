@@ -5,12 +5,13 @@ import * as THREE from 'three'
 
 import { toBodyFixed, type Body } from '../sim/body'
 import { sunDirection } from '../sim/astro/sun'
-import { isInside } from '../sim/observatory'
+import { roomAt } from '../sim/observatory'
+import { domeLit } from './buildingMaterials'
 import { buildingsOn } from '../sim/world'
 import { DEG } from '../sim/astro/constants'
 import { game, toast, ui } from './game'
 import { STYLE } from './style'
-import { INTERIOR_LUX, SUN_INTENSITY, SUN_LUX_1AU, luxToIntensity } from './light'
+import { DOME_LUX, INTERIOR_LUX, SUN_INTENSITY, SUN_LUX_1AU, luxToIntensity } from './light'
 
 const DISTANCE = 80000
 
@@ -62,8 +63,12 @@ export default function Sun({ body }: { body: Body }) {
     game.sunLux = SUN_LUX_1AU / sun.distanceAU ** 2
     // Indoors? (The player's centre inside a building's room.)
     const here = toBodyFixed(body, game.renderTime, game.renderPos)
-    const room = buildingsOn(game.runner.world, body.id).find(b => isInside(b, here))
-    game.indoors = room ? { powered: room.powered } : null
+    const world = game.runner.world
+    game.indoors = null
+    for (const s of Object.values(world.structures)) {
+      const room = s.building && s.bodyId === body.id ? roomAt(s.building, here) : null
+      if (room) game.indoors = { room, lux: room === 'control' ? (s.building!.powered ? INTERIOR_LUX : 0) : domeLit(world, s.id) ? DOME_LUX : 0 }
+    }
     if (light.current) {
       // The shadow map covers a box around the player, looking down the Sun's rays.
       light.current.position.copy(game.renderPos).addScaledVector(sun.direction, 600)
@@ -84,7 +89,7 @@ export default function Sun({ body }: { body: Body }) {
     const nearLit = game.runner ? buildingsOn(game.runner.world, body.id).some(b => b.powered
       && toBodyFixed(body, game.renderTime, game.renderPos).distanceTo(new THREE.Vector3(...b.origin)) < 120) : false
     const target = game.view.mode !== 'surface' ? 1
-      : game.indoors ? (game.indoors.powered ? game.sunLux / INTERIOR_LUX : Math.max(4, outdoors))
+      : game.indoors ? (game.indoors.lux ? game.sunLux / game.indoors.lux : Math.max(4, outdoors))
         : nearLit ? Math.min(outdoors, 2.5) : outdoors
     exposure.current += (target - exposure.current) * Math.min(1, delta * 0.8)
     gl.toneMappingExposure = exposure.current

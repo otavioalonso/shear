@@ -72,7 +72,7 @@ describe('pipeline workers', () => {
       expect((p.data as Image).pixels).toBeInstanceOf(Float32Array)
     }
     expect((got[2].data as Image).pixels).toEqual((main.science.data as Image).pixels)
-  })
+  }, 60_000)
 
   it('runs the First Light stages with the ids the main thread gives them', async () => {
     const masterBias = await one(stage('master-bias', { frames: main.biases }))

@@ -5,10 +5,11 @@ import { radecToVector } from './astro/frames'
 import { sunDirection } from './astro/sun'
 import { DAY, DEG } from './astro/constants'
 import {
-  SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
+  PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
 import type { OpticsState } from './optics/condition'
-import { FIXTURE_REACH, isInside, toFixed, type Building } from './observatory'
+import { planSlew, pointingAt, type Pointing, type Slew } from './mount'
+import { FIXTURE_REACH, OBSERVATORY, TELESCOPE_REACH, buildObservatory, roomAt, toFixed, type Building } from './observatory'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -86,6 +87,8 @@ export interface Job {
   endTick: number
   /** The telescope's optics when the exposure started (telescopes with a condition). */
   optics?: OpticsState
+  /** The telescope's and dome's turn to the target, just before startTick (telescopes in a dome). */
+  slew?: Slew
 }
 
 /**
@@ -113,7 +116,7 @@ export type Command =
    * to allow it at all (docs/game-design.md, 11.3).
    */
   | { type: 'wait', player: string, seconds: number }
-  /** Take over an abandoned structure; you must be standing next to it. */
+  /** Take over an abandoned structure; you must be standing next to it, or in its building. */
   | { type: 'claim', player: string, structureId: string }
   /** Clean the dust off your telescope's optics; next to it. */
   | { type: 'clean', player: string, structureId: string }
@@ -124,7 +127,7 @@ export type Command =
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 2
+export const WORLD_SCHEMA = 3
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -175,7 +178,7 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
   for (const id of Object.keys(world.players).sort()) {
     const player = world.players[id]
     stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId), t, SIM_DT, undefined,
-      buildingsOn(world, player.bodyId))
+      buildingsOn(world, player.bodyId), b => domeSlit(world, b))
   }
   world.tick++
   return results
@@ -187,17 +190,47 @@ export function buildingsOn(world: WorldState, bodyId: string): Building[] {
     .filter(s => s.bodyId === bodyId && s.building).map(s => s.building!)
 }
 
-/** Is the player inside this structure's building? */
-export function isIndoors(world: WorldState, s: Structure, playerId: string): boolean {
+/** Which room of this structure's building the player is in, if any. */
+export function roomOf(world: WorldState, s: Structure, playerId: string): 'control' | 'dome' | null {
   const p = world.players[playerId]
-  if (!p || !s.building || p.bodyId !== s.bodyId) return false
-  return isInside(s.building, toBodyFixed(bodyOf(world, s.bodyId), worldTime(world), load(p.pos)))
+  if (!p || !s.building || p.bodyId !== s.bodyId) return null
+  return roomAt(s.building, toBodyFixed(bodyOf(world, s.bodyId), worldTime(world), load(p.pos)))
+}
+export const isIndoors = (world: WorldState, s: Structure, playerId: string) => roomOf(world, s, playerId) !== null
+
+/** Where a telescope in a dome points at time t (now if absent), and its dome; null for one without a dome. */
+export function pointingOf(world: WorldState, s: Structure, t = worldTime(world)): Pointing | null {
+  if (!s.building?.dome) return null
+  const jobs = Object.values(world.jobs).filter(j => j.structureId === s.id)
+  return pointingAt(bodyOf(world, s.bodyId), s.building, jobs, t, SIM_DT)
+}
+
+function domeSlit(world: WorldState, b: Building): number {
+  const s = Object.values(world.structures).find(x => x.building === b)
+  return (s && pointingOf(world, s)?.slit) ?? 0
+}
+
+/** Can this player lay hands on the telescope: next to it, or, in an observatory, on the observing floor by its mount? */
+export function atTelescope(world: WorldState, s: Structure, playerId: string): boolean {
+  const p = world.players[playerId]
+  if (!p || p.bodyId !== s.bodyId) return false
+  const f = s.building?.fixtures.find(x => x.kind === 'telescope')
+  if (!s.building || !f) return structurePosition(world, s).distanceTo(load(p.pos)) <= REACH
+  const at = toInertial(bodyOf(world, s.bodyId), worldTime(world), toFixed(s.building, f.p))
+  return at.distanceTo(load(p.pos)) <= TELESCOPE_REACH
+}
+
+/** Is this player at the structure: by it, or anywhere in its building or at the door? */
+export function atSite(world: WorldState, s: Structure, playerId: string): boolean {
+  const p = world.players[playerId]
+  if (!p || p.bodyId !== s.bodyId) return false
+  return structurePosition(world, s).distanceTo(load(p.pos)) <= (s.building ? OBSERVATORY.outer + 8 : REACH)
 }
 
 // --- Commands ----------------------------------------------------------------
 
 const ID_RE = /^[\w:.-]{1,80}$/
-/** m: how close you must stand to work on a structure by hand. */
+/** m: how close you must stand to work on a structure by hand (one without a building). */
 export const REACH = 15
 const SUN_AVOIDANCE = 30 // deg: no telescope points closer to the Sun than this
 
@@ -234,6 +267,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       const s = world.structures[cmd.structureId]
       if (!s || s.kind !== 'telescope') return fail('no such telescope')
       if (s.owner !== cmd.player) return fail('not your telescope')
+      if (s.building && !s.building.powered) return fail('no power: throw the main breaker')
       const r = cmd.request
       const frames = ['science', 'bias', 'dark', 'flat']
       if (!frames.includes(r?.frame) || !(r.exposure >= 0 && r.exposure <= 3600)
@@ -258,11 +292,16 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       for (const j of Object.values(world.jobs)) {
         if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
       }
+      // In a dome, the telescope and dome turn to the target first; the exposure starts when they are there.
+      const slew = r.frame === 'science' && s.building?.dome
+        ? planSlew(bodyOf(world, s.bodyId), s.building, pointingOf(world, s)!.dir, r.ra, r.dec, t) : null
+      const startTick = world.tick + (slew ? Math.ceil(slew.seconds / SIM_DT) : 0)
       world.jobs[cmd.id] = {
         id: cmd.id, kind: 'observation', owner: cmd.player, structureId: s.id,
         request: { frame: r.frame, exposure: r.exposure, ra: r.ra, dec: r.dec, rotation: r.rotation },
-        startTick: world.tick,
-        endTick: world.tick + Math.max(1, Math.ceil(r.exposure / SIM_DT)),
+        startTick,
+        endTick: startTick + Math.max(1, Math.ceil(r.exposure / SIM_DT)),
+        ...(slew ? { slew } : {}),
         ...(s.condition ? {
           optics: {
             dust: s.condition.dust,
@@ -289,7 +328,8 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
     case 'focus': {
       const s = world.structures[cmd.structureId]
       if (!s) return fail('no such structure')
-      const near = structurePosition(world, s).distanceTo(load(player.pos)) <= REACH
+      // Claiming takes the whole site: standing in the building, or at its door, will do.
+      const near = cmd.type === 'claim' ? atSite(world, s, cmd.player) : atTelescope(world, s, cmd.player)
       // The focuser is motorised: its control room can drive it too, once it has power.
       const remote = cmd.type === 'focus' && !!s.building?.powered && isIndoors(world, s, cmd.player)
       if (!near && !remote) return fail('too far away')
@@ -431,6 +471,35 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
     return {
       ...w, schema: 2, universe: { ...UNIVERSE_DEFAULTS }, structures: {}, jobs: {}, progress: {}, knowledge: {},
     }
+  },
+  // 2 → 3: the flat control building beside a telescope becomes an
+  // observatory with a dome round it (observatory.ts). It is built anew at
+  // the same site, its door on the same side, its power as it was; anyone
+  // standing where its walls now are is put outside, in front of the door.
+  2: (w) => {
+    const t = (w.tick as number) * SIM_DT
+    const bodies = w.bodies as Record<string, BodyParams>
+    const players = Object.values(w.players as Record<string, PlayerState>)
+    for (const s of Object.values(w.structures as Record<string, Structure>)) {
+      const old = s.building as { z: Vec3, powered: boolean, rooms?: unknown } | undefined
+      if (!old || old.rooms) continue
+      const body = getBody(bodies[s.bodyId])
+      const site = load(s.site)
+      s.building = buildObservatory(body, site, site.clone().addScaledVector(load(old.z), 1000))
+      s.building.powered = old.powered
+      const clear = OBSERVATORY.outer + 10
+      for (const p of players) {
+        if (p.bodyId !== s.bodyId) continue
+        const at = toBodyFixed(body, t, load(p.pos))
+        if (at.distanceTo(site) > clear + 10) continue
+        const out = toFixed(s.building, [0, 0, clear])
+        const pos = toInertial(body, t, body.terrain.surfacePoint(out.x, out.y, out.z).addScaledVector(out.normalize(), PLAYER_PARAMS.radius))
+        store(pos, p.pos)
+        store(corotatingVelocity(body, pos), p.vel)
+        p.grounded = true
+      }
+    }
+    return { ...w, schema: 3 }
   },
 }
 

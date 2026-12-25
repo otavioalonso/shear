@@ -30,23 +30,25 @@ export const campaign: Campaign = {
       description:
         'Your receiver picks up a distress beacon at 406 MHz: something on this world is still calling. '
         + 'Follow the signal and claim what you find.',
-      hint: 'Walk where the signal is strongest. Next to it, press F.',
+      hint: 'Walk where the signal is strongest. At the door, press F.',
       done: ctx => telescopes(ctx).length > 0,
     },
     {
       id: 'power',
       title: 'Restore power',
       description:
-        'Beside the telescope stands its control building, dark and cold. Find the breaker panel inside the door '
-        + 'and bring the control room back to life.',
+        'A four-metre telescope, its dome open to the sky and everything dark. Find the breaker panel inside the door '
+        + 'and bring the observatory back to life.',
       hint: 'Inside, by the door: stand at the breaker panel and press E.',
       done: ctx => telescopes(ctx).some(s => !s.building || s.building.powered),
     },
     {
       id: 'clean',
       title: 'Clean the lens',
-      description: 'Years of dust and frost cover the lens and steal its light. Clean it.',
-      hint: 'Stand next to the telescope and press C.',
+      description:
+        'The great mirror is past use for now, but the finder camera on the side of the tube still works. '
+        + 'Years of dust and frost cover its lens. Clean it.',
+      hint: 'Take the stairs up to the observing floor. By the telescope, press C.',
       done: ctx => telescopes(ctx).some(s => !s.condition || s.condition.dust === 0),
     },
     {

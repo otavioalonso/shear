@@ -2,6 +2,7 @@ import { Vector3 } from 'three'
 import { corotatingVelocity, ground, gravityAccel, toBodyFixed, toInertial, type Body } from './body'
 import { propagate } from './kepler'
 import { toFixed, toLocal, type Building } from './observatory'
+import { eachContact } from './solids'
 import { load, store, isFiniteVec3, type Vec3 } from './vec'
 
 /** Fixed simulation step. Clients interpolate between steps for display. */
@@ -132,7 +133,7 @@ const _vRel = new Vector3()
  */
 export function stepPlayer(
   state: PlayerState, input: PlayerInput, body: Body, t: number, dt = SIM_DT, params = PLAYER_PARAMS,
-  buildings: readonly Building[] = [],
+  buildings: readonly Building[] = [], slitOf: SlitOf = noSlit,
 ): void {
   const pos = load(state.pos, _pos)
   const vel = load(state.vel, _vel)
@@ -170,7 +171,7 @@ export function stepPlayer(
     // Coasting (no thrust): follow the exact Kepler orbit, so long flights
     // do not drift from the predicted path.
     propagate(pos, vel, body.mu, dt)
-    resolveContact(state, pos, vel, body, t + dt, false, false, params, buildings)
+    resolveContact(state, pos, vel, body, t + dt, false, false, params, buildings, slitOf)
     return
   }
 
@@ -190,7 +191,7 @@ export function stepPlayer(
     // ground) towards the walking target, limited by groundAccel. This also
     // cancels the slope component of gravity.
     // On a floor, walk along the floor; else along the terrain.
-    if (!buildingSupport(pos, body, t, buildings, params.radius + params.contactTolerance, _n)) ground.normalAt(body, t, pos, _n)
+    if (!buildingSupport(pos, body, t, buildings, slitOf, params.radius + params.contactTolerance, _n)) ground.normalAt(body, t, pos, _n)
     corotatingVelocity(body, pos, _u)
     _vRel.copy(vel).sub(_u)
     _vT.copy(_vRel).addScaledVector(_n, -_vRel.dot(_n))
@@ -206,12 +207,12 @@ export function stepPlayer(
   }
 
   pos.addScaledVector(vel, dt)
-  resolveContact(state, pos, vel, body, t + dt, jetting, wasGrounded, params, buildings)
+  resolveContact(state, pos, vel, body, t + dt, jetting, wasGrounded, params, buildings, slitOf)
 }
 
 function resolveContact(
   state: PlayerState, pos: Vector3, vel: Vector3, body: Body, t: number,
-  jetting: boolean, wasGrounded: boolean, params: PlayerParams, buildings: readonly Building[] = [],
+  jetting: boolean, wasGrounded: boolean, params: PlayerParams, buildings: readonly Building[], slitOf: SlitOf,
 ): void {
   const r = pos.length()
   const contactR = ground.radiusAt(body, t, pos) + params.radius
@@ -239,9 +240,11 @@ function resolveContact(
   }
 
   // Buildings: floors to stand on, walls to stop you.
-  if (collideBuildings(pos, vel, body, t, buildings, params.radius)) state.grounded = !jetting
-  else if (wasGrounded && buildingSupport(pos, body, t, buildings, params.radius + params.contactTolerance)) {
+  if (collideBuildings(pos, vel, body, t, buildings, slitOf, params.radius)) state.grounded = !jetting
+  else if (wasGrounded && buildingSupport(pos, body, t, buildings, slitOf, params.radius + params.contactTolerance)) {
     state.grounded = !jetting
+  } else if (wasGrounded && !state.grounded && keepFooting(pos, vel, body, t, buildings, slitOf, params.radius)) {
+    state.grounded = true
   }
 
   store(pos, state.pos)
@@ -255,34 +258,17 @@ const BUILDING_RANGE = 80
 /** A contact whose normal is this close to the building's up counts as standing on it (about 45°). */
 const SUPPORT_COS = 0.7
 
+/** The azimuth a building's dome slit faces now (asked for only when someone is at the dome). */
+export type SlitOf = (b: Building) => number
+const noSlit: SlitOf = () => 0
+
+/** How far down a foot finds the next tread, m: walking off anything higher, you fall. */
+const TREAD = 0.45
+
 const _fixed = new Vector3()
 const _local = new Vector3()
 const _nl = new Vector3()
 const _nI = new Vector3()
-
-/**
- * Overlap of a sphere (centre `p`, local frame) with a box: the outward
- * normal (local) and depth, or null. A centre inside the box is pushed out
- * through the nearest face.
- */
-function sphereBox(p: Vector3, c: readonly number[], h: readonly number[], r: number, n: Vector3): number | null {
-  const dx = p.x - c[0], dy = p.y - c[1], dz = p.z - c[2]
-  const ox = dx - Math.max(-h[0], Math.min(h[0], dx))
-  const oy = dy - Math.max(-h[1], Math.min(h[1], dy))
-  const oz = dz - Math.max(-h[2], Math.min(h[2], dz))
-  const d2 = ox * ox + oy * oy + oz * oz
-  if (d2 >= r * r) return null
-  if (d2 > 1e-12) {
-    const d = Math.sqrt(d2)
-    n.set(ox / d, oy / d, oz / d)
-    return r - d
-  }
-  const px = h[0] - Math.abs(dx), py = h[1] - Math.abs(dy), pz = h[2] - Math.abs(dz)
-  if (py <= px && py <= pz) { n.set(0, Math.sign(dy) || 1, 0); return py + r }
-  if (px <= pz) { n.set(Math.sign(dx) || 1, 0, 0); return px + r }
-  n.set(0, 0, Math.sign(dz) || 1)
-  return pz + r
-}
 
 /**
  * Push a sphere (inertial position and velocity) out of every building box
@@ -290,7 +276,7 @@ function sphereBox(p: Vector3, c: readonly number[], h: readonly number[], r: nu
  * ground) that runs into each. Returns whether one of them holds it up.
  */
 function collideBuildings(
-  pos: Vector3, vel: Vector3, body: Body, t: number, buildings: readonly Building[], r: number,
+  pos: Vector3, vel: Vector3, body: Body, t: number, buildings: readonly Building[], slitOf: SlitOf, r: number,
 ): boolean {
   let supported = false
   for (const b of buildings) {
@@ -298,11 +284,9 @@ function collideBuildings(
     toLocal(b, _fixed, _local)
     if (_local.lengthSq() > BUILDING_RANGE * BUILDING_RANGE) continue
     let moved = false
-    // Twice through: a push out of one box can push into its neighbour (a corner).
+    // Twice through: a push out of one solid can push into its neighbour (a corner).
     for (let pass = 0; pass < 2; pass++) {
-      for (const box of b.boxes) {
-        const depth = sphereBox(_local, box.c, box.h, r, _nl)
-        if (depth === null) continue
+      eachContact(b, () => slitOf(b), _local, r, _nl, depth => {
         _local.addScaledVector(_nl, depth)
         moved = true
         if (_nl.y > SUPPORT_COS) supported = true
@@ -313,7 +297,7 @@ function collideBuildings(
         corotatingVelocity(body, pos, _u)
         const vn = vel.dot(_nI) - _u.dot(_nI)
         if (vn < 0) vel.addScaledVector(_nI, -vn)
-      }
+      })
     }
     if (moved) toInertial(body, t, toFixed(b, [_local.x, _local.y, _local.z], _fixed), pos)
   }
@@ -325,18 +309,45 @@ function collideBuildings(
  * desk, or step): its up direction (inertial) in `normal` if so.
  */
 function buildingSupport(
-  pos: Vector3, body: Body, t: number, buildings: readonly Building[], r: number, normal?: Vector3,
+  pos: Vector3, body: Body, t: number, buildings: readonly Building[], slitOf: SlitOf, r: number, normal?: Vector3,
 ): boolean {
   for (const b of buildings) {
     toBodyFixed(body, t, pos, _fixed)
     toLocal(b, _fixed, _local)
     if (_local.lengthSq() > BUILDING_RANGE * BUILDING_RANGE) continue
-    for (const box of b.boxes) {
-      if (sphereBox(_local, box.c, box.h, r, _nl) !== null && _nl.y > SUPPORT_COS) {
-        if (normal) toInertial(body, t, load(b.y, normal), normal)
-        return true
-      }
+    let held = false
+    eachContact(b, () => slitOf(b), _local, r, _nl, () => (held = _nl.y > SUPPORT_COS))
+    if (held) {
+      if (normal) toInertial(body, t, load(b.y, normal), normal)
+      return true
     }
   }
   return false
+}
+
+const _down = new Vector3()
+const _try = new Vector3()
+
+/**
+ * On stairs you keep your feet: with a hand on the rail, someone who steps
+ * off a tread comes down on the next one instead of sailing over it, as the
+ * low gravity would otherwise have it. If a building's floor lies within
+ * TREAD below a walking player, put them on it and drop their vertical
+ * velocity; true if so. Only in buildings: open ground has no rail.
+ */
+function keepFooting(
+  pos: Vector3, vel: Vector3, body: Body, t: number, buildings: readonly Building[], slitOf: SlitOf, r: number,
+): boolean {
+  if (!buildings.length) return false
+  _down.copy(pos).normalize()
+  if (!buildingSupport(_try.copy(pos).addScaledVector(_down, -TREAD), body, t, buildings, slitOf, r)) return false
+  let free = 0, touch = TREAD
+  for (let i = 0; i < 10; i++) {
+    const mid = (free + touch) / 2
+    if (buildingSupport(_try.copy(pos).addScaledVector(_down, -mid), body, t, buildings, slitOf, r)) touch = mid
+    else free = mid
+  }
+  pos.addScaledVector(_down, -touch)
+  vel.addScaledVector(_down, -(vel.dot(_down) - corotatingVelocity(body, pos, _u).dot(_down)))
+  return true
 }

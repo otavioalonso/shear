@@ -1,15 +1,14 @@
-import { NOBODY, REACH, bodyOf, isIndoors, structurePosition, worldTime } from '../sim/world'
+import { NOBODY, atSite, atTelescope, bodyOf, isIndoors, structurePosition, worldTime } from '../sim/world'
 import { toInertial } from '../sim/body'
 import { FIXTURE_REACH, toFixed, type Fixture } from '../sim/observatory'
 import { submit } from '../sim/runner'
 import { load } from '../sim/vec'
 import { game, toast, ui, uiChanged } from '../scene/game'
 
-const NEAR = REACH // m: how close to the telescope you must be to use it
-
 /**
- * The local player's telescope within reach, if any: next to it, or in its
- * control room with the power on (the room drives the mount and focuser).
+ * The local player's telescope within reach, if any: next to it, or anywhere
+ * in its building with the power on (the control room drives the mount, the
+ * dome and the focuser).
  */
 export function nearestTelescope() {
   const runner = game.runner
@@ -19,10 +18,11 @@ export function nearestTelescope() {
   for (const s of Object.values(runner.world.structures)) {
     if (s.owner !== game.localId || s.kind !== 'telescope') continue
     if (s.building?.powered && isIndoors(runner.world, s, game.localId)) return s.id
+    if (!atTelescope(runner.world, s, game.localId)) continue
     const d = structurePosition(runner.world, s).distanceTo(load(me.pos))
     if (!best || d < best.dist) best = { id: s.id, dist: d }
   }
-  return best && best.dist <= NEAR ? best.id : null
+  return best?.id ?? null
 }
 
 
@@ -32,20 +32,19 @@ function nearestUnclaimed() {
   const me = runner?.world.players[game.localId]
   if (!runner || !me) return null
   for (const s of Object.values(runner.world.structures)) {
-    if (s.owner !== NOBODY) continue
-    if (structurePosition(runner.world, s).distanceTo(load(me.pos)) <= NEAR) return s.id
+    if (s.owner === NOBODY && atSite(runner.world, s, game.localId)) return s.id
   }
   return null
 }
 
-/** F: claim the abandoned telescope you are standing next to. */
+/** F: claim the abandoned observatory you are at. */
 export function claimNearby() {
   const runner = game.runner
   const id = nearestUnclaimed()
   if (!runner) return
   if (!id) { toast('Nothing here to claim. Follow the beacon.', 'bad'); return }
   submit(runner, { type: 'claim', player: game.localId, structureId: id }, r => toast(r.ok
-    ? 'An old wide-field camera on a weathered mount. It is yours now; its beacon falls silent. The lens is filthy.'
+    ? 'A four-metre telescope in its dome, long dark. It is yours now; the beacon falls silent.'
     : `Cannot claim it: ${r.error}`, r.ok ? 'good' : 'bad'))
 }
 
@@ -54,10 +53,13 @@ export function cleanNearby() {
   const runner = game.runner
   const id = nearestTelescope()
   if (!runner) return
-  if (!id) { toast('Stand next to your telescope to clean it.', 'bad'); return }
+  if (!id || !atTelescope(runner.world, runner.world.structures[id], game.localId)) {
+    toast('Go up to the observing floor, by the telescope, to clean it.', 'bad')
+    return
+  }
   if (!runner.world.structures[id].condition?.dust) { toast('The lens is already clean.', 'info'); return }
   submit(runner, { type: 'clean', player: game.localId, structureId: id }, r => toast(r.ok
-    ? 'You brush the dust and frost off the lens. It is clear again.'
+    ? 'You climb to the finder camera on the side of the tube and brush the dust and frost off its lens.'
     : `Cannot clean it: ${r.error}`, r.ok ? 'good' : 'bad'))
 }
 

@@ -117,6 +117,7 @@ const _l = new THREE.Vector3()
 /** Is a body-fixed point under the foundation or steps of a building (with a margin)? */
 function onFootprint(b: Building, p: THREE.Vector3): boolean {
   toLocal(b, p, _l)
-  return b.boxes.some(x => (x.part === 'foundation' || x.part === 'step' || x.part === 'pier')
+  const h = Math.hypot(_l.x, _l.z)
+  return b.rings.some(r => r.part === 'foundation' && h < r.r1 + 0.5) || b.boxes.some(x => x.part === 'step'
     && Math.abs(_l.x - x.c[0]) < x.h[0] + 0.5 && Math.abs(_l.z - x.c[2]) < x.h[2] + 0.5)
 }

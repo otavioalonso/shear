@@ -4,7 +4,8 @@ import * as THREE from 'three'
 
 import { spinAngle, toBodyFixed, type Body } from '../sim/body'
 import { game } from './game'
-import { createRootNodes, buildChunk, displaySet, type Chunk, type QuadtreeNode } from './PlanetQuadtree'
+import { buildChunkData, chunkFromData, createRootNodes, displaySet, type Chunk, type QuadtreeNode } from './PlanetQuadtree'
+import { createChunkPool, defaultChunkWorkers, type ChunkPool, type ChunkWorkerLike } from './chunkPool'
 import { createRegolithMaterial, setRegolithOrigin } from './regolith'
 
 import './Planet.css'
@@ -16,12 +17,25 @@ const FINEST_SPACING = 1.5          // m between vertices at the deepest level
 // as seen from the camera: about 0.7°.
 const DETAIL = 2
 const LOD_UPDATE_INTERVAL = 0.25    // s between level-of-detail updates
-const BUILD_BUDGET = 8              // ms of chunk building per frame
+const BUILD_BUDGET = 8              // ms of chunk building per frame, only when workers are not available
+const TAKE_PER_FRAME = 24           // finished chunks handed to the GPU per frame (about 2 MB)
+const SWAP_INTERVAL = 0.1           // s between changes of what is drawn while the ground refines
 
 /** Levels of detail so the finest chunks have about FINEST_SPACING between vertices. */
 function lodLevels(radius: number): number {
   // A cube face spans 2 units at level 0, i.e. about πR/2 m on the sphere.
   return Math.max(3, Math.ceil(Math.log2((Math.PI * radius) / 2 / (CHUNK_RESOLUTION * FINEST_SPACING))))
+}
+
+/** Workers that build chunks, or null where there are none (then the main thread builds them). */
+function startPool(body: Body): ChunkPool | null {
+  if (typeof Worker === 'undefined') return null
+  try {
+    const spawn = () => new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' }) as unknown as ChunkWorkerLike
+    return createChunkPool(spawn, defaultChunkWorkers(), body.radius, body.params.terrain, CHUNK_RESOLUTION)
+  } catch {
+    return null
+  }
 }
 
 // One material shared by every chunk (regolith.ts). Ground contact is
@@ -39,8 +53,7 @@ const TerrainChunk = memo(function TerrainChunk({ chunk }: { chunk: Chunk }) {
  * inertial frame), so its children, such as structures, are placed in
  * body-fixed coordinates.
  *
- * Chunks are built a few at a time (BUILD_BUDGET per frame), nearest
- * first; each region of the ground switches to its new chunks only when
+ * Chunks are built in workers (chunkPool.ts), nearest first; each region of the ground switches to its new chunks only when
  * all of them are ready (displaySet), so it never shows holes.
  */
 export default function ProceduralPlanet({ body, children }: { body: Body, children?: ReactNode }) {
@@ -54,6 +67,13 @@ export default function ProceduralPlanet({ body, children }: { body: Body, child
   const target = useRef<QuadtreeNode[]>([])
   const dirty = useRef(false)
   const lastUpdate = useRef(-Infinity)
+  const lastSwap = useRef(-Infinity)
+  const pool = useRef<ChunkPool | null>(null)
+  useEffect(() => {
+    pool.current = startPool(body)
+    lastUpdate.current = -Infinity // ask the new pool for what is missing at once
+    return () => { pool.current?.dispose(); pool.current = null }
+  }, [body])
 
   const groupRef = useRef<THREE.Group>(null)
   const cameraFixed = useMemo(() => new THREE.Vector3(), [])
@@ -81,16 +101,29 @@ export default function ProceduralPlanet({ body, children }: { body: Body, child
       dirty.current = true
     }
 
-    // Build what the target set still lacks, within the frame budget.
-    const start = performance.now()
-    for (const leaf of target.current) {
-      if (performance.now() - start > BUILD_BUDGET) break
-      if (cache.current.has(leaf.key)) continue
-      cache.current.set(leaf.key, buildChunk(leaf, CHUNK_RESOLUTION, terrain))
-      dirty.current = true
+    const workers = pool.current?.ok ? pool.current : null
+    if (workers) {
+      // Finished chunks in; then, when the target has changed, what is still missing out.
+      const wanted = new Set(target.current.map(n => n.key))
+      for (const { key, data } of workers.take(TAKE_PER_FRAME)) {
+        if (!wanted.has(key) || cache.current.has(key)) continue
+        cache.current.set(key, chunkFromData(data))
+        dirty.current = true
+      }
+      if (lastUpdate.current === now) workers.want(target.current.filter(n => !cache.current.has(n.key)))
+    } else {
+      // No workers: build here, within a frame budget.
+      const start = performance.now()
+      for (const leaf of target.current) {
+        if (performance.now() - start > BUILD_BUDGET) break
+        if (cache.current.has(leaf.key)) continue
+        cache.current.set(leaf.key, chunkFromData(buildChunkData(leaf, CHUNK_RESOLUTION, terrain)))
+        dirty.current = true
+      }
     }
-    if (!dirty.current) return
+    if (!dirty.current || now - lastSwap.current < SWAP_INTERVAL) return
     dirty.current = false
+    lastSwap.current = now
 
     const next = displaySet(shownNodes.current, target.current, k => cache.current.has(k))
     const prevKeys = new Set(shownNodes.current.map(n => n.key))

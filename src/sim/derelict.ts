@@ -5,15 +5,18 @@ import { seedRandom } from './random'
 import { NOBODY, type Structure, type WorldState } from './world'
 
 /**
- * The abandoned telescope the player finds instead of being handed one: a
- * small wide-field camera on a mount, left on high ground long ago next to
- * its control building (dark: its breaker is off), the lens dusty and the
- * focuser slipped, its distress beacon still calling.
+ * The abandoned observatory the player finds instead of being handed a
+ * telescope: a 4-metre telescope in its dome (observatory.ts), left on high
+ * ground long ago with its breaker off and its slit open to the sky. Its
+ * great mirror is past use for now, its coating dulled by dust and frost;
+ * what still works is the finder, a small wide-field camera on the side of
+ * the tube, once its lens is cleaned and its slipped focuser set. Its
+ * distress beacon is still calling.
  * Where it is and what state it is in follow from the universe's seed, so
  * everyone on a server finds the same one.
  */
 export const DERELICT_ID = 'derelict'
-/** The instrument on it (src/content/instruments). */
+/** The instrument on it that still works: the finder camera (src/content/instruments). */
 export const DERELICT_INSTRUMENT = 'starter-camera'
 
 /** How far from the given spot it lies, m: a walk of a few minutes. */
@@ -67,7 +70,7 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
       bestFocus,
     },
   }
-  // Its control building, the door facing the way the player comes.
+  // The observatory round it, the door facing the way the player comes.
   structure.building = buildObservatory(body, site, up.clone().multiplyScalar(body.radius))
   world.structures[structure.id] = structure
   return structure
@@ -79,7 +82,7 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
  * A distress beacon like the COSPAS-SARSAT ones: 5 W at 406.025 MHz, still
  * running on its radioisotope source.
  */
-export const BEACON = { frequency: 406.025e6, power: 5, height: 2 } // Hz, W, m above the site
+export const BEACON = { frequency: 406.025e6, power: 5, height: 14 } // Hz, W, m above the site (on the catwalk)
 const C = 299792458 // m/s
 
 export interface BeaconSignal {

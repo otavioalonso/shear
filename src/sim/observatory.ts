@@ -3,11 +3,14 @@ import type { Body } from './body'
 import { load, type Vec3 } from './vec'
 
 /**
- * Buildings as plain data: a local frame on the body and a list of solid
- * boxes in it (walls, floors, desks), plus fixtures (points where things
- * are: the breaker panel, consoles, screens). Players collide with the
- * boxes (player.ts), the view draws them (scene/Building.tsx), and the
- * same data is in every copy of the world.
+ * Buildings as plain data: a local frame on the body and a list of solids
+ * in it (boxes, curved walls and floors, a dome), plus fixtures (points
+ * where things are: the breaker panel, consoles, screens, the telescope).
+ * Players collide with the solids (solids.ts, player.ts), the view draws
+ * them (scene/Building.tsx), and the same data is in every copy of the world.
+ *
+ * Angles in a building are azimuths about its vertical axis, from +z (the
+ * door) towards +x: the direction at azimuth a is (sin a, 0, cos a).
  */
 export interface Building {
   /** Origin of the local frame, body-fixed, m. */
@@ -16,37 +19,84 @@ export interface Building {
   x: Vec3
   y: Vec3
   z: Vec3
-  /** Solid boxes, axis-aligned in the local frame. */
   boxes: Box[]
+  rings: Ring[]
+  /** A dome that turns, with its slit (its azimuth now: mount.ts). */
+  dome?: Dome
+  /** The telescope's equatorial mount: where its axes cross, and the pole its polar axis points at (local). */
+  mount?: { pivot: Vec3, pole: Vec3 }
   fixtures: Fixture[]
-  /** The inside, for lighting and for knowing who is indoors (not solid). */
-  interior: { c: Vec3, h: Vec3 }
-  /** Lights and screens work. */
+  /** The spaces inside, round about the building's axis: for lighting, and for knowing who is where (not solid). */
+  rooms: Room[]
+  /** Lights, screens and the dome's motors work. */
   powered: boolean
 }
 
+export type Part = 'foundation' | 'floor' | 'wall' | 'glass' | 'step' | 'desk' | 'rack' | 'pier' | 'pedestal' | 'catwalk' | 'rail'
+
 export interface Box {
-  c: Vec3     // centre, local, m
-  h: Vec3     // half sizes, m
-  part: 'foundation' | 'floor' | 'wall' | 'glass' | 'roof' | 'step' | 'desk' | 'rack' | 'pier'
+  c: Vec3        // centre, local, m
+  h: Vec3        // half sizes, m
+  yaw?: number   // rad: its own z axis points at this azimuth (0 if absent)
+  part: Part
 }
+
+/** Part of an upright hollow cylinder about the building's axis: a curved wall, a round floor, a stair. */
+export interface Ring {
+  r0: number     // inner and outer radius, m
+  r1: number
+  y0: number     // bottom and top, m
+  y1: number
+  a0?: number    // from azimuth a0 to a1 > a0, rad; all the way round if absent
+  a1?: number
+  part: Part
+}
+
+/** A hemispherical shell with a slit, open from `sill` above its base to `back` beyond the zenith. */
+export interface Dome {
+  y: number      // height of its centre (the top of the wall it turns on), m
+  r0: number     // inner and outer radius, m
+  r1: number
+  slit: number   // half width of the slit, m
+  sill: number   // m
+  back: number   // m
+}
+
+export interface Room { id: 'control' | 'dome', r: number, y0: number, y1: number }
 
 export interface Fixture {
   id: string
-  kind: 'breaker' | 'console' | 'wall-screen' | 'lamp'
+  kind: 'breaker' | 'console' | 'wall-screen' | 'lamp' | 'floodlight' | 'telescope' | 'antenna'
   p: Vec3     // position, local, m
-  /** Direction it faces (local, horizontal unit vector). */
+  /** Direction it faces (local unit vector). */
   facing: Vec3
 }
 
 /** How close to a fixture a hand can reach it, m (from the player's centre, 1 m above the floor). */
 export const FIXTURE_REACH = 3
+/** How close to the foot of the telescope you must be to work on it: on the observing floor, not the room below. */
+export const TELESCOPE_REACH = 8
 
-const ROOM = { halfX: 12, halfZ: 7, height: 6.5 } // interior, m: a control room with racks and consoles
-const WALL = 0.4
+/**
+ * The observatory's proportions follow the 4-metre telescopes of the 1970s,
+ * the Mayall at Kitt Peak and the Blanco at Cerro Tololo: a white dome some
+ * 33 m across on a round tower, the telescope on its own pier down the
+ * middle, untouched by the building, so footsteps do not shake it. Theirs
+ * stand taller (the Mayall about 57 m) to look out above the turbulent air
+ * near the ground; there is hardly any air here (about 10 Pa), so this one
+ * is only as tall as the telescope and the room under it need, about 30 m.
+ */
+export const OBSERVATORY = {
+  inner: 16.5, outer: 17,       // m, the round wall
+  ceiling: 6.5,                 // m above the ground floor: the control room
+  observing: 7,                 // m: the observing floor, where the telescope stands
+  spring: 14,                   // m: where the dome begins, level with the telescope's axes
+  pier: 3.4,                    // m, radius
+}
 const DOOR = { halfWidth: 2.2, height: 4.6 }
-const WINDOWS = { bottom: 1.3, top: 3.6 } // the glass band, m above the floor
-const STEP = { rise: 0.25, run: 0.7 }
+const WINDOWS = { bottom: 1.3, top: 3.6 }  // the glass band, m above the floor
+const STEP = { rise: 0.2, run: 0.6 }
+const STAIR = { inner: 13.2, start: 25 * Math.PI / 180, open: 19 } // open: the ceiling opens above this step
 
 /** Local → body-fixed. */
 export function toFixed(b: Building, local: Readonly<Vec3>, target = new Vector3()): Vector3 {
@@ -61,106 +111,158 @@ export function toLocal(b: Building, fixed: Vector3, target = new Vector3()): Ve
   return target.set(_d.dot(load(b.x)), _d.dot(load(b.y)), _d.dot(load(b.z)))
 }
 
-/** Is a body-fixed point inside the building's room? */
-export function isInside(b: Building, fixed: Vector3): boolean {
+/** Is a body-fixed point in one of the building's rooms? */
+export function roomAt(b: Building, fixed: Vector3): Room['id'] | null {
   const l = toLocal(b, fixed)
-  const { c, h } = b.interior
-  return Math.abs(l.x - c[0]) <= h[0] && Math.abs(l.y - c[1]) <= h[1] && Math.abs(l.z - c[2]) <= h[2]
+  const h = Math.hypot(l.x, l.z)
+  return b.rooms.find(r => h <= r.r && l.y >= r.y0 && l.y <= r.y1 && (r.id !== 'dome' || !b.dome
+    || Math.hypot(h, Math.max(0, l.y - b.dome.y)) <= b.dome.r0))?.id ?? null
 }
 
+/** Direction (local, horizontal) at an azimuth. */
+export const azimuth = (a: number): Vec3 => [Math.sin(a), 0, Math.cos(a)]
+
 /**
- * The old control building next to a telescope at `site` (body-fixed,
- * on the surface), its door facing `toward` (a body-fixed direction, e.g.
- * where the player comes from). The floor sits 0.4 m above the highest
- * ground under it, on a foundation that reaches 2 m below the lowest, with
- * steps down to the ground at the door.
+ * The observatory around a telescope at `site` (body-fixed, on the
+ * surface), its door facing `toward` (a body-fixed point, e.g. where the
+ * player comes from). Ground floor: the control room, round the pier, with
+ * stairs up along the wall. Above: the observing floor under the dome. The
+ * ground floor lies 0.4 m above the highest ground under it, on a
+ * foundation that reaches 2 m below the lowest.
  */
 export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Building {
   const y = site.clone().normalize()
   // z: horizontal, pointing at `toward`; x completes a right-handed frame.
-  const z = toward.clone().sub(site).addScaledVector(y, -toward.clone().sub(site).dot(y))
+  const z = toward.clone().sub(site)
+  z.addScaledVector(y, -z.dot(y))
   if (z.lengthSq() < 1e-6) z.set(1, 0, 0).addScaledVector(y, -y.x)
   z.normalize()
   const x = y.clone().cross(z).normalize()
   const b: Building = {
     origin: [site.x, site.y, site.z], x: [x.x, x.y, x.z], y: [y.x, y.y, y.z], z: [z.x, z.y, z.z],
-    boxes: [], fixtures: [], interior: { c: [0, 0, 0], h: [0, 0, 0] }, powered: false,
+    boxes: [], rings: [], fixtures: [], rooms: [], powered: false,
   }
-
-  // The room sits west of the telescope: its east wall 6 m from the pier.
-  const cx = -(ROOM.halfX + WALL + 6)
+  const O = OBSERVATORY, R = O.inner, W = O.outer
   // Height of the ground (local y) at a local (x, z).
   const ground = (lx: number, lz: number) => {
     const p = toFixed(b, [lx, 0, lz])
-    const s = body.terrain.surfacePoint(p.x, p.y, p.z)
-    return toLocal(b, s).y
+    return toLocal(b, body.terrain.surfacePoint(p.x, p.y, p.z)).y
   }
-  let hi = -Infinity, lo = Infinity
-  const fx = ROOM.halfX + WALL + 1, fz = ROOM.halfZ + WALL + 1
-  for (let i = -6; i <= 6; i++) {
-    for (let j = -4; j <= 4; j++) {
-      const g = ground(cx + (i / 6) * fx, (j / 4) * fz)
+  let hi = ground(0, 0), lo = hi
+  for (const r of [6, 12, W + 1]) {
+    for (let i = 0; i < 24; i++) {
+      const [sx, , cz] = azimuth((i * Math.PI) / 12)
+      const g = ground(r * sx, r * cz)
       hi = Math.max(hi, g); lo = Math.min(lo, g)
     }
   }
   const floor = hi + 0.4
-  const box = (part: Box['part'], c: Vec3, h: Vec3) => b.boxes.push({ part, c, h })
-  const H = ROOM.height, X = ROOM.halfX, Z = ROOM.halfZ, W = WALL / 2
+  const deg = Math.PI / 180, TAU = 2 * Math.PI
+  const box = (part: Part, c: Vec3, h: Vec3, yaw?: number) =>
+    b.boxes.push({ part, c: [c[0], c[1] + floor, c[2]], h, ...(yaw ? { yaw } : {}) })
+  const ring = (part: Part, r: [number, number], y01: [number, number], a?: [number, number]) =>
+    b.rings.push({ part, r0: r[0], r1: r[1], y0: y01[0] + floor, y1: y01[1] + floor, ...(a ? { a0: a[0], a1: a[1] } : {}) })
+  const fixture = (id: string, kind: Fixture['kind'], p: Vec3, facing: Vec3) =>
+    b.fixtures.push({ id, kind, p: [p[0], p[1] + floor, p[2]], facing })
 
-  // Foundation and floor.
-  const base = lo - 2
-  box('foundation', [cx, (base + floor - 0.2) / 2, 0], [X + WALL + 0.6, (floor - 0.2 - base) / 2, Z + WALL + 0.6])
-  box('floor', [cx, floor - 0.1, 0], [X + WALL, 0.1, Z + WALL])
-  // Walls, each with a band of windows; the front (+z) has the door.
-  const band = (part: Box['part'], c: [number, number], h: [number, number], axis: 'x' | 'z') => {
-    // A wall piece from floor to ceiling at centre c (along x or z), half length h[0]; thickness h[1].
-    const [a, n] = c
-    const [len, th] = h
-    const at = (y0: number, y1: number): [Vec3, Vec3] => axis === 'x'
-      ? [[a, floor + (y0 + y1) / 2, n], [len, (y1 - y0) / 2, th]]
-      : [[n, floor + (y0 + y1) / 2, a], [th, (y1 - y0) / 2, len]]
-    box(part, ...at(0, WINDOWS.bottom))
-    box('glass', ...at(WINDOWS.bottom, WINDOWS.top))
-    box(part, ...at(WINDOWS.top, H))
+  // Foundation, ground floor, and the pier through both to carry the telescope.
+  ring('foundation', [0, W + 0.6], [lo - 2 - floor, -0.2])
+  ring('floor', [0, W], [-0.2, 0])
+  ring('pier', [0, O.pier], [0, O.ceiling])
+
+  // The wall: below the windows, the window band, and up to the dome, round from one side of the door to the other.
+  const door = Math.asin(DOOR.halfWidth / R)
+  const round: [number, number] = [door, TAU - door]
+  ring('wall', [R, W], [0, WINDOWS.bottom], round)
+  const glass = [[22, 70], [125, 160], [200, 235], [290, 338]]
+  let from = round[0]
+  for (const [g0, g1] of glass) {
+    ring('wall', [R, W], [WINDOWS.bottom, WINDOWS.top], [from, g0 * deg])
+    ring('glass', [R + 0.15, W - 0.15], [WINDOWS.bottom, WINDOWS.top], [g0 * deg, g1 * deg])
+    from = g1 * deg
   }
-  // Back wall (−z): solid, the big screen hangs on it.
-  box('wall', [cx, floor + H / 2, -Z - W], [X + WALL, H / 2, W])
-  // Side walls (±x), windowed.
-  band('wall', [0, cx - X - W], [Z, W], 'z')
-  band('wall', [0, cx + X + W], [Z, W], 'z')
-  // Front wall (+z): windows either side of the door, a lintel above it.
-  const side = (X - DOOR.halfWidth) / 2
-  band('wall', [cx - DOOR.halfWidth - side, Z + W], [side + W, W], 'x')
-  band('wall', [cx + DOOR.halfWidth + side, Z + W], [side + W, W], 'x')
-  box('wall', [cx, floor + (DOOR.height + H) / 2, Z + W], [DOOR.halfWidth, (H - DOOR.height) / 2, W])
-  // Roof, overhanging.
-  box('roof', [cx, floor + H + 0.25, 0], [X + WALL + 0.8, 0.25, Z + WALL + 0.8])
+  ring('wall', [R, W], [WINDOWS.bottom, WINDOWS.top], [from, round[1]])
+  ring('wall', [R, W], [WINDOWS.top, DOOR.height], round)
+  ring('wall', [R, W], [DOOR.height, O.observing])
+  ring('wall', [R, W], [O.observing, O.spring])
 
   // Steps from the door down to the ground.
-  const doorGround = ground(cx, Z + WALL + 1)
-  const steps = Math.max(0, Math.ceil((floor - doorGround) / STEP.rise) - 1)
+  const doorGround = ground(0, W + 1.5) - floor
+  const steps = Math.max(0, Math.ceil(-doorGround / STEP.rise) - 1)
   for (let k = 1; k <= steps; k++) {
-    const top = floor - k * STEP.rise
-    const z0 = Z + WALL + 0.6 + (k - 1) * STEP.run
-    box('step', [cx, (top + doorGround - 1) / 2, z0 + STEP.run / 2], [DOOR.halfWidth + 0.6, (top - doorGround + 1) / 2, STEP.run / 2])
+    const top = -k * STEP.rise - 0.1
+    box('step', [0, (top + doorGround - 1) / 2, W + 0.35 + (k - 0.5) * STEP.run],
+      [DOOR.halfWidth + 0.6, (top - doorGround + 1) / 2, STEP.run / 2])
   }
 
-  // Inside: consoles facing the big screen on the back wall, racks along the west wall.
-  for (const [k, dx] of [-8, -4, 0, 4, 8].entries()) {
-    box('desk', [cx + dx, floor + 0.45, -Z + 2.2], [1.5, 0.45, 0.45])
-    b.fixtures.push({ id: `console-${k}`, kind: 'console', p: [cx + dx, floor + 1.1, -Z + 2.2], facing: [0, 0, 1] })
+  // Stairs along the wall to the observing floor, which is open above their upper part.
+  const n = Math.round(O.observing / STEP.rise) - 1
+  const da = STEP.run / ((STAIR.inner + R) / 2)
+  for (let k = 1; k <= n; k++) {
+    const top = k * STEP.rise, a = STAIR.start + (k - 1) * da
+    ring('step', [STAIR.inner, R], [Math.max(0, top - 0.6), top], [a, a + da])
   }
-  for (const dz of [-4.5, -1.5, 1.5, 4.5]) box('rack', [cx - X + 0.5, floor + 1.1, dz], [0.4, 1.1, 1.1])
-  b.fixtures.push({ id: 'wall-screen', kind: 'wall-screen', p: [cx, floor + 3.6, -Z + 0.05], facing: [0, 0, 1] })
-  b.fixtures.push({ id: 'breaker', kind: 'breaker', p: [cx + DOOR.halfWidth + 1.2, floor + 1.5, Z - 0.05], facing: [0, 0, -1] })
-  for (const lx of [-7, 0, 7]) {
-    for (const lz of [-3, 3]) {
-      b.fixtures.push({ id: `lamp-${lx}-${lz}`, kind: 'lamp', p: [cx + lx, floor + H - 0.1, lz], facing: [0, -1, 0] })
-    }
-  }
-  // The telescope's pier is solid too.
-  box('pier', [0, 0.65, 0], [0.3, 0.65, 0.3])
+  const well: [number, number] = [STAIR.start + STAIR.open * da, STAIR.start + n * da]
+  ring('floor', [0, STAIR.inner], [O.ceiling, O.observing])
+  ring('floor', [STAIR.inner, R], [O.ceiling, O.observing], [well[1], TAU + well[0]])
+  // Rails round the stairwell, but for where the stairs come up.
+  ring('rail', [STAIR.inner - 0.05, STAIR.inner + 0.05], [O.observing, O.observing + 1.1], well)
+  ring('rail', [STAIR.inner, R], [O.observing, O.observing + 1.1], [well[0] - 0.007, well[0]])
 
-  b.interior = { c: [cx, floor + H / 2, 0], h: [X, H / 2, Z] }
+  // A catwalk outside, under the dome.
+  ring('catwalk', [W, W + 1.8], [O.spring - 1.5, O.spring - 1.3])
+  ring('rail', [W + 1.65, W + 1.75], [O.spring - 1.3, O.spring - 0.2])
+
+  // The dome, turning on the wall; the telescope's axes cross at its centre, so it always looks out squarely.
+  b.dome = { y: floor + O.spring, r0: R, r1: W, slit: 3.2, sill: 1, back: 3 }
+
+  // The mount: its polar axis points at the pole that is up here (the spin axis, or its other end), so one
+  // turn a day about it follows the sky. The horseshoe end rests on the pedestal towards the pole, the other
+  // end on a bearing opposite.
+  const pole = new Vector3(b.x[1], b.y[1], b.z[1])
+  if (pole.y < 0) pole.negate()
+  b.mount = { pivot: [0, floor + O.spring, 0], pole: [pole.x, pole.y, pole.z] }
+  const lat = Math.asin(Math.min(1, pole.y)), aN = Math.atan2(pole.x, pole.z)
+  const [nx, , nz] = azimuth(aN)
+  const M = MOUNT
+  const northAt = M.horseshoe * Math.cos(lat) + M.bearing * Math.sin(lat)
+  const northTop = O.spring + M.horseshoe * Math.sin(lat) - M.bearing * Math.cos(lat)
+  const southAt = M.south * Math.cos(lat), southTop = O.spring - M.south * Math.sin(lat) - 0.6
+  const stand = (at: number, top: number, half: number, deep: number) =>
+    box('pedestal', [nx * at, (O.observing + top) / 2, nz * at], [half, Math.max(0.2, (top - O.observing) / 2), deep], aN)
+  stand(northAt, northTop, 3, 0.8)
+  stand(-southAt, southTop, 1, 0.9)
+
+  // The control room: five consoles in a row, facing the big screen; racks at the back.
+  for (const [k, dz] of [8, 4, 0, -4, -8].entries()) {
+    box('desk', [-9, 0.45, dz], [1.5, 0.45, 0.45], Math.PI / 2)
+    fixture(`console-${k}`, 'console', [-9, 1.1, dz], [1, 0, 0])
+  }
+  box('wall', [-13.2, 2.8, 0], [0.2, 2.8, 4.2])
+  fixture('wall-screen', 'wall-screen', [-12.95, 3.4, 0], [1, 0, 0])
+  for (const a of [168, 176, 184, 192]) box('rack', [15.2 * Math.sin(a * deg), 1.1, 15.2 * Math.cos(a * deg)], [0.95, 1.1, 0.4], a * deg)
+  const at = azimuth(-14 * deg)
+  fixture('breaker', 'breaker', [at[0] * (R - 0.1), 1.5, at[2] * (R - 0.1)], [-at[0], 0, -at[2]])
+  for (const a of [45, 135, 225, 315]) {
+    const d = azimuth(a * deg)
+    fixture(`lamp-${a}`, 'lamp', [9 * d[0], O.ceiling - 0.05, 9 * d[2]], [0, -1, 0])
+  }
+
+  // Under the dome: work lights on the wall, and the telescope.
+  for (const s of [1, -1]) {
+    const d = azimuth(aN + s * 1.9)
+    fixture(`floodlight-${s}`, 'floodlight', [15.9 * d[0], O.spring - 0.8, 15.9 * d[2]], [-d[0], 0, -d[2]])
+  }
+  fixture('telescope', 'telescope', [0, O.observing + 1, 0], [0, 0, 1])
+  // The beacon's antenna, on the catwalk by the door.
+  fixture('antenna', 'antenna', [0, O.spring - 1.3, W + 1.2], [0, 0, 1])
+
+  b.rooms = [
+    { id: 'control', r: R, y0: floor - 0.1, y1: floor + O.ceiling },
+    { id: 'dome', r: R, y0: floor + O.ceiling, y1: floor + O.spring + R },
+  ]
   return b
 }
+
+/** The telescope's mount, m along the polar axis from where the axes cross: the horseshoe, its bearing's radius, the lower bearing. */
+export const MOUNT = { horseshoe: 3.5, bearing: 4.4, south: 6 }
