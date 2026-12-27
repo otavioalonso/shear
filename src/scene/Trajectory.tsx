@@ -7,8 +7,9 @@ import { orbitShape, ellipsePoints, pathPoints } from '../sim/kepler'
 import type { Impact } from '../sim/predict'
 import { load } from '../sim/vec'
 import { game, localPlayer } from './game'
+import { LandingMarker } from './LandingMarker'
 
-// A ground hit within this many seconds shows the landing ring in first
+// A ground hit within this many seconds shows the landing mark in first
 // person; otherwise the orbit is drawn.
 const LANDING_HORIZON = 167
 const MODE_SWITCH_DELAY = 0.5 // seconds the prediction must agree before the display switches
@@ -46,20 +47,20 @@ function pathFor(pos: THREE.Vector3, vel: THREE.Vector3, mu: number, prediction:
 }
 
 /**
- * Trajectory display. In first person: a landing ring where a short coast
+ * Trajectory display. In first person: a mark (LandingMarker.ts) where a short coast
  * will touch down, or an arrow ahead plus the orbit drawn side-on (rotated
  * 90° about the direction of travel) when in orbit. In the map: the true
  * path, apsides, the player and the landing point.
  */
 export default function Trajectory({ body }: { body: Body }) {
   const markerScale = Math.min(body.radius / 200, 5) // markers a few metres across, whatever the body
-  const landingRef = useRef<THREE.Mesh>(null)
   const arrowRef = useRef<THREE.Mesh>(null)
   const playerMarkerRef = useRef<THREE.Mesh>(null)
   const periRef = useRef<THREE.Mesh>(null)
   const apoRef = useRef<THREE.Mesh>(null)
 
-  const display = useRef({ inOrbit: false, pending: false, stable: 0, smoothed: new THREE.Vector3(), hasSmoothed: false })
+  const display = useRef({ inOrbit: false, pending: false, stable: 0 })
+  const mark = useMemo(() => new LandingMarker(), [])
   const pathBuffer = useMemo(() => new Float32Array((PATH_SEGMENTS + 1) * 3), [])
   const sideOnLine = useMemo(() => makeLine(0x00ffff, false), [])
   const mapLine = useMemo(() => makeLine(0x00ffff, true), [])
@@ -81,17 +82,17 @@ export default function Trajectory({ body }: { body: Body }) {
       l.material.dispose()
     }
     arrowGeo.dispose()
-  }, [sideOnLine, mapLine, arrowGeo])
+    mark.dispose()
+  }, [sideOnLine, mapLine, arrowGeo, mark])
 
   const tmp = useMemo(() => ({
     up: new THREE.Vector3(), n: new THREE.Vector3(), dir: new THREE.Vector3(),
     ahead: new THREE.Vector3(), fwd: new THREE.Vector3(), right: new THREE.Vector3(),
     v: new THREE.Vector3(), quat: new THREE.Quaternion(), basis: new THREE.Matrix4(),
-    zAxis: new THREE.Vector3(0, 0, 1),
     pos: new THREE.Vector3(), vel: new THREE.Vector3(),
   }), [])
 
-  useFrame(({ camera }, delta) => {
+  useFrame(({ camera, gl }, delta) => {
     const me = localPlayer()
     if (!me) return
     const t = tmp
@@ -101,11 +102,11 @@ export default function Trajectory({ body }: { body: Body }) {
     const pred = game.prediction
     const d = display.current
     const map = game.view.mode === 'map'
-    const markers = [landingRef, arrowRef, playerMarkerRef, periRef, apoRef].map(r => r.current)
+    const markers = [arrowRef, playerMarkerRef, periRef, apoRef].map(r => r.current)
     if (markers.some(m => !m)) return
-    const [landing, arrow, playerMarker, peri, apo] = markers as THREE.Mesh[]
+    const [arrow, playerMarker, peri, apo] = markers as THREE.Mesh[]
 
-    for (const m of [landing, arrow, playerMarker, peri, apo]) m.visible = false
+    for (const m of [arrow, playerMarker, peri, apo]) m.visible = false
     sideOnLine.visible = false
     mapLine.visible = false
 
@@ -120,7 +121,7 @@ export default function Trajectory({ body }: { body: Body }) {
       d.inOrbit = false
       d.pending = false
       d.stable = 0
-      d.hasSmoothed = false
+      mark.hide()
       return
     }
 
@@ -135,25 +136,9 @@ export default function Trajectory({ body }: { body: Body }) {
     }
     if (d.stable >= MODE_SWITCH_DELAY) d.inOrbit = d.pending
 
-    // Landing ring, smoothed so terrain noise does not make it jitter.
-    if (pred.landingFixed) {
-      // The touchdown point is a place on the turning ground: show it where that place is now.
-      const touchdown = toInertial(body, game.renderTime, pred.landingFixed, t.ahead)
-      t.n.copy(touchdown).normalize()
-      t.v.copy(touchdown).addScaledVector(t.n, 0.3 * markerScale)
-      if (!d.hasSmoothed) {
-        d.smoothed.copy(t.v)
-        d.hasSmoothed = true
-      } else {
-        d.smoothed.lerp(t.v, 1 - Math.pow(0.05, delta))
-      }
-      landing.position.copy(d.smoothed)
-      landing.quaternion.setFromUnitVectors(t.zAxis, t.n.copy(d.smoothed).normalize())
-      landing.scale.setScalar(map ? camera.position.distanceTo(d.smoothed) * MAP_MARKER_SIZE / (2 * markerScale) : 1)
-      landing.visible = map || !d.inOrbit
-    } else {
-      d.hasSmoothed = false
-    }
+    if (pred.landingFixed && (map || !d.inOrbit)) {
+      mark.update(body, game.renderTime, delta, pred.landingFixed, pred.time!, camera.position, gl.toneMappingExposure, map ? MAP_MARKER_SIZE : undefined)
+    } else mark.hide()
 
     if (map) {
       const count = pathFor(pos, vel, mu, pred, pathBuffer)
@@ -214,12 +199,9 @@ export default function Trajectory({ body }: { body: Body }) {
 
   return (
     <>
-      <mesh ref={landingRef} visible={false} frustumCulled={false}>
-        <ringGeometry args={[1.5 * markerScale, 2.5 * markerScale, 32]} />
-        <meshBasicMaterial color={0xff4444} transparent opacity={0.45} depthTest={false} side={THREE.DoubleSide} />
-      </mesh>
+      <primitive object={mark.mesh} />
       <mesh ref={arrowRef} geometry={arrowGeo} visible={false} frustumCulled={false}>
-        <meshBasicMaterial color={0xff4444} transparent opacity={0.85} depthTest={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial color={0xffb35c} transparent opacity={0.7} depthTest={false} side={THREE.DoubleSide} />
       </mesh>
       <mesh ref={playerMarkerRef} visible={false}>
         <sphereGeometry args={[1, 16, 12]} />

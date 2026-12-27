@@ -67,6 +67,8 @@ function cell(body: Body, face: number, i: number, j: number): Boulder[] {
     chartDirection(face, u, v, up)
     if (keep > 0.1 + 0.9 * terrain.massifAt(up.x, up.y, up.z)) continue
     if ((body.params.terrain.pads ?? []).some(p => up.angleTo(_pad.set(...p.at)) * R < p.flat + CLEAR + size)) continue
+    // Nor on nitrogen glaciers, whose surface is renewed faster than boulders gather on it.
+    if (terrain.radiusAt(up.x, up.y, up.z) - R < terrain.iceLevelAt(up.x, up.y, up.z) + 1) continue
     // Not on slopes they would have rolled off.
     if (terrain.normalAt(up, _n, size).dot(up) < 0.85) continue
     out.push({ p: terrain.surfacePoint(up.x, up.y, up.z, new Vector3()), up, size, radius: 0.42 * size, height: 0.42 * size, turn, shape })

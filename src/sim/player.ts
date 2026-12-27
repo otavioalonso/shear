@@ -19,6 +19,7 @@ export const PLAYER_PARAMS = {
   airAccel: 25 / ((4 / 3) * Math.PI), // m/s², ≈ 6.0, lateral jetpack thrust (only while the jetpack fires)
   gripSpeed: 6,        // m/s, over the ground: up to this the suit holds your boots to it (its jets press down as you walk)
   gripReach: 0.4,      // m: how far down a bent knee and those jets find the ground again within one step
+  landingReach: 3,     // m: thrown higher than this while skidding, the landing is off and you are in flight again
   contactTolerance: 0.05, // m, gap that still counts as staying on the ground (for traction and the HUD)
 }
 
@@ -40,6 +41,8 @@ export interface PlayerState {
   heading: Vec3
   /** The jetpack has fired since this player left the ground (so the movement keys steer it). */
   flying?: boolean
+  /** Has come down from a flight (not a hop off a bump) and is still skidding to a stop (absent: not). */
+  landing?: true
 }
 
 /**
@@ -133,6 +136,13 @@ const _vRel = new Vector3()
  * inverse-square gravity); coasting follows the exact Kepler orbit. Momentum
  * carries across ground contact: landing keeps the along-ground velocity and
  * traction brakes it, and running over a crest fast enough leaves the ground.
+ *
+ * Landing is meant to end on the ground. Left to gravity alone, a slide at
+ * 40 m/s is thrown by the first bump: a 10° slope turns it into 7 m/s
+ * upwards, v² / 2g = 40 m high here. So from touchdown until you are slow
+ * enough to walk, bent knees take up what the ground rises and falls, and
+ * the jetpack presses you down (jetAccel, 20 times gravity) if it still
+ * throws you off. Firing the jetpack upwards takes you out of it.
  */
 export function stepPlayer(
   state: PlayerState, input: PlayerInput, body: Body, t: number, dt = SIM_DT, params = PLAYER_PARAMS,
@@ -159,6 +169,7 @@ export function stepPlayer(
   if (hasMove) _move.normalize()
 
   const jetting = input.jet
+  if (jetting) delete state.landing
   const wasGrounded = state.grounded && !jetting
   // Flying: the jetpack has fired since you left the ground. Then the
   // movement keys steer its side thrusters too. A hop off a bump is not
@@ -167,7 +178,7 @@ export function stepPlayer(
   if (wasGrounded) state.flying = false
   else if (jetting || input.down) state.flying = true
   const sideThrust = !wasGrounded && hasMove && state.flying === true
-  const downThrust = !wasGrounded && input.down
+  const downThrust = !wasGrounded && (input.down || state.landing)
   const thrusting = jetting || sideThrust || downThrust
 
   if (!wasGrounded && !thrusting) {
@@ -235,7 +246,8 @@ function resolveContact(
     const vn = vel.dot(_n) - _u.dot(_n)
     if (vn < 0) vel.addScaledVector(_n, -vn)
     state.grounded = !jetting
-  } else if (wasGrounded && !jetting && gap < params.gripReach && !atBuilding(pos, body, t, buildings) && gripped(pos, vel, body, t, params)) {
+    if (state.flying && !jetting) state.landing = true
+  } else if (wasGrounded && !jetting && gap < params.gripReach && !atBuilding(pos, body, t, buildings) && gripped(pos, vel, body, t, state.landing ? Infinity : params.gripSpeed)) {
     // On foot, you keep your footing. Left to gravity alone (0.6 m/s²) a
     // walker would sail off every bump with v²κ > g, a crest of 40 m radius;
     // knees and the suit's jets press you down, on ground no steeper than 45°.
@@ -259,6 +271,11 @@ function resolveContact(
   }
 
   if (gap < BOULDER_REACH && collideBoulders(pos, vel, body, t, params)) state.grounded = !jetting
+
+  if (state.landing) {
+    if (gap > params.landingReach) { delete state.landing; state.flying = true }
+    else if (state.grounded && _vRel.copy(vel).sub(corotatingVelocity(body, pos, _u)).lengthSq() < params.walkSpeed ** 2) delete state.landing
+  }
 
   store(pos, state.pos)
   store(vel, state.vel)
@@ -320,9 +337,9 @@ function atBuilding(pos: Vector3, body: Body, t: number, buildings: readonly Bui
 }
 
 /** Slow enough, on ground level enough, to keep your feet on it? Leaves the ground's normal in _n. */
-function gripped(pos: Vector3, vel: Vector3, body: Body, t: number, params: PlayerParams): boolean {
+function gripped(pos: Vector3, vel: Vector3, body: Body, t: number, most: number): boolean {
   corotatingVelocity(body, pos, _u)
-  if (_vRel.copy(vel).sub(_u).lengthSq() > params.gripSpeed ** 2) return false
+  if (_vRel.copy(vel).sub(_u).lengthSq() > most * most) return false
   ground.normalAt(body, t, pos, _n)
   return _n.dot(_up) > Math.SQRT1_2
 }

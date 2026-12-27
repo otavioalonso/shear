@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import * as THREE from 'three'
-import { HOME } from '../sim/home'
+import { HOME, newHomeWorld } from '../sim/home'
 import { albedoOf } from '../sim/terrain'
-import { buildChunkData, chunkIndex, chunkVertices, createRootNodes, displaySet, type QuadtreeNode } from './PlanetQuadtree'
+import { buildChunkData, chunkIndex, chunkVertices, createRootNodes, displaySet, QuadtreeNode } from './PlanetQuadtree'
 
 const R = 1.1e6
 const leavesFor = (roots: QuadtreeNode[], cam: THREE.Vector3) => roots.flatMap(r => r.update(cam, R, 2))
@@ -14,6 +14,14 @@ function expectTiling(set: QuadtreeNode[]) {
   const keys = new Set(set.map(n => n.key))
   expect(keys.size).toBe(set.length)
   for (const n of set) for (let l = 0; l < n.level; l++) expect(keys.has(n.ancestorKey(l))).toBe(false)
+}
+
+/** The node of a level under a direction. */
+function nodeUnder(dir: THREE.Vector3, level: number): QuadtreeNode {
+  const nearest = (ns: QuadtreeNode[]) => ns.reduce((a, n) => (n.sphereCenter.distanceTo(dir) < a.sphereCenter.distanceTo(dir) ? n : a))
+  let n = nearest([0, 1, 2, 3, 4, 5].map(f => new QuadtreeNode(f, 0, 0, 0, level)))
+  while (n.level < level) n = nearest([0, 1, 2, 3].map(k => new QuadtreeNode(n.faceIndex, n.level + 1, 2 * n.ia + (k & 1), 2 * n.ib + (k >> 1), level)))
+  return n
 }
 
 describe('ground level of detail', () => {
@@ -57,6 +65,36 @@ describe('a piece of ground', () => {
         expect(s.dot(n)).toBeGreaterThan(0.7)
       }
     }
+  })
+
+  it('shows bedrock on cliffs, not in pits in the soil, however closely it is meshed', () => {
+    const site = newHomeWorld('a').structures.derelict.site, up = new THREE.Vector3(...site).normalize()
+    // The nodes round the observatory at two levels of detail: every small crater there is in the soil.
+    let steep = 0, rock = 0
+    for (const level of [15, 17]) {
+      const { faceIndex, ia, ib } = nodeUnder(up, level)
+      for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+        const d = buildChunkData({ faceIndex, level, ia: ia + 3 * i, ib: ib + 3 * j }, RES, HOME.terrain)
+        for (let k = 0; k < (RES + 1) ** 2; k++) {
+          const nn = new THREE.Vector3(d.normal[4 * k], d.normal[4 * k + 1], d.normal[4 * k + 2]).normalize()
+          if (nn.dot(up) < 0.85) { steep++; if (d.normal[4 * k + 3] > 0.3 * 32767) rock++ }
+        }
+      }
+    }
+    expect(steep).toBeGreaterThan(10)
+    expect(rock / steep).toBeLessThan(0.05)
+    // On the great blocks (sim/relief.ts) there is bedrock.
+    let cliff = 0
+    for (let i = 0; i < 4000 && cliff < 3; i++) {
+      const y = -1 + (2 * i + 1) / 4000, r = Math.sqrt(1 - y * y), p = new THREE.Vector3(r * Math.cos(i * 2.4), y, r * Math.sin(i * 2.4))
+      if (HOME.terrain.massifAt(p.x, p.y, p.z) < 1 || HOME.terrain.normalAt(p, undefined, 24).dot(p) > 0.8) continue
+      const d = buildChunkData(nodeUnder(p, 17), RES, HOME.terrain)
+      let sum = 0
+      for (let k = 0; k < (RES + 1) ** 2; k++) sum += d.normal[4 * k + 3] / 32767 / (RES + 1) ** 2
+      expect(sum).toBeGreaterThan(0.5)
+      cliff++
+    }
+    expect(cliff).toBe(3)
   })
 
   it('lies on the ground you walk on, within its bounds, with the albedo of its materials', () => {

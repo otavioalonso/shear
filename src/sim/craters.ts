@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { createNoise } from './noise'
 import { seedRandom } from './random'
 
 /**
@@ -21,7 +22,9 @@ import { seedRandom } from './random'
  * crater does not erase an old one, a simplification).
  *
  * Fresh craters also expose unweathered regolith, brighter and less red than
- * the space-weathered surface (e.g. Itokawa, Eros): see `freshness`.
+ * the space-weathered surface (e.g. Itokawa, Eros), or the ice beneath the
+ * soil: on the walls, where slides keep it bare, and in rays outside, thrown
+ * out in clumps, not evenly (Melosh 1989, ch. 6): see `freshness`.
  */
 
 export interface CraterParams {
@@ -151,6 +154,8 @@ export function createCraters(bodyRadius: number, seed: string, p: CraterParams)
     return Math.min(h, maxRise)
   }
 
+  const clumps = createNoise(`${seed}:rays`)
+
   function freshness(x: number, y: number, z: number): number {
     let f = 0
     for (const k of cells[cellOf(x, y, z)]) {
@@ -158,9 +163,14 @@ export function createCraters(bodyRadius: number, seed: string, p: CraterParams)
       if (c.fresh < 0.7) continue
       const dx = x - c.x, dy = y - c.y, dz = z - c.z
       const r = (bodyRadius * Math.sqrt(dx * dx + dy * dy + dz * dz)) / c.radius
-      if (r >= 1.6) continue
-      // Bright floor and walls, a halo of fresh ejecta fading out to 1.6 radii.
-      const w = r < 1 ? 1 : 1 - (r - 1) / 0.6
+      if (r >= REACH) continue
+      // Walls bare, floor half buried by what slid down; outside, rays: clumps by direction, drawn out along it.
+      let w = 0.35 + 0.65 * Math.min(1, Math.max(0, (r - 0.45) / 0.25))
+      if (r > 1) {
+        const s = bodyRadius / (c.radius * r), q = 3.2, n = clumps(dx * s * q + k, dy * s * q, dz * s * q + 0.6 * r) + 0.5 * clumps(dx * s * 9, dy * s * 9 + k, dz * s * 9 + r)
+        w = (1 - (r - 1) / (REACH - 1)) ** 1.5 * (0.2 + 0.8 * Math.min(1, Math.max(0, 0.5 + 1.8 * n)))
+        w = Math.min(w, 1)
+      }
       f = Math.max(f, w * (c.fresh - 0.7) / 0.3)
     }
     return f

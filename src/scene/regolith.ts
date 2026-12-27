@@ -29,8 +29,12 @@ import { style } from './style'
  * flat over the ground at their true size, soil on the loose ground, broken
  * ice where the slope is too steep to hold any, pitted ice where volatiles
  * lie, frost in the hollows of slopes turned from the Sun. The larger ones
- * are laid twice, turned and at sizes that share no period, so their
- * repetition does not show. Hollows are in shadow when the light comes low
+ * are laid twice, turned and at sizes that share no period. None repeats:
+ * the ground is covered with overlapping patches a tile across, one round
+ * each corner of a lattice of triangles, and every patch takes its piece
+ * from a place in the texture of its own (Heitz & Neyret 2018; the blend by
+ * sharpened weights, Mikkelsen 2022). They are moved, not turned, so slopes
+ * need no turning back and joints in the rock keep their direction. Hollows are in shadow when the light comes low
  * (micro-shadowing, Chan 2018).
  */
 
@@ -124,11 +128,15 @@ export function layGround(eye: THREE.Vector3, radius: number, fixedToView: THREE
     _x.copy(_u).multiplyScalar(c).addScaledVector(_v, w)
     _y.copy(_u).multiplyScalar(-w).addScaledVector(_v, c)
     const fx = (c * U + w * V) / l.tile, fy = (-w * U + c * V) / l.tile
-    groundUniforms.uLookX.value[n].set(_x.x, _x.y, _x.z, fx - Math.floor(fx))
-    groundUniforms.uLookY.value[n].set(_y.x, _y.y, _y.z, fy - Math.floor(fy))
+    // Whole periods of the lattice of patches (PERIOD corners) are left out: twice as many along y, which leans half a step a row.
+    groundUniforms.uLookX.value[n].set(_x.x, _x.y, _x.z, fx - PERIOD * Math.floor(fx / PERIOD))
+    groundUniforms.uLookY.value[n].set(_y.x, _y.y, _y.z, fy - 2 * PERIOD * Math.floor(fy / (2 * PERIOD)))
   })
   groundUniforms.uSaturation.value = style().saturation
 }
+
+/** Corners after which the patches' places come round again: 160 m for the finest texture, over a kilometre for the others. */
+const PERIOD = 64
 
 export const GROUND_GLSL = /* glsl */ `
 #define LOOKS ${LOOKS.length}
@@ -139,8 +147,34 @@ uniform float uSaturation;
 uniform vec3 uGroundAlbedo;
 float groundOpen;    // how much of the sky the fine relief leaves open here
 float groundShade;   // how much of the sunlight its hollows let in
+/** Where in the texture the patch round a corner is taken from (Jenkins's one-at-a-time hash of its number). */
+vec2 patchPlace( ivec2 c ) {
+  c &= ${PERIOD - 1};
+  uint h = uint( c.x + c.y * ${PERIOD} );
+  h += h << 10u; h ^= h >> 6u; h += h << 3u; h ^= h >> 11u; h += h << 15u;
+  h *= 0x9E3779B1u; h ^= h >> 15u;
+  return vec2( float( h & 0xffffu ), float( h >> 16u ) ) / 65536.0;
+}
+/** 0 to 1, evenly spread over neighbouring pixels and over frames (interleaved gradient noise: Jimenez 2014), another for each look. */
+float patchDither( float k ) {
+  return fract( 52.9829189 * fract( dot( floor( 0.5 * gl_FragCoord.xy ) + 5.588238 * max( uFrame, 0.0 ) + 17.3 * k, vec2( 0.06711056, 0.00583715 ) ) ) );
+}
 vec4 lookAt( int k, float tile, float layer, vec3 p ) {
-  return texture( uGroundMap, vec3( uLookX[ k ].w + dot( uLookX[ k ].xyz, p ) / tile, uLookY[ k ].w + dot( uLookY[ k ].xyz, p ) / tile, layer ) );
+  vec2 at = vec2( uLookX[ k ].w + dot( uLookX[ k ].xyz, p ) / tile, uLookY[ k ].w + dot( uLookY[ k ].xyz, p ) / tile );
+  // Pixels are shaded in blocks of 2 × 2, and the size of a pixel on the texture is worked out from their differences. So all
+  // four must take the same patch: the choice is made for the middle of the block.
+  vec2 q = 0.5 - mod( floor( gl_FragCoord.xy ), 2.0 ), mid = at + dFdx( at ) * q.x + dFdy( at ) * q.y;
+  // The triangle: corners at whole numbers of s.
+  vec2 s = vec2( mid.x - 0.5 * mid.y, mid.y ), f = fract( s );
+  ivec2 c0 = ivec2( floor( s ) ), c1 = c0 + ivec2( 1, 0 ), c2 = c0 + ivec2( 0, 1 );
+  vec3 w = vec3( 1.0 - f.x - f.y, f.x, f.y );
+  if ( w.x < 0.0 ) { c0 += ivec2( 1, 1 ); w = vec3( -w.x, 1.0 - f.y, 1.0 - f.x ); }
+  // Sharp weights: over most of the ground one patch is all there is to see. Where two or three meet, each block takes one of
+  // them by chance, as often as its weight says, and the frames after it average that out (render/pipeline.ts).
+  w = w * w * w; w = w * w; w /= w.x + w.y + w.z;
+  float pick = patchDither( float( k ) );
+  ivec2 c = pick < w.x ? c0 : pick < w.x + w.y ? c1 : c2;
+  return texture( uGroundMap, vec3( at + patchPlace( c ), layer ) );
 }
 vec3 slopeOf( int k, vec4 t ) {
   vec2 s = ( t.xy * 2.0 - 1.0 ) * ${SLOPE_RANGE.toFixed(2)};
@@ -168,7 +202,11 @@ const SURFACE = /* glsl */ `
 {
   vec3 p = - vViewPosition;
   float dist = length( p );
-  vec4 soil = lookAt( 0, ${LAYERS[0].toFixed(2)}, 0.0, p ), ground = lookAt( 1, ${LAYERS[1].toFixed(2)}, 1.0, p ), wide = lookAt( 2, ${(LAYERS[1] * 8.7).toFixed(3)}, 1.0, p );
+  // Past some 80 m the soil's grain is far below a pixel seen this flat: its mean (the last mipmap) will do.
+  float grain = 1.0 - smoothstep( 50.0, 80.0, dist );
+  vec4 soil = textureLod( uGroundMap, vec3( 0.5, 0.5, 0.0 ), 12.0 );
+  if ( grain > 0.0 ) soil = mix( soil, lookAt( 0, ${LAYERS[0].toFixed(2)}, 0.0, p ), grain );
+  vec4 ground = lookAt( 1, ${LAYERS[1].toFixed(2)}, 1.0, p ), wide = lookAt( 2, ${(LAYERS[1] * 8.7).toFixed(3)}, 1.0, p );
   // The mesh near you has the swales already; the texture takes over as its vertices grow apart.
   vec3 slope = slopeOf( 0, soil ) + slopeOf( 1, ground ) + slopeOf( 2, wide ) * smoothstep( 150.0, 900.0, dist );
   float open = soil.z * ground.z;
@@ -192,7 +230,7 @@ const SURFACE = /* glsl */ `
     tone = mix( tone, ice.w * 2.0, icy );
   }
   // Frost, in patches a few metres to a few hundred across, thickest in hollows and on slopes turned from the Sun.
-  float frost = smoothstep( 0.45, 0.75, vFrost + 1.6 * patches + 0.8 * ( ground.w - 0.5 ) + 0.5 * ( 1.0 - open ) ) * ( 1.0 - 0.7 * rock );
+  float frost = smoothstep( 0.05, 0.3, vFrost ) * smoothstep( 0.45, 0.75, vFrost + 1.6 * patches + 0.8 * ( ground.w - 0.5 ) + 0.5 * ( 1.0 - open ) ) * ( 1.0 - 0.5 * rock );
   diffuseColor.rgb = saturateBy( diffuseColor.rgb, uSaturation );
   diffuseColor.rgb *= tone * ( 1.0 + 0.9 * patches );
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.72, 0.7, 0.71 ), 0.75 * frost * ( 1.0 - icy ) );

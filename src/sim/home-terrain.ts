@@ -8,6 +8,9 @@ import type { TerrainParams } from './terrain'
  * wakes: at 3 to 4 km high its peaks show over the horizon, which is only
  * √(2Rh) ≈ 2 km away at eye height.
  *
+ * Nitrogen lies in the lowest tenth of the plains; Sputnik Planitia alone is
+ * a twentieth of Pluto.
+ *
  * Small craters are given the density of an old surface, N(>D) = 0.02 D⁻²,
  * a few times below the saturation seen on the Moon (Gault 1970). Pluto has
  * fewer small ones than this (Singer et al. 2019); how many a body like this
@@ -19,7 +22,7 @@ export const HOME_TERRAIN: TerrainParams = {
   roughness: 420, baseFrequency: 24, octaves: 12, lacunarity: 2, gain: 0.5,
   mountains: { amplitude: 1400, baseFrequency: 10, octaves: 8, gain: 0.5, coverage: 0.4 },
   craters: { density: 0.003, minDiameter: 1500, maxDiameter: 120000, transitionDiameter: 10000 },
-  ices: { nitrogenBelow: -500, methaneAbove: 1600, tholinBelt: 30 },
+  ices: { nitrogenBelow: -140, nitrogenWander: 60, methaneAbove: 1600, tholinBelt: 30 },
   relief: {
     massifs: { seed: 'm32', amplitude: 2000, wavelength: 13000, octaves: 11, gain: 0.48, region: 60000, coverage: 0.42 },
     craters: { density: 0.02, minDiameter: 4, maxDiameter: 1500 },

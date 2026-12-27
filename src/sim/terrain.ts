@@ -49,17 +49,27 @@ export interface MountainParams {
  * Where volatile ices lie on a cold dwarf planet with a nitrogen atmosphere
  * (as observed on Pluto by New Horizons):
  * - Nitrogen ice pools in low basins: its condensation temperature rises
- *   with pressure, so it is most stable at low elevation (Sputnik Planitia).
+ *   with pressure, so it is most stable at low elevation (Bertrand & Forget
+ *   2016). It is soft enough at 40 K to flow until it lies level, so it fills
+ *   the ground like a lake, with a sharp shore, and buries what is under it:
+ *   Sputnik Planitia has not one crater (Moore et al. 2016).
  * - Methane frost caps high peaks: methane is relatively more abundant in the
- *   upper atmosphere and condenses on summits (Bertrand et al. 2020).
+ *   upper atmosphere and condenses on summits, and lower down on slopes
+ *   turned from the Sun (Bertrand et al. 2020). It freezes on from the gas,
+ *   so it coats cliffs as well as ledges.
  * - Tholins, the red-brown organic residue of UV-processed methane, cover
  *   ground where the ices have sublimated away, mostly in the warmer
  *   equatorial belt (Cthulhu).
  * - Fresh craters expose water-ice bedrock.
  */
 export interface IceParams {
-  /** Nitrogen ice below this height above the mean radius (m). */
+  /** Height of the surface of the nitrogen glaciers above the mean radius (m): lower ground is under them. */
   nitrogenBelow: number
+  /**
+   * How far that surface wanders from one basin to another (m, either way), over hundreds of
+   * kilometres: slopes of a few hundredths of a degree, as gentle as Sputnik Planitia's. 0 if absent.
+   */
+  nitrogenWander?: number
   /** Methane frost above this height (m). */
   methaneAbove: number
   /** Half-width of the tholin-rich equatorial belt (deg of latitude). */
@@ -82,6 +92,9 @@ export function albedoOf(c: Composition): number {
   return c.tholin * MATERIAL_ALBEDO.tholin + c.nitrogen * MATERIAL_ALBEDO.nitrogen
     + c.methane * MATERIAL_ALBEDO.methane + c.water * MATERIAL_ALBEDO.water
 }
+
+/** Height over which the edge of a nitrogen glacier is rounded, m. */
+const SHORE = 2
 
 export interface Terrain {
   radius: number
@@ -107,10 +120,30 @@ export interface Terrain {
   /**
    * What the surface is made of along a direction (with `ices`); null on a
    * plain regolith body. Pass the height above the mean radius if known, to
-   * save sampling it again.
+   * save sampling it again, and how much sunlight the slope there gets
+   * (sunlightOn; 1 if absent). Patches finer than `resolution` (m) are left out.
    */
-  compositionAt(x: number, y: number, z: number, height?: number): Composition | null
+  compositionAt(x: number, y: number, z: number, height?: number, sunlight?: number, resolution?: number): Composition | null
+  /** Height of the nitrogen glaciers' surface along a unit direction, above the mean radius, m; −∞ without ices. */
+  iceLevelAt(x: number, y: number, z: number): number
 }
+
+/**
+ * Sunlight on a slope over a day, relative to level ground there, at an
+ * equinox: `n` is the slope's unit normal, `up` the unit vertical (+Y the
+ * pole). The Sun then goes round in the equator's plane, so a surface
+ * collects ∫ max(0, n·s) dt ∝ √(n_x² + n_z²), the cosine of the latitude its
+ * normal points at. Left out: what the ground around hides near sunrise and
+ * sunset (little, since light comes in low then), and the seasons, which
+ * even out over an orbit.
+ */
+export function sunlightOn(nx: number, nz: number, upY: number): number {
+  return Math.hypot(nx, nz) / Math.sqrt(Math.max(1e-6, 1 - upY * upY))
+}
+
+/** How much lower the methane line runs on a slope with no sunlight than on level ground, m: on Pluto's equatorial ranges frost
+ * coats the slopes turned from the Sun over about a kilometre of height more than the others (Bertrand et al. 2020, fig. 1). */
+const SHADE_DROP = 1000
 
 /**
  * Analytic terrain for a roughly spherical body: the surface radius along any
@@ -181,10 +214,22 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     return mask * mask * (3 - 2 * mask) * value
   }
 
+  /** Height of the nitrogen's surface. */
+  const wander = params.ices?.nitrogenWander ?? 0
+  const iceTop = params.ices ? params.ices.nitrogenBelow + wander : -Infinity
+  function iceLevelAt(ux: number, uy: number, uz: number): number {
+    return params.ices ? params.ices.nitrogenBelow + wander * noiseIce(5 * ux, 5 * uy, 5 * uz) : -Infinity
+  }
+
   /** Height above the mean radius along a unit direction. */
   function heightAt(ux: number, uy: number, uz: number, resolution = 0): number {
     let h = roughness * fbm(ux, uy, uz, resolution) + ridges(ux, uy, uz, resolution) + (craters ? craters.height(ux, uy, uz) : 0)
       + (relief ? relief.height(ux, uy, uz, resolution) : 0)
+    // Nitrogen fills what lies lower, to its level; the shore is rounded over SHORE metres of height.
+    if (h < iceTop + SHORE) {
+      const level = iceLevelAt(ux, uy, uz), d = h - level
+      if (d < SHORE) h = d <= -SHORE ? level : level + (d + SHORE) ** 2 / (4 * SHORE)
+    }
     for (const p of pads) {
       const [px, py, pz] = p.at
       if (ux * px + uy * py + uz * pz < p.cos) continue
@@ -204,23 +249,32 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     return t * t * (3 - 2 * t)
   }
 
-  function compositionAt(x: number, y: number, z: number, height?: number): Composition | null {
+  /** Uneven edges: noise of `n` octaves from wavelength R / f down, about ±1, without those finer than `resolution`. */
+  function ragged(x: number, y: number, z: number, f: number, n: number, resolution: number): number {
+    let v = 0, a = 0.6
+    for (let i = 0; i < n && radius / f > 2 * resolution; i++) { v += a * noiseIce(x * f + 11, y * f, z * f); a *= 0.62; f *= 2.3 }
+    return v
+  }
+
+  function compositionAt(x: number, y: number, z: number, height?: number, sunlight = 1, resolution = 0): Composition | null {
     const ices = params.ices
     if (!ices) return null
     const len = Math.hypot(x, y, z)
     const ux = x / len, uy = y / len, uz = z / len
     const h = height ?? heightAt(ux, uy, uz)
-    // Patchiness: ice deposits wander by a few hundred metres of elevation.
-    const jitter = 400 * noiseIce(5 * ux, 5 * uy, 5 * uz)
-    const nitrogen = 1 - smooth(ices.nitrogenBelow - 300, ices.nitrogenBelow + 300, h + jitter)
-    const methane = (1 - nitrogen) * smooth(ices.methaneAbove - 300, ices.methaneAbove + 300, h + jitter)
+    // Under the nitrogen's level all is ice; it thins out to nothing over the rounded shore.
+    const nitrogen = h < iceTop + 2 * SHORE ? 1 - smooth(0.1 * SHORE, SHORE, h - iceLevelAt(ux, uy, uz)) : 0
+    // The methane line wanders by a few hundred metres of height from range to range, by tens within one.
+    const line = ices.methaneAbove - 400 * noiseIce(5 * ux, 5 * uy, 5 * uz) - SHADE_DROP * (1 - Math.min(1, sunlight))
+    const methane = h > line - 500 ? (1 - nitrogen) * smooth(-60, 60, h - line + 160 * ragged(ux, uy, uz, 300, 8, resolution)) : 0
     const lat = Math.asin(Math.max(-1, Math.min(1, uy))) * 180 / Math.PI
     const water = (1 - nitrogen - methane) * Math.min(1, 1.5 * freshnessAt(ux, uy, uz))
-    // The rest: tholin-rich ground, darkest in the equatorial belt; outside
-    // it a thin seasonal frost lightens it (counted as methane).
+    // The rest: tholin-rich ground, darkest in the equatorial belt; outside it thin seasonal frost (counted as methane) lies on
+    // half of it, in patches of all sizes from tens of kilometres down. The belt's edge is as ragged.
     const rest = 1 - nitrogen - methane - water
-    const belt = 1 - smooth(ices.tholinBelt * 0.7, ices.tholinBelt * 1.3, Math.abs(lat) + 15 * noiseIce(2 * ux + 7, 2 * uy, 2 * uz))
-    const tholin = rest * (0.45 + 0.55 * belt)
+    const uneven = ragged(ux, uy, uz, 9, 10, resolution)
+    const belt = 1 - smooth(-4, 4, Math.abs(lat) - ices.tholinBelt + 15 * noiseIce(2 * ux + 7, 2 * uy, 2 * uz) + 9 * uneven)
+    const tholin = rest * (1 - (1 - belt) * (0.25 + 0.6 * smooth(-0.35, 0.35, ragged(ux + 3, uy, uz, 40, 9, resolution))))
     return { tholin, nitrogen, methane: methane + rest - tholin, water }
   }
 
@@ -280,5 +334,5 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     return target
   }
 
-  return { radius, maxHeight, radiusAt, surfacePoint, normalAt, albedoAt, freshnessAt, massifAt, compositionAt }
+  return { radius, maxHeight, radiusAt, surfacePoint, normalAt, albedoAt, freshnessAt, massifAt, compositionAt, iceLevelAt }
 }

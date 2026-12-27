@@ -99,6 +99,9 @@ export function chartDirection(face: number, u: number, v: number, out: { x: num
 
 const seedNumber = (s: string) => Math.floor(seedRandom(s)() * 4294967296) | 0
 
+/** Half the height of the aprons of debris at the foot of the massifs, m. */
+const APRON = 120
+
 export function createRelief(radius: number, seed: string, p: ReliefParams): Relief {
   const m = p.massifs, hum = p.hummocks, cr = p.craters
   const noiseMassif = createNoise(`${m?.seed ?? seed}:massif`)
@@ -127,7 +130,9 @@ export function createRelief(radius: number, seed: string, p: ReliefParams): Rel
       f *= 2.03
     }
     // The region's edge buries the blocks rather than shrinking them: outliers stand alone in front of the range.
-    return Math.max(0, value - 1.6 * m!.amplitude * (1 - mask)) * smoothstep(4 * mask)
+    // What has fallen from them lies in an apron at their feet, rising ever more steeply over 2 APRON m up to the cliff.
+    const v = value - 1.6 * m!.amplitude * (1 - mask)
+    return (v >= APRON ? v : v <= -APRON ? 0 : (v + APRON) ** 2 / (4 * APRON)) * smoothstep(4 * mask)
   }
 
   // Size bands of a factor two. A band's cells are wide enough that a crater's ejecta never reaches past the
@@ -190,7 +195,7 @@ export function createRelief(radius: number, seed: string, p: ReliefParams): Rel
     return value
   }
 
-  const maxRise = (m ? (m.amplitude * (1 - m.gain ** m.octaves)) / (1 - m.gain) : 0)
+  const maxRise = (m ? (m.amplitude * (1 - m.gain ** m.octaves)) / (1 - m.gain) + APRON : 0)
     + (hum ? (hum.amplitude * (1 - hum.gain ** hum.octaves)) / (1 - hum.gain) : 0)
     // Of four neighbours in every band at most their rims stack.
     + bands.reduce((s, b) => s + 4 * RIM_RATIO * 2 * b.D, 0)

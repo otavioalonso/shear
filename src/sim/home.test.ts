@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { HOME, HOME_PARAMS, morningSite } from './home'
-import { createTerrain } from './terrain'
+import { createTerrain, sunlightOn } from './terrain'
 import { surfaceGravityOf, toBodyFixed } from './body'
 import { sunDirection } from './astro/sun'
 import {
@@ -68,6 +68,61 @@ describe('the home world', () => {
     if (lowN) expect(lowN2 / lowN).toBeGreaterThan(0.8)
     if (highN) expect(highCH4 / highN).toBeGreaterThan(0.6)
     expect(lowN + highN).toBeGreaterThan(0)
+  })
+})
+
+describe('the ices of the home world', () => {
+  const t = HOME.terrain
+  const sample = (n: number, fn: (x: number, y: number, z: number) => void) => {
+    for (let i = 0; i < n; i++) { const y = -1 + (2 * i + 1) / n, a = i * 2.399963, s = Math.sqrt(1 - y * y); fn(s * Math.cos(a), y, s * Math.sin(a)) }
+  }
+
+  it('nitrogen lies level: nothing is lower than its surface, and where it lies the ground is that surface', () => {
+    let ice = 0, n = 0
+    sample(6000, (x, y, z) => {
+      const h = t.radiusAt(x, y, z) - HOME.radius, level = t.iceLevelAt(x, y, z)
+      expect(h).toBeGreaterThan(level - 1e-6)
+      n++
+      if (t.compositionAt(x, y, z)!.nitrogen > 0.9) { ice++; expect(h - level).toBeLessThan(1.5) }
+      if (h > level + 5) expect(t.compositionAt(x, y, z)!.nitrogen).toBe(0)
+    })
+    expect(ice / n).toBeGreaterThan(0.05) // Sputnik Planitia: 5 % of Pluto; nitrogen-rich ground altogether some 20 %
+    expect(ice / n).toBeLessThan(0.2)
+  })
+
+  it('its surface slopes no more than a few hundredths of a degree', () => {
+    let most = 0
+    sample(500, (x, y, z) => {
+      const d = 1000 / HOME.radius, k = 1 / Math.hypot(x, y + d, z)
+      most = Math.max(most, Math.abs(t.iceLevelAt(x * k, (y + d) * k, z * k) - t.iceLevelAt(x, y, z)) / 1000)
+    })
+    expect(most).toBeGreaterThan(0)
+    expect(Math.atan(most) * 180 / Math.PI).toBeLessThan(0.06)
+  })
+
+  it('a slope collects the sunlight of the latitude its normal points at (equinox)', () => {
+    // Check against the integral over the day itself, for slopes that hide no part of it below their own horizon.
+    const day = (n: [number, number, number]) => {
+      let s = 0
+      for (let i = 0; i < 3600; i++) { const h = (i / 3600) * 2 * Math.PI; s += Math.max(0, n[0] * Math.cos(h) + n[2] * Math.sin(h)) }
+      return s / 3600
+    }
+    for (const lat of [0, 17, 50]) for (const tilt of [-30, 0, 30]) {
+      const a = (lat * Math.PI) / 180, b = ((lat + tilt) * Math.PI) / 180
+      const level: [number, number, number] = [Math.cos(a), Math.sin(a), 0], slope: [number, number, number] = [Math.cos(b), Math.sin(b), 0]
+      expect(sunlightOn(slope[0], slope[2], level[1])).toBeCloseTo(day(slope) / day(level), 3)
+    }
+    // Facing east or west at the equator, a slope loses in the afternoon what it gains in the morning.
+    expect(sunlightOn(Math.cos(0.5), Math.sin(0.5), 0)).toBeCloseTo(1, 12)
+  })
+
+  it('methane frost reaches lower where the Sun is weak, and never the reverse', () => {
+    let lower = 0
+    sample(3000, (x, y, z) => {
+      const lit = t.compositionAt(x, y, z, 1300, 1)!, shaded = t.compositionAt(x, y, z, 1300, 0.6)!
+      if (Math.abs(y) < 0.3) { expect(shaded.methane).toBeGreaterThanOrEqual(lit.methane - 1e-9); if (shaded.methane > lit.methane + 0.5) lower++ }
+    })
+    expect(lower).toBeGreaterThan(200)
   })
 })
 

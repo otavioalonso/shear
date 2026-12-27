@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
-import { HOME, HOME_PARAMS } from './home'
+import { HOME, HOME_PARAMS, newHomeWorld } from './home'
 import { corotatingVelocity, getBody, toBodyFixed, toInertial } from './body'
 import { DERELICT_ID, placeDerelict } from './derelict'
 import { floorOf, toFixed } from './observatory'
@@ -138,5 +138,36 @@ describe('worlds saved before the relief (schema 6)', () => {
     for (let i = 0; i < 240; i++) stepWorld(m)
     expect(roomOf(m, m.structures[DERELICT_ID], 'inside')).toBe('control')
     expect(m.players.inside.grounded && m.players.outside.grounded).toBe(true)
+  })
+})
+
+describe('worlds saved before the glaciers lay level (schema 7)', () => {
+  it('get them, with nobody left under the ice and no building near it', () => {
+    const w = newHomeWorld('me')
+    // A deep place, now under nitrogen, and somebody at its bottom.
+    const { nitrogenWander: _, ...ices } = HOME_TERRAIN.ices!
+    w.bodies.home = { ...w.bodies.home, terrain: { ...w.bodies.home.terrain, ices: { ...ices, nitrogenBelow: -9000 } } }
+    const before = bodyOf(w, 'home'), low = new Vector3()
+    let least = Infinity
+    for (let i = 0; i < 3000; i++) {
+      const y = -1 + (2 * i + 1) / 3000, s = Math.sqrt(1 - y * y), x = s * Math.cos(2.4 * i), z = s * Math.sin(2.4 * i), h = before.terrain.radiusAt(x, y, z)
+      if (h < least) { least = h; low.set(x, y, z) }
+    }
+    addPlayer(w, 'deep', 'home', [low.x, low.y, low.z])
+    const old = JSON.parse(serializeWorld(w))
+    old.schema = 7
+    const m = deserializeWorld(JSON.stringify(old)), body = bodyOf(m, 'home'), up = (id: string) => toBodyFixed(body, worldTime(m), load(m.players[id].pos))
+    expect(m.schema).toBe(WORLD_SCHEMA)
+    expect(m.bodies.home.terrain.ices).toEqual(HOME_TERRAIN.ices)
+    expect(m.bodies.home.terrain.pads).toEqual(w.bodies.home.terrain.pads)
+    const p = up('deep')
+    expect(p.length() - least).toBeGreaterThan(20)
+    expect(p.length() - body.terrain.radiusAt(p.x, p.y, p.z)).toBeCloseTo(1, 3)
+    expect(m.players.me.pos).toEqual(w.players.me.pos)
+    for (const s of Object.values(m.structures)) {
+      const at = load(s.site), u = at.clone().normalize()
+      expect(at.length() - body.terrain.radiusAt(at.x, at.y, at.z)).toBeCloseTo(0, 2)
+      expect(at.length() - body.radius).toBeGreaterThan(body.terrain.iceLevelAt(u.x, u.y, u.z) + 5)
+    }
   })
 })

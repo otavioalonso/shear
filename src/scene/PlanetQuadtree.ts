@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { albedoOf, type Terrain } from '../sim/terrain'
+import { albedoOf, sunlightOn, type Terrain } from '../sim/terrain'
 import { PALETTE } from './style'
 
 /**
@@ -201,15 +201,19 @@ const smoothstep = (a: number, b: number, x: number) => { const t = Math.max(0, 
 /**
  * The colour of the surface along a unit direction whose height above the
  * mean radius is `height`: its materials' colours weighted by composition,
- * times the albedo. Steep ground (`rock`) sheds its cover and shows the
- * water-ice bedrock.
+ * times the albedo. Steep ground (`rock`) sheds its soil and shows the
+ * water-ice bedrock; methane, frozen on from the gas, stays. `sunlight` and
+ * `resolution` are compositionAt's. out[3] is how much methane there is to
+ * make frost of (0..1): next to none on low ground in the dark belt.
  */
-export function surfaceColor(terrain: Terrain, x: number, y: number, z: number, height: number, rock: number, out: number[]): void {
-  const comp = terrain.compositionAt(x, y, z, height)
+export function surfaceColor(terrain: Terrain, x: number, y: number, z: number, height: number, rock: number, out: number[], sunlight = 1, resolution = 0): void {
+  const comp = terrain.compositionAt(x, y, z, height, sunlight, resolution)
   let albedo: number
+  out[3] = comp ? Math.min(1, 2 * comp.methane) : 0
   if (comp) {
-    for (const k of ['tholin', 'nitrogen', 'methane'] as const) comp[k] *= 1 - rock
-    comp.water += (1 - comp.water) * rock
+    comp.water += (comp.tholin + comp.nitrogen) * rock
+    comp.tholin *= 1 - rock
+    comp.nitrogen *= 1 - rock
     out[0] = out[1] = out[2] = 0
     for (const k of ['tholin', 'nitrogen', 'methane', 'water'] as const) {
       const p = PALETTE[k], w = comp[k] / luma(p[0], p[1], p[2])
@@ -223,6 +227,36 @@ export function surfaceColor(terrain: Terrain, x: number, y: number, z: number, 
   }
   const k = albedo / Math.max(1e-6, luma(out[0], out[1], out[2]))
   for (let i = 0; i < 3; i++) out[i] = Math.max(0, out[i] * k)
+}
+
+/**
+ * How far apart two points must be for the slope between them to say what
+ * the ground is made of, m. Loose soil lies some 10 m deep on old ground (4–5
+ * on the lunar maria, 10–15 in the highlands: McKay et al. 1991): a pit or a
+ * bank smaller than a few times that is soil all through, however steep; a
+ * taller cliff is bedrock.
+ */
+const CLIFF = 24
+
+/** Cosine of the slope over ±CLIFF at the corners of n × n squares of a node, row by row. */
+function broadSlopes(terrain: Terrain, node: QuadtreeNode, n: number): Float32Array {
+  const { face: { center: C, axisA: A, axisB: B }, offsetA, offsetB, size } = node, out = new Float32Array((n + 1) ** 2)
+  const e = new THREE.Vector3(), f = new THREE.Vector3(), q = new THREE.Vector3(), up = new THREE.Vector3(), step = CLIFF / terrain.radius
+  const at = (s: THREE.Vector3, k: number) => {
+    q.copy(up).addScaledVector(s, k * step).normalize()
+    return terrain.radiusAt(q.x, q.y, q.z, CLIFF / 2)
+  }
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const a = offsetA + (i / n) * size, b = offsetB + (j / n) * size
+      up.copy(cubeToSphere(C.x + A.x * a + B.x * b, C.y + A.y * a + B.y * b, C.z + A.z * a + B.z * b)).normalize()
+      e.copy(A).addScaledVector(up, -up.dot(A)).normalize()
+      f.crossVectors(up, e)
+      const gx = (at(e, 1) - at(e, -1)) / (2 * CLIFF), gy = (at(f, 1) - at(f, -1)) / (2 * CLIFF)
+      out[j * (n + 1) + i] = 1 / Math.sqrt(1 + gx * gx + gy * gy)
+    }
+  }
+  return out
 }
 
 /**
@@ -269,8 +303,10 @@ export function buildChunkData(address: ChunkAddress, resolution: number, terrai
 
   const count = chunkVertices(resolution)
   const position = new Float32Array(3 * count), normal = new Int16Array(4 * count), color = new Uint8Array(4 * count)
-  const c = [0, 0, 0], ices = !!terrain.compositionAt(1, 0, 0)
+  const c = [0, 0, 0, 0], ices = !!terrain.compositionAt(1, 0, 0)
   let bound = 0, top = 0
+  // Where the mesh is finer than a cliff is tall, the slope over the length of one is worked out apart, on a coarse grid.
+  const n0 = Math.min(8, Math.max(1, Math.ceil((resolution * spacingM) / CLIFF))), broad = spacingM < CLIFF ? broadSlopes(terrain, node, n0) : null
   for (let j = 0; j <= resolution; j++) {
     for (let i = 0; i <= resolution; i++) {
       const v = j * stride + i, k = (j + 1) * g + (i + 1), e = 3 * (k + 1), w = 3 * (k - 1), n = 3 * (k + g), s = 3 * (k - g)
@@ -285,22 +321,22 @@ export function buildChunkData(address: ChunkAddress, resolution: number, terrai
       position[3 * v] = px; position[3 * v + 1] = py; position[3 * v + 2] = pz
       bound = Math.max(bound, Math.hypot(px, py, pz))
       top = Math.max(top, height[k])
-      // Loose ground lies at up to about 32°, its angle of repose; steeper is bedrock, and so are the massifs but for their gentle slopes.
-      const massif = terrain.massifAt(dx, dy, dz)
-      const rock = Math.max(smoothstep(0.88, 0.8, up), massif * smoothstep(0.985, 0.93, up))
-      // Frost keeps where the Sun is weakest: on slopes turned to the pole. Ratio of noon sunlight there to that on the level (equinox).
-      let frost = 0
-      if (ices) {
-        const cosLat = Math.sqrt(Math.max(1e-6, 1 - dy * dy))
-        // The Sun at noon stands over the equator: its direction (dx, 0, dz) / cos(lat).
-        const noon = (nx * dx + nz * dz) / cosLat
-        frost = smoothstep(0.02, 0.35, 1 - noon / cosLat)
+      // Loose ground lies at up to about 32°, its angle of repose; a steeper cliff is bedrock, and so are the massifs, but soil
+      // stays on their gentle slopes and on ledges.
+      let slope = up
+      if (broad) {
+        const x = (i / resolution) * n0, y = (j / resolution) * n0, a = Math.min(n0 - 1, Math.floor(x)), b = Math.min(n0 - 1, Math.floor(y)), q = b * (n0 + 1) + a
+        slope = (1 - (y - b)) * (broad[q] + (x - a) * (broad[q + 1] - broad[q])) + (y - b) * (broad[q + n0 + 1] + (x - a) * (broad[q + n0 + 2] - broad[q + n0 + 1]))
       }
+      const massif = terrain.massifAt(dx, dy, dz)
+      const rock = Math.max(smoothstep(0.88, 0.8, slope), massif * smoothstep(0.985, 0.93, slope)) * (broad ? smoothstep(0.995, 0.95, up) : 1)
+      // Frost keeps where the Sun is weakest, on slopes turned to the pole, where there is methane for it.
+      const sunlight = ices ? sunlightOn(nx, nz, dy) : 1, shade = ices ? smoothstep(0.06, 0.35, 1 - sunlight) : 0
       normal[4 * v] = Math.round(nx * 32767); normal[4 * v + 1] = Math.round(ny * 32767); normal[4 * v + 2] = Math.round(nz * 32767)
       normal[4 * v + 3] = Math.round(rock * 32767)
-      surfaceColor(terrain, dx, dy, dz, height[k], rock, c)
+      surfaceColor(terrain, dx, dy, dz, height[k], rock, c, sunlight, spacingM)
       for (let m = 0; m < 3; m++) color[4 * v + m] = Math.min(255, Math.round(255 * Math.sqrt(c[m])))
-      color[4 * v + 3] = Math.round(255 * frost)
+      color[4 * v + 3] = Math.round(255 * shade * c[3])
     }
   }
   // Skirts: the border vertices again, lowered.

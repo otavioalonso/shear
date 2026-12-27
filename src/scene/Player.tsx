@@ -6,7 +6,7 @@ import { PLAYER_PARAMS, defaultHeading, type PlayerInput } from '../sim/player'
 import { findImpact } from '../sim/predict'
 import { latLon, orbitalElements } from '../sim/orbit'
 import { advance, displayPos, displayTime, type Runner } from '../sim/runner'
-import { corotatingVelocity, toBodyFixed, toInertial } from '../sim/body'
+import { corotatingVelocity, ground, toBodyFixed, toInertial } from '../sim/body'
 import { DEG } from '../sim/astro/constants'
 import { NOBODY, bodyOf, worldTime } from '../sim/world'
 import { DERELICT_ID, beaconSignal } from '../sim/derelict'
@@ -282,7 +282,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       if (!me.grounded) {
         const impact = game.prediction?.reason === 'impact' ? game.prediction.time : null
         Object.assign(stats, orbitalElements(t.pos, t.vel, body), {
-          alt: t.pos.length() - body.terrain.radiusAt(t.pos.x, t.pos.y, t.pos.z) - params.radius,
+          alt: t.pos.length() - ground.radiusAt(body, worldTime(runner.world), t.pos) - params.radius,
           impact,
         })
         // A period only means something if the orbit completes.

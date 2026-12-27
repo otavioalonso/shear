@@ -54,15 +54,19 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
 
   const bearing = 2 * Math.PI * rng()
   const dist = DISTANCE[0] + (DISTANCE[1] - DISTANCE[0]) * rng()
-  const centre = offset(up, dist * Math.cos(bearing), dist * Math.sin(bearing))
-  let best = centre, bestR = -Infinity
+  let best = up, bestR = -Infinity
   const n = Math.round(SEARCH_RADIUS / SEARCH_STEP)
-  for (let i = -n; i <= n; i++) {
-    for (let j = -n; j <= n; j++) {
-      if (i * i + j * j > n * n) continue
-      const d = offset(centre, i * SEARCH_STEP, j * SEARCH_STEP)
-      const r = body.terrain.radiusAt(d.x, d.y, d.z)
-      if (r > bestR) { bestR = r; best = d }
+  // Nobody builds on a glacier: if the spot turns out to be one, try the other directions in turn.
+  const onIce = () => bestR - body.radius < body.terrain.iceLevelAt(best.x, best.y, best.z) + 5
+  for (let turn = 0; turn < 8 && (turn === 0 || onIce()); turn++) {
+    const b = bearing + (turn * Math.PI) / 4, centre = offset(up, dist * Math.cos(b), dist * Math.sin(b))
+    for (let i = -n; i <= n; i++) {
+      for (let j = -n; j <= n; j++) {
+        if (i * i + j * j > n * n) continue
+        const d = offset(centre, i * SEARCH_STEP, j * SEARCH_STEP)
+        const r = body.terrain.radiusAt(d.x, d.y, d.z)
+        if (r > bestR) { bestR = r; best = d }
+      }
     }
   }
   const site = body.terrain.surfacePoint(best.x, best.y, best.z)

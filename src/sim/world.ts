@@ -172,7 +172,7 @@ export type Command =
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 7
+export const WORLD_SCHEMA = 8
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -739,6 +739,27 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
       }
     }
     return { ...w, schema: 7 }
+  },
+  // 7 → 8: the home world's nitrogen lies level in the low ground (terrain.ts),
+  // which is higher there than it was: people go up with it. Its level stays
+  // clear below any building.
+  7: (w) => {
+    const bodies = w.bodies as Record<string, BodyParams>
+    const old = bodies.home, ices = HOME_TERRAIN.ices!
+    if (old?.terrain.ices) {
+      const lowest = Math.min(Infinity, ...(old.terrain.pads ?? []).map(p => p.height))
+      const nitrogenBelow = Math.min(ices.nitrogenBelow, lowest - ices.nitrogenWander! - 20)
+      bodies.home = { ...old, terrain: { ...old.terrain, ices: { ...ices, nitrogenBelow } } }
+      const body = getBody(bodies.home), t = worldTime(w as unknown as WorldState)
+      for (const p of Object.values(w.players as Record<string, PlayerState>)) {
+        if (p.bodyId !== 'home') continue
+        const pos = load(p.pos), least = ground.radiusAt(body, t, pos) + PLAYER_PARAMS.radius
+        // Under the pads' level only indoors is anyone below the open ground; floors have not moved.
+        const indoors = Object.values(w.structures as Record<string, Structure>).some(s => s.building && s.bodyId === 'home' && roomAt(s.building, toBodyFixed(body, t, pos)))
+        if (!indoors && pos.length() < least) store(pos.setLength(least), p.pos)
+      }
+    }
+    return { ...w, schema: 8 }
   },
 }
 

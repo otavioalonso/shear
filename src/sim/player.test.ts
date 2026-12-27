@@ -159,6 +159,34 @@ describe('leaving and returning to the ground', () => {
     expect(relVelOf(s).length()).toBeGreaterThan(17)
   })
 
+  it('comes down to stay: no bounce at any landing speed on the home world, just a skid at the traction limit', () => {
+    const site = morningSite(HOME, 2461041.5, 0, 30)
+    for (const side of [5, 20, 40]) for (let k = 0; k < 6; k++) {
+      const d = site.clone().add(new Vector3(1e-4 * k, 2e-4 * k, 0)).normalize()
+      const s = createPlayer('p', HOME, [d.x, d.y, d.z], 0), up = posOf(s).normalize(), east = new Vector3(0, 1, 0).cross(up).normalize()
+      const p = posOf(s).addScaledVector(up, 10), v = corotatingVelocity(HOME, p).addScaledVector(east, side)
+      Object.assign(s, { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z], grounded: false, flying: true })
+      const speed = () => velOf(s).sub(corotatingVelocity(HOME, posOf(s))).length()
+      let tick = 0, most = 0
+      const next = () => stepPlayer(s, input(s), HOME, tick++ * SIM_DT)
+      while (!s.grounded && tick < 1e4) next()
+      const v0 = speed(), t0 = tick
+      expect(s.grounded).toBe(true)
+      while (speed() > 0.1 && tick < t0 + 2000) {
+        next()
+        const f = toBodyFixed(HOME, tick * SIM_DT, posOf(s))
+        most = Math.max(most, f.length() - HOME.terrain.radiusAt(f.x, f.y, f.z) - P.radius)
+      }
+      expect(most).toBeLessThan(0.5)
+      // Stopped by traction: v / a, a little more where the ground throws it about.
+      expect((tick - t0) * SIM_DT).toBeLessThan(1.5 * v0 / P.groundAccel + 0.1)
+      expect(s.landing).toBeUndefined()
+      // And the jetpack still lifts off at once.
+      stepPlayer(s, input(s, { jet: true }), HOME, tick * SIM_DT)
+      expect(s.grounded).toBe(false)
+    }
+  })
+
   it('leaves the ground when running faster than the ground curves away', () => {
     const s = fresh()
     const v = load(headingAt(s)).multiplyScalar(100) // above circular speed sqrt(mu/R) ≈ 69 m/s
