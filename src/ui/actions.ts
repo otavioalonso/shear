@@ -57,9 +57,9 @@ export function cleanNearby() {
     toast('Go up to the observing floor, by the telescope, to clean it.', 'bad')
     return
   }
-  if (!runner.world.structures[id].condition?.dust) { toast('The lens is already clean.', 'info'); return }
+  if (!runner.world.structures[id].condition?.dust) { toast('The mirror is already clean.', 'info'); return }
   submit(runner, { type: 'clean', player: game.localId, structureId: id }, r => toast(r.ok
-    ? 'You climb to the finder camera on the side of the tube and brush the dust and frost off its lens.'
+    ? 'You sweep the great mirror with a jet of carbon-dioxide snow. Dust and frost lift off; it is bright again.'
     : `Cannot clean it: ${r.error}`, r.ok ? 'good' : 'bad'))
 }
 

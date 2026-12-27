@@ -17,15 +17,15 @@ import { createWorld, type Job } from '../sim/world'
 import { loadCatalog } from '../testing/catalog'
 import { campaigns, instruments, stages } from './registry'
 import type { CalibratedCatalog, FocusCurve } from './products'
-import { FOCUS_TRUTH, focusFrames } from '../testing/fixtures'
+import { FIELD, FOCUS_TRUTH, focusFrames } from '../testing/fixtures'
 
 const sky = createSkyModel(loadCatalog(), UNIVERSE_DEFAULTS.seed)
-const camera = instruments.get('starter-camera')!
+const camera = instruments.get('prime-focus')!
 const ctx: Omit<StageContext, 'random'> & { seedRandom: typeof seedRandom } = {
   sky, instrument: id => instruments.get(id), seedRandom,
 }
 const meta = { createdBy: 'p', createdTick: 0 }
-const target = { ra: 83.8, dec: -5.4 } // Orion's belt
+const target = FIELD
 
 const job = (id: string, frame: Job['request']['frame'], exposure: number): Job => ({
   id, kind: 'observation', owner: 'p', structureId: 'scope', startTick: 1000, endTick: 1000,
@@ -38,7 +38,7 @@ const run = (id: string, inputs: Record<string, DataProduct[]>, params = {}) =>
 describe('First Light, end to end', () => {
   const biases = [1, 2, 3].map(i => observe(job(`b${i}`, 'bias', 0)))
   const flats = [1, 2, 3].map(i => observe(job(`f${i}`, 'flat', 5)))
-  const scienceJob = job('sci', 'science', 10)
+  const scienceJob = job('sci', 'science', 30)
   const science = observe(scienceJob)
   const truth = synthesize({ universe: UNIVERSE_DEFAULTS, body: ASTEROID, structureId: 'scope', job: scienceJob, instrument: camera, sky }).truth
 
@@ -64,11 +64,11 @@ describe('First Light, end to end', () => {
   it('finds where the camera really pointed', () => {
     const reported = radecToVector(target.ra * DEG, target.dec * DEG)
     const real = radecToVector(truth.ra * DEG, truth.dec * DEG)
-    // The mount was off by arcminutes...
-    expect(Math.acos(Math.min(1, reported.dot(real))) / ARCSEC).toBeGreaterThan(60)
-    // ...and the solved field centre (the sky position of the centre pixel) lands within half a pixel of the truth.
+    // The mount was off by many pixels...
+    expect(Math.acos(Math.min(1, reported.dot(real))) / ARCSEC).toBeGreaterThan(5)
+    // ...and the solved field centre (the sky position of the centre pixel) lands within a fifth of a pixel of the truth.
     const solvedCentre = fromStandard(tangentPlane(target.ra, target.dec), cat.wcs.a[2], cat.wcs.a[5])
-    expect(Math.acos(Math.min(1, solvedCentre.dot(real))) / ARCSEC).toBeLessThan(12)
+    expect(Math.acos(Math.min(1, solvedCentre.dot(real))) / ARCSEC).toBeLessThan(0.08)
   })
 
   it('places matched stars on the sky to a fraction of a pixel', () => {
@@ -93,10 +93,10 @@ describe('First Light, end to end', () => {
     expect(cat.zeroPoint).toBeLessThan(expected + 0.15)
   })
 
-  it('recovers simulated (fainter-than-catalog) stars with sensible magnitudes', () => {
+  it('measures stars to V = 20 at their magnitudes', () => {
     const errs: number[] = []
     for (const s of truth.stars) {
-      if (s.source !== 'simulated' || s.vmag > 11) continue
+      if (s.source !== 'simulated' || s.vmag > 20) continue
       let best = -1, bd = 1.5
       for (let k = 0; k < cat.x.length; k++) {
         const d = Math.hypot(cat.x[k] - s.x, cat.y[k] - s.y)
@@ -118,7 +118,7 @@ describe('First Light, end to end', () => {
     // Found and claimed: dusty and out of focus.
     world.structures.scope = {
       id: 'scope', kind: 'telescope', owner: 'p', bodyId: 'asteroid', site: [0, 1000, 0], instrumentId: camera.id,
-      condition: { dust: 0.4, focuser: FOCUS_TRUTH + 0.06, bestFocus: FOCUS_TRUTH },
+      condition: { dust: 0.4, focuser: FOCUS_TRUTH + 0.35, bestFocus: FOCUS_TRUTH },
     }
     expect(progress()).toEqual(['find', 'power'])
     world.structures.scope.condition!.dust = 0

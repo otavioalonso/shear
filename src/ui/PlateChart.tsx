@@ -12,8 +12,9 @@ import type { PlateState } from './workbenchState'
 const PICK = 9
 /** Residual whiskers are drawn this many times longer than they are. */
 const WHISKER = 40
-/** Chart stars brighter than this get their names. */
-const LABEL_MAG = 4.5
+/** The brightest chart stars drawn, and those of them that get their magnitudes written. */
+const SHOWN = 120
+const LABELLED = 10
 
 /**
  * The plate-solving chart: your frame (north up), its brightest detections
@@ -59,7 +60,7 @@ export default function PlateChart({ plate }: { plate: PlateState }) {
 
   // Where each chart star falls on the frame now.
   const scale = cat.header.pixelScale * ARCSEC
-  const placed = useMemo(() => refs.map(r => {
+  const placed = useMemo(() => refs.slice(0, SHOWN).map(r => {
     const [x, y] = placement.fit
       ? skyToPlate(placement.fit, r.xi, r.eta)
       : (() => {
@@ -103,18 +104,19 @@ export default function PlateChart({ plate }: { plate: PlateState }) {
     })
     // The chart.
     g.font = `${11 * unit}px system-ui, sans-serif`
-    for (const { r, x, y } of placed) {
-      if (x < -50 || y < -50 || x > w + 50 || y > h + 50 || r.vmag > 8) continue
-      const size = (2 + Math.max(0, 7.5 - r.vmag) * 0.9) * unit
+    const faintest = placed.length ? placed[placed.length - 1].r.vmag : 0
+    for (const [k, { r, x, y }] of placed.entries()) {
+      if (x < -50 || y < -50 || x > w + 50 || y > h + 50) continue
+      const size = (3 + Math.max(0, faintest - r.vmag) * 0.9) * unit
       const isSel = r.id === selected, isPaired = pairedRefs.has(r.id)
       g.strokeStyle = isSel ? '#fff' : isPaired ? '#9be3b4' : '#ffb35c'
       g.lineWidth = (isSel ? 2.5 : 1.5) * unit
       g.beginPath()
       g.moveTo(x, Y(y) - size); g.lineTo(x + size, Y(y)); g.lineTo(x, Y(y) + size); g.lineTo(x - size, Y(y)); g.closePath()
       g.stroke()
-      if (r.vmag < LABEL_MAG || isSel) {
+      if (k < LABELLED || isSel) {
         g.fillStyle = isSel ? '#fff' : 'rgba(255, 210, 150, 0.85)'
-        g.fillText(`${r.id}  ${r.vmag.toFixed(1)}`, x + size + 3 * unit, Y(y) - size)
+        g.fillText(isSel ? `${r.id}  ${r.vmag.toFixed(1)}` : r.vmag.toFixed(1), x + size + 3 * unit, Y(y) - size)
       }
     }
   }, [base, bright, placed, pairs, selected, score, cat, w, h, fluxMax])
@@ -134,7 +136,7 @@ export default function PlateChart({ plate }: { plate: PlateState }) {
     let star: string | null = null, sd = tol
     for (const p of placed) {
       const d = Math.hypot(p.x - x, p.y - y)
-      if (d < sd && p.r.vmag <= 8) { sd = d; star = p.r.id }
+      if (d < sd) { sd = d; star = p.r.id }
     }
     let det = -1, dd = tol
     if (selected) {

@@ -2,6 +2,7 @@ import { Vector3 } from 'three'
 import { DEG } from '../astro/constants'
 import { contentHash } from '../hash'
 import { gaussian, poisson, seedRandom } from '../random'
+import { cellsInCone } from './cells'
 import { galacticLatitude } from './galactic'
 
 /**
@@ -12,15 +13,25 @@ import { galacticLatitude } from './galactic'
  * Counts follow approximate all-sky cumulative star counts N(<V) per square
  * degree (Allen's Astrophysical Quantities), scaled with galactic latitude
  * (about ten times denser in the plane than at the poles).
+ *
+ * Below V = 15 (`deepStarsInCone`), what a large telescope sees: the same
+ * idea in much smaller cells (sky/cells.ts).
  */
 
-/** log10 of the all-sky average N(<V) per deg², at V = 8, 10, ..., 18. */
-const LOG_COUNTS = [0.0, 0.89, 1.75, 2.53, 3.2, 3.78]
+/**
+ * log10 of the all-sky average N(<V) per deg², at V = 8, 10, ..., 26. To 18,
+ * Allen. Beyond, the counts flatten as we look out through the Galaxy:
+ * they are drawn to pass through Gaia DR3's 1.81 × 10⁹ sources over the sky
+ * (log N = 4.64) at its limit, G ≈ 21 (V ≈ 21.7), and carried on with a
+ * shrinking slope, an extrapolation good to perhaps a factor of 2 at V = 25.
+ */
+const LOG_COUNTS = [0.0, 0.89, 1.75, 2.53, 3.2, 3.78, 4.28, 4.68, 4.98, 5.2]
 const V0 = 8
 const DV = 2
 
 export const SYNTHETIC_BRIGHT = 8   // stars brighter than this come from the real catalog
-export const SYNTHETIC_DEPTH = 15   // faintest simulated star
+export const SYNTHETIC_DEPTH = 15   // faintest star of the coarse generator
+export const DEEP_DEPTH = 25        // faintest simulated star
 
 /** All-sky average number of stars per deg² brighter than V. */
 export function countsBrighterThan(v: number): number {
@@ -149,6 +160,49 @@ export function syntheticStarsInCone(seed: string, centre: Vector3, radius: numb
     for (const s of cellStars(seed, cell)) {
       if (s.vmag < magLimit && s.unit.dot(centre) >= cosR) out.push(s)
     }
+  }
+  return out
+}
+
+/**
+ * Star density at galactic latitude b relative to the all-sky average, for
+ * stars fainter than V = 15: more strongly gathered to the plane, 50 times
+ * the pole's density there. The pole then has 2,000 per deg² to V = 20,
+ * as star counts give (Bahcall & Soneira 1980).
+ */
+export function deepLatitudeFactor(b: number): number {
+  return (1 + 49 * Math.exp(-Math.abs(b) / B0)) / MEAN_DEEP
+}
+const MEAN_DEEP = 1 + 49 * (B0 / (1 + B0 * B0))
+
+const deepCache = new Map<string, SimStar[]>()
+
+/** Simulated stars of 15 < V < min(magLimit, 25) within `radius` (rad, a degree or so at most) of `centre`. */
+export function deepStarsInCone(seed: string, centre: Vector3, radius: number, magLimit: number): SimStar[] {
+  const out: SimStar[] = []
+  if (magLimit <= SYNTHETIC_DEPTH) return out
+  const cosR = Math.cos(radius)
+  const n0 = countsBrighterThan(SYNTHETIC_DEPTH), n1 = countsBrighterThan(DEEP_DEPTH)
+  for (const cell of cellsInCone(centre, radius)) {
+    const key = `${seed}|${cell.key}`
+    let stars = deepCache.get(key)
+    if (!stars) {
+      const rng = seedRandom(contentHash({ seed, deep: cell.key, v: 1 }))
+      const count = poisson(rng, deepLatitudeFactor(galacticLatitude(cell.centre)) * (n1 - n0) * cell.solidAngle * SR_TO_DEG2)
+      stars = Array.from({ length: count }, (_, k) => ({
+        unit: cell.place(rng),
+        vmag: inverseCounts(n0 + rng() * (n1 - n0)),
+        // Faint field stars are mostly red dwarfs a kiloparsec or more away.
+        bv: Math.max(-0.3, Math.min(2.0, 1.2 + 0.35 * gaussian(rng))),
+        pmra: 4 * gaussian(rng),
+        pmdec: 4 * gaussian(rng),
+        parallax: Math.abs(0.4 + 0.4 * gaussian(rng)),
+        id: `deep:${cell.key}:${k}`,
+      }))
+      if (deepCache.size >= CACHE_LIMIT) deepCache.delete(deepCache.keys().next().value!)
+      deepCache.set(key, stars)
+    }
+    for (const s of stars) if (s.vmag < magLimit && s.unit.dot(centre) >= cosR) out.push(s)
   }
   return out
 }

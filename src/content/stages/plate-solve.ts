@@ -30,7 +30,7 @@ import { KIND, type CalibratedCatalog, type SourceCatalog } from '../products'
  */
 
 /** How far beyond the frame the chart of known stars reaches, deg (room for a mount far off). */
-export const CHART_MARGIN = 3
+export const CHART_MARGIN = 0.04
 /** Pixel offsets are divided by this before fitting, so the terms are of order 1 (conditioning). */
 const NORM = 512
 
@@ -175,7 +175,7 @@ export const MIN_PAIRS = 6
 
 export const stage: Stage = {
   id: 'plate-solve',
-  version: '1',
+  version: '2',
   name: 'Plate solve (by hand)',
   description:
     'Lay the chart of stars you know over your frame, pair stars with detections, and fit where each pixel '
@@ -184,7 +184,7 @@ export const stage: Stage = {
   params: {
     pairs: { type: 'pairs', label: 'Your pairs', help: 'Detections paired with known stars, made on the chart.' },
     model: { type: 'select', label: 'Model', default: 'linear', options: ['linear', 'quadratic'],
-      help: 'Linear: shift, rotation, scale and shear (6 numbers). Quadratic adds the lens\'s distortion (12): '
+      help: 'Linear: shift, rotation, scale and shear (6 numbers). Quadratic adds the corrector\'s distortion (12): '
         + 'it needs more pairs, spread to the corners, or it fits your pairs and nothing else.' },
     confirmRadius: { type: 'number', label: 'Confirm radius', default: 2, min: 0.5, max: 6, step: 0.5, unit: 'pixels',
       help: 'Other known stars count as confirmations when the solution puts them this close to a detection.' },

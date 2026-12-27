@@ -106,7 +106,6 @@ export interface ObservationRequest {
 
 /** Discrete, validated changes to the world (unlike per-tick movement input). */
 export type Command =
-  | { type: 'deploy', player: string, id: string, kind: string, instrumentId?: string }
   | { type: 'observe', player: string, id: string, structureId: string, request: ObservationRequest }
   | { type: 'complete-step', player: string, campaignId: string, stepId: string }
   | { type: 'learn', player: string, knowledgeId: string }
@@ -127,7 +126,7 @@ export type Command =
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 3
+export const WORLD_SCHEMA = 4
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -248,20 +247,6 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
   const t = worldTime(world)
 
   switch (cmd.type) {
-    case 'deploy': {
-      if (!ID_RE.test(cmd.id) || world.structures[cmd.id]) return fail('bad or taken id')
-      if (!player.grounded) return fail('must be on the ground')
-      if (cmd.kind !== 'telescope') return fail(`unknown structure ${cmd.kind}`)
-      if (typeof cmd.instrumentId !== 'string') return fail('a telescope needs an instrument')
-      const body = bodyOf(world, player.bodyId)
-      const fixed = toBodyFixed(body, t, load(player.pos))
-      const site = body.terrain.surfacePoint(fixed.x, fixed.y, fixed.z)
-      world.structures[cmd.id] = {
-        id: cmd.id, kind: cmd.kind, owner: cmd.player, bodyId: body.id,
-        site: store(site, [0, 0, 0]), instrumentId: cmd.instrumentId,
-      }
-      return { ok: true }
-    }
     case 'observe': {
       if (!ID_RE.test(cmd.id) || world.jobs[cmd.id]) return fail('bad or taken id')
       const s = world.structures[cmd.structureId]
@@ -500,6 +485,31 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
       }
     }
     return { ...w, schema: 3 }
+  },
+  // 3 → 4: the small cameras (the finder on the tube, the 20 cm astrograph)
+  // are gone; the 4-metre telescope takes every picture. Exposures made with
+  // them go too, and a campaign under way starts again from its first
+  // exposure: its frames no longer exist. Finished campaigns and what they
+  // taught stay. A slipped focuser slips further: at f/2.95 it takes six
+  // times the travel to blur the stars as much as it did the small camera's.
+  3: (w) => {
+    const structures: Record<string, Structure> = {}
+    for (const [id, s] of Object.entries(w.structures as Record<string, Structure>)) {
+      if (s.kind === 'telescope' && !s.building) continue
+      const c = s.condition
+      if (c && Math.abs(c.focuser - c.bestFocus) > 0.02) {
+        c.focuser = Math.min(FOCUSER_RANGE[1], Math.max(FOCUSER_RANGE[0], +(c.bestFocus + 6 * (c.focuser - c.bestFocus)).toFixed(3)))
+      }
+      structures[id] = s.kind === 'telescope' ? { ...s, instrumentId: 'prime-focus' } : s
+    }
+    const progress = w.progress as WorldState['progress']
+    for (const mine of Object.values(progress)) {
+      if (mine['first-light'] && !mine['first-light'].includes('calibrate')) {
+        mine['first-light'] = mine['first-light'].filter(step => ['find', 'power', 'clean'].includes(step))
+      }
+      if (mine.parallax && !mine.parallax.includes('fit')) delete mine.parallax
+    }
+    return { ...w, schema: 4, structures, jobs: {}, progress }
   },
 }
 

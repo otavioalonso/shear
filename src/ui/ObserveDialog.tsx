@@ -8,9 +8,10 @@ import { submit } from '../sim/runner'
 import { FOCUSER_RANGE, altitudeAt, bodyOf, worldTime, type ObservationRequest } from '../sim/world'
 import { game, toast } from '../scene/game'
 import { nearestTelescope } from './actions'
-import { nearbyStars } from './targets'
+import { fillTime, pixelScaleArcsec } from '../sim/optics/instrument'
+import { MIN_EXPOSURE, nearbyStars } from './targets'
 
-const DEFAULT_EXPOSURE: Record<ObservationRequest['frame'], number> = { science: 10, bias: 0, flat: 5, dark: 10 }
+const DEFAULT_EXPOSURE: Record<ObservationRequest['frame'], number> = { science: 30, bias: 0, flat: 5, dark: 30 }
 
 /**
  * Choose a frame type and an exposure. Science frames point where you were
@@ -23,8 +24,9 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
   const [exposure, setExposure] = useState(DEFAULT_EXPOSURE.science)
   // Point where you look, or at a named star (for coming back to the same field).
   const [aim, setAim] = useState('look')
-  const stars = useMemo(() => (game.sky
-    ? nearbyStars(game.sky, julianDate(runner.world.universe.epochJD, worldTime(runner.world))) : []), [runner])
+  const instrument = scope ? instruments.get(runner.world.structures[scope]?.instrumentId ?? '') : undefined
+  const stars = useMemo(() => (game.sky && instrument
+    ? nearbyStars(game.sky, julianDate(runner.world.universe.epochJD, worldTime(runner.world)), instrument) : []), [runner, instrument])
 
   const target = useMemo(() => {
     const world = runner.world
@@ -42,7 +44,13 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
     const sunSep = Math.acos(Math.max(-1, Math.min(1, dir.dot(game.sunDir)))) / DEG
     return { ra, dec, alt, sunSep }
   }, [runner, scope, aim, stars])
-  const instrument = scope ? instruments.get(runner.world.structures[scope]?.instrumentId ?? '') : undefined
+  // The brightest star the frame will hold: over a few fill times it bleeds down its columns.
+  const flood = useMemo(() => {
+    if (!game.sky || !instrument || frame !== 'science') return null
+    const s = game.sky.reference({ ra: target.ra * DEG, dec: target.dec * DEG, radius: 0.07 * DEG, magLimit: 12 })
+      .sort((a, b) => a.vmag - b.vmag)[0]
+    return s && exposure > 100 * fillTime(instrument, s.vmag) ? s : null
+  }, [instrument, frame, target, exposure])
   const condition = scope ? runner.world.structures[scope]?.condition : undefined
   const [focuser, setFocuser] = useState(condition?.focuser ?? 0)
 
@@ -81,26 +89,30 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <p className="note">
-        {frame === 'science' && (aim === 'look' ? 'Photograph the sky where you are looking.' : 'Photograph the field around this star.')}
+        {frame === 'science' && (aim === 'look' ? `Photograph the sky where you are looking: ${instrument ? ((instrument.detector.nx * pixelScaleArcsec(instrument)) / 60).toFixed(0) : 7}′ across, a quarter of the Moon's width as seen from Earth.` : 'Photograph the field around this star.')}
         {frame === 'bias' && 'Shutter closed, zero seconds: the detector\'s offset and read noise.'}
         {frame === 'flat' && 'The calibration lamp lights the detector evenly: how each pixel responds.'}
         {frame === 'dark' && 'Shutter closed: the dark current that builds up during an exposure.'}
       </p>
       {frame !== 'bias' && (
-        <label>Exposure (s) <input type="number" min={0.1} max={600} step={0.5} value={exposure}
-          onChange={e => setExposure(Math.max(0.1, Math.min(600, Number(e.target.value) || 0.1)))} /></label>
+        <label>Exposure (s) <input type="number" min={MIN_EXPOSURE} max={600} step={0.1} value={exposure}
+          onChange={e => setExposure(Math.max(MIN_EXPOSURE, Math.min(600, Number(e.target.value) || MIN_EXPOSURE)))} /></label>
       )}
       {condition && (
         <label>Focuser (mm) <input type="number" min={FOCUSER_RANGE[0]} max={FOCUSER_RANGE[1]} step={0.01} value={focuser}
           onChange={e => setFocuser(+Math.max(FOCUSER_RANGE[0], Math.min(FOCUSER_RANGE[1], Number(e.target.value) || 0)).toFixed(3))} /></label>
       )}
-      {condition && condition.dust > 0 && <p className="note bad">The lens is dusty: about {Math.round(condition.dust * 100)} % of it is covered. Press C to clean it.</p>}
+      {condition && condition.dust > 0 && <p className="note bad">The mirror is dusty: about {Math.round(condition.dust * 100)} % of it is covered. Press C to clean it.</p>}
       {frame === 'science' && stars.length > 0 && (
-        <label>Point at <select value={aim} onChange={e => setAim(e.target.value)}>
+        <label>Point at <select value={aim} onChange={e => {
+          setAim(e.target.value)
+          setExposure(stars.find(s => s.id === e.target.value)?.exposure ?? DEFAULT_EXPOSURE.science)
+        }}>
           <option value="look">where you look</option>
           {stars.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select></label>
       )}
+      {flood && <p className="note bad">A star of V = {flood.vmag.toFixed(1)} is in this field. It will flood the detector and bleed down it: look beside it, or expose for less.</p>}
       {frame === 'science' && (
         <table className="kv"><tbody>
           <tr><td>RA</td><td>{(target.ra / 15).toFixed(3)} h</td></tr>

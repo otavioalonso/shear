@@ -5,7 +5,7 @@ import { ARCSEC, DEG } from '../../sim/astro/constants'
 import { radecToVector, vectorToRadec } from '../../sim/astro/frames'
 import { fromStandard, pixelToStandard, tangentPlane } from '../../sim/sky/projection'
 import {
-  KIND, type AstrometricCatalog, type ParallaxSolution, type StarAstrometry,
+  KIND, isPointlike, type AstrometricCatalog, type ParallaxSolution, type StarAstrometry,
 } from '../products'
 
 /**
@@ -17,18 +17,20 @@ import {
  * 1. Every frame's positions are put on the standard coordinates (ξ east,
  *    η north) its header nominally implies (pixel scale, field rotation),
  *    then aligned to a master frame by voting on offsets of bright stars.
- * 2. Reference stars: faint, unnamed stars seen in most frames. Their
- *    distances are unknown and are not assumed; they are far (most V = 10-15
- *    field stars are a kiloparsec or more away), so they barely move. Each
- *    frame gets a plate solution (linear: offset, scale, rotation, shear) that
- *    maps its reference stars onto their mean positions, and the mean
- *    positions are re-derived from all frames, iterated with outlier clipping.
+ * 2. Reference stars: faint, unnamed, point-like sources seen in most
+ *    frames (galaxies are left out: their centres are measured worse than
+ *    their errors say). Their distances are unknown and are not assumed; they
+ *    are far (most field stars fainter than V = 15 are a kiloparsec or more
+ *    away). Each frame gets a plate solution (linear: offset, scale,
+ *    rotation, shear) that maps its reference stars onto their places at
+ *    that date, and their mean positions and proper motions are re-derived
+ *    from all frames, iterated with outlier clipping.
  *    The positions are thus tied to the background, never to catalog
  *    positions that already contain the parallax (the calibrate stage's
  *    solution does exactly that, which is fine for a map and useless here).
  * 3. The scatter of the reference stars about their mean positions, beyond
- *    their photon-noise errors, measures an error floor (here mostly the
- *    sub-pixel sampling of the simulated PSF; in real data, guiding and
+ *    their photon-noise errors, measures an error floor (here mostly
+ *    faint neighbours and the flat field's own noise; in real data, also guiding and
  *    optical distortions). It is added in quadrature to every position.
  * 4. Each target (a named star, seen in at least three frames, not saturated)
  *    gets the five-parameter fit
@@ -38,22 +40,21 @@ import {
  *    (e.g. Green, Spherical Astronomy, §11; the Hipparcos Catalogue vol. 1,
  *    §1.2.8):
  *      Pα = X sin α − Y cos α,   Pδ = X cos α sin δ + Y sin α sin δ − Z cos δ.
- *    From 2.65 AU the asteroid's orbit gives parallax factors 2.65 times the
- *    Earth's.
+ *    From 35 AU out the parallax factors are up to 35 times the
+ *    Earth's; but over a small part of the orbit they grow almost linearly
+ *    with time, like a proper motion, and only their curvature counts.
  *
  * What is left out, and how large it is: the parallax and proper motion are
  * relative to the reference stars. Their mean parallax (about 0.5 mas for
- * the simulated V = 10-15 field) and mean proper motion are absorbed by the
+ * the simulated stars) and mean proper motion are absorbed by the
  * plate solutions, so the parallax comes out short by that much (the
  * "correction to absolute parallax", which real programmes take from a
- * Galactic model). It is below the errors here and is not applied. The
- * reference stars' own proper motions (a few mas/yr) add scatter, part of
- * the error floor. Differential aberration (a scale change of about 1e-4
+ * Galactic model). It is below the errors here and is not applied. Differential aberration (a scale change of about 1e-4
  * between epochs) is absorbed by the linear plate solution.
  */
 
 const DAYS_PER_YEAR = 365.25
-const HIPPARCOS_ERROR = 1 // mas, typical parallax error of these stars in Hipparcos (van Leeuwen 2007)
+const CATALOG_ERROR = 0.1 // mas: Gaia DR3 gives these stars' parallaxes to 0.05-0.1
 
 type Vec2 = [number, number]
 
@@ -145,6 +146,17 @@ export function parallaxFactors(raDeg: number, decDeg: number, obs: readonly num
   ]
 }
 
+/** Positions less their best straight line in time (least squares). */
+function bend(pts: { day: number, x: number, y: number }[]): { day: number, dx: number, dy: number }[] {
+  const mean = (f: (p: typeof pts[number]) => number) => pts.reduce((a, p) => a + f(p), 0) / pts.length
+  const t0 = mean(p => p.day), x0 = mean(p => p.x), y0 = mean(p => p.y)
+  const tt = mean(p => (p.day - t0) ** 2) || 1
+  const vx = mean(p => (p.day - t0) * (p.x - x0)) / tt, vy = mean(p => (p.day - t0) * (p.y - y0)) / tt
+  return pts.map(p => ({
+    day: +p.day.toFixed(2), dx: +(p.x - x0 - vx * (p.day - t0)).toFixed(2), dy: +(p.y - y0 - vy * (p.day - t0)).toFixed(2),
+  }))
+}
+
 interface Frame {
   id: string
   cat: AstrometricCatalog
@@ -156,11 +168,11 @@ interface Frame {
 
 export const stage: Stage = {
   id: 'parallax',
-  version: '1',
+  version: '2',
   name: 'Parallax and proper motion',
   description:
-    'Tie repeated frames of one field to its faint background stars, then fit each named star\'s yearly wobble '
-    + '(parallax: its distance) and its steady drift (proper motion) as the asteroid carries you around the Sun.',
+    'Tie repeated frames of one field to its faint background stars, then fit the bend in each nearby star\'s path '
+    + '(parallax: its distance) and its steady drift (proper motion) as your world carries you around the Sun.',
   inputs: [
     { name: 'catalogs', label: 'Astrometric catalogs of one field, at several epochs', kind: KIND.ASTROMETRIC_CATALOG,
       min: 4, max: 64 },
@@ -171,7 +183,7 @@ export const stage: Stage = {
         + 'rotation only (four).' },
     matchRadius: { type: 'number', label: 'Match radius', default: 1.5, min: 0.3, max: 10, step: 0.1, unit: '″',
       help: 'How close a star must fall to its position in the master frame to count as the same star.' },
-    refMinSnr: { type: 'number', label: 'Reference star S/N', default: 10, min: 3, max: 200, step: 1,
+    refMinSnr: { type: 'number', label: 'Reference star S/N', default: 20, min: 3, max: 200, step: 1,
       help: 'Faintest reference stars used for the plate solutions.' },
     refCoverage: { type: 'number', label: 'Reference star coverage', default: 0.75, min: 0.3, max: 1, step: 0.05,
       help: 'Fraction of frames a reference star must be measured in.' },
@@ -217,7 +229,7 @@ export const stage: Stage = {
     })
     const nF = frames.length
     const refMinSnr = params.refMinSnr as number
-    const usable = (f: Frame, i: number) => f.good[i] && f.cat.snr[i] >= refMinSnr && !f.cat.known[i]
+    const usable = (f: Frame, i: number) => f.good[i] && f.cat.snr[i] >= refMinSnr && !f.cat.known[i] && isPointlike(f.cat, i)
     let m = 0
     for (let f = 1; f < nF; f++) {
       if (frames[f].good.filter((_, i) => usable(frames[f], i)).length > frames[m].good.filter((_, i) => usable(frames[m], i)).length) m = f
@@ -297,6 +309,13 @@ export const stage: Stage = {
       .map(([j, idx]) => ({ j, idx: idx.map((i, f) => (i >= 0 && usable(frames[f], i) ? i : -1)), on: true }))
     const P: Vec2[] = refs.map(r => [M.u[r.j], M.v[r.j]])
     const P0: Vec2[] = P.map(p => [p[0], p[1]])
+    // Their proper motions, arcsec per year about the mean epoch: over years
+    // the background stars drift too, by more than their centroid errors.
+    const V: Vec2[] = refs.map(() => [0, 0])
+    const jdMean = frames.reduce((a, F) => a + F.cat.epochJD, 0) / nF
+    const tauOf = frames.map(F => (F.cat.epochJD - jdMean) / DAYS_PER_YEAR)
+    const moving = Math.max(...tauOf) - Math.min(...tauOf) > 0.1 // weeks apart at least, or there is no motion to see
+    const placeOf = (k: number, f: number): Vec2 => [P[k][0] + V[k][0] * tauOf[f], P[k][1] + V[k][1] * tauOf[f]]
     const use = refs.map(r => r.idx.map(i => i >= 0))
     let floor2 = 0 // arcsec²
     const q: Vec2[][] = refs.map(() => frames.map(() => [NaN, NaN] as Vec2))
@@ -306,7 +325,7 @@ export const stage: Stage = {
       for (let f = 0; f < nF; f++) {
         const F = frames[f]
         const pts = refs.flatMap((r, k) => (r.on && use[k][f])
-          ? [{ u: F.u[r.idx[f]], v: F.v[r.idx[f]], X: P[k][0], Y: P[k][1], w: 1 / (F.s2[r.idx[f]] + floor2) }] : [])
+          ? [{ u: F.u[r.idx[f]], v: F.v[r.idx[f]], X: placeOf(k, f)[0], Y: placeOf(k, f)[1], w: 1 / (F.s2[r.idx[f]] + floor2) }] : [])
         frameRefs[f] = pts.length
         const fit = pts.length >= model.n + 2 ? fitPlate(model, pts) : null
         if (fit) plates[f] = fit
@@ -317,21 +336,36 @@ export const stage: Stage = {
     }
     for (let iter = 0; iter < 8; iter++) {
       solvePlates()
-      // Mean positions from every frame.
+      // Each star's mean position and proper motion from every frame: a weighted straight line in time.
       refs.forEach((r, k) => {
         if (!r.on) return
-        let sw = 0, sx = 0, sy = 0
+        let sw = 0, st = 0, stt = 0
+        const sx = [0, 0], sxt = [0, 0]
         for (let f = 0; f < nF; f++) {
           if (!use[k][f]) continue
-          const w = 1 / (frames[f].s2[r.idx[f]] + floor2)
-          sw += w; sx += w * q[k][f][0]; sy += w * q[k][f][1]
+          const w = 1 / (frames[f].s2[r.idx[f]] + floor2), t = tauOf[f]
+          sw += w; st += w * t; stt += w * t * t
+          for (const c of [0, 1]) { sx[c] += w * q[k][f][c]; sxt[c] += w * t * q[k][f][c] }
         }
-        P[k] = [sx / sw, sy / sw]
+        const det = sw * stt - st * st
+        for (const c of [0, 1]) {
+          V[k][c] = moving && det > 1e-6 * sw * sw ? (sw * sxt[c] - st * sx[c]) / det : 0
+          P[k][c] = (sx[c] - V[k][c] * st) / sw
+        }
       })
-      // Pin the frame to the master's nominal axes: a common plate change of all frames is not measurable.
+      // Pin the frame to the master's nominal axes, and to zero mean motion:
+      // a plate change common to all frames, or growing steadily through
+      // them, is not measurable.
       const on = refs.map((_, k) => k).filter(k => refs[k].on)
       const g = fitPlate(model, on.map(k => ({ u: P[k][0], v: P[k][1], X: P0[k][0], Y: P0[k][1], w: 1 })))
       if (g) for (const k of on) P[k] = applyPlate(model, g, P[k][0], P[k][1])
+      const drift = moving ? fitPlate(model, on.map(k => ({ u: P[k][0], v: P[k][1], X: V[k][0], Y: V[k][1], w: 1 }))) : null
+      if (drift) {
+        for (const k of on) {
+          const d = applyPlate(model, drift, P[k][0], P[k][1])
+          V[k] = [V[k][0] - d[0], V[k][1] - d[1]]
+        }
+      }
       // Error floor: the extra variance that makes the reference stars' χ² equal its degrees of freedom.
       const res: { r2: number, s2: number }[] = []
       let nMeas = 0
@@ -340,10 +374,11 @@ export const stage: Stage = {
         for (let f = 0; f < nF; f++) {
           if (!use[k][f]) continue
           nMeas++
-          res.push({ r2: (q[k][f][0] - P[k][0]) ** 2 + (q[k][f][1] - P[k][1]) ** 2, s2: frames[f].s2[r.idx[f]] })
+          res.push({ r2: (q[k][f][0] - placeOf(k, f)[0]) ** 2 + (q[k][f][1] - placeOf(k, f)[1]) ** 2, s2: frames[f].s2[r.idx[f]] })
         }
       })
-      const dof = 2 * nMeas - nF * model.n - 2 * on.length
+      const free = moving ? 2 : 1 // position and motion, or position alone, per axis; the same for the frame's freedom
+      const dof = 2 * nMeas - (nF - free) * model.n - 2 * free * on.length
       const chi = (s2f: number) => res.reduce((s, e) => s + e.r2 / (e.s2 + s2f), 0) - dof
       if (dof > 0 && chi(0) > 0) {
         let lo = 0, hi = 1
@@ -357,7 +392,7 @@ export const stage: Stage = {
         for (let f = 0; f < nF; f++) {
           if (r.idx[f] < 0) continue
           const s = Math.sqrt(frames[f].s2[r.idx[f]] + floor2)
-          use[k][f] = Math.max(Math.abs(q[k][f][0] - P[k][0]), Math.abs(q[k][f][1] - P[k][1])) < clip * s
+          use[k][f] = Math.max(Math.abs(q[k][f][0] - placeOf(k, f)[0]), Math.abs(q[k][f][1] - placeOf(k, f)[1])) < clip * s
         }
         if (use[k].filter(Boolean).length < need) r.on = false
       })
@@ -369,7 +404,7 @@ export const stage: Stage = {
     const nTied = tied.filter(Boolean).length
     const refRms = frames.map((_, f) => {
       const d = refs.flatMap((r, k) => (r.on && use[k][f])
-        ? [((q[k][f][0] - P[k][0]) ** 2 + (q[k][f][1] - P[k][1]) ** 2) / 2] : [])
+        ? [((q[k][f][0] - placeOf(k, f)[0]) ** 2 + (q[k][f][1] - placeOf(k, f)[1]) ** 2) / 2] : [])
       return d.length ? Math.sqrt(d.reduce((a, b) => a + b, 0) / d.length) * 1000 : NaN
     })
 
@@ -420,8 +455,7 @@ export const stage: Stage = {
       if (!fit) continue
       const inflate = dof > 0 ? Math.max(1, Math.sqrt(chi2 / dof)) : 1
       const err = (k: number) => Math.sqrt(fit!.cov[k][k]) * inflate * 1000
-      const catalogParallax = ctx.sky.reference({ ra: ra * DEG, dec: dec * DEG, radius: 0.05 * DEG, magLimit: 99 })
-        .find(s => s.id === id)?.parallax ?? 0
+      const catalogParallax = ctx.sky.nearby().find(s => s.id === id)?.parallax ?? 0
       const p = fit.p
       stars.push({
         id, ra: +ra.toFixed(6), dec: +dec.toFixed(6),
@@ -429,11 +463,9 @@ export const stage: Stage = {
         pmra: +(p[2] * 1000).toFixed(2), pmdec: +(p[3] * 1000).toFixed(2),
         pmraErr: +err(2).toFixed(2), pmdecErr: +err(3).toFixed(2),
         chi2: +chi2.toFixed(3), dof, epochs: keep.filter(Boolean).length, catalogParallax: +catalogParallax.toFixed(3),
-        // For the plots: the motion left once the fitted position and proper motion are taken out.
-        series: obs.map(o => {
-          const tau = (o.jd - jdRef) / DAYS_PER_YEAR
-          return { day: +(o.jd - jd0).toFixed(2), dx: +((o.X - p[0] - p[2] * tau) * 1000).toFixed(2), dy: +((o.Y - p[1] - p[3] * tau) * 1000).toFixed(2) }
-        }),
+        // For the plots: how the path bends, i.e. what is left of the
+        // motion once its best straight line in time is taken out.
+        series: bend(obs.map(o => ({ day: o.jd - jd0, x: o.X * 1000, y: o.Y * 1000 }))),
       })
     }
     stars.sort((a, b) => b.parallax / b.parallaxErr - a.parallax / a.parallaxErr)
@@ -464,7 +496,7 @@ export const stage: Stage = {
     const top = stars[0]
     const sig = top ? top.parallax / top.parallaxErr : 0
     const redChi = top && top.dof > 0 ? top.chi2 / top.dof : NaN
-    const catDiff = top && top.catalogParallax > 0 ? Math.abs(top.parallax - top.catalogParallax) / Math.hypot(top.parallaxErr, HIPPARCOS_ERROR) : 0
+    const catDiff = top && top.catalogParallax > 0 ? Math.abs(top.parallax - top.catalogParallax) / Math.hypot(top.parallaxErr, CATALOG_ERROR) : 0
     const passed = nTied >= 4 && nRefs >= minRefs && !!top && sig >= minSig && !(redChi > 4) && catDiff < 3
     const starDiagnostics = stars.slice(0, 3).flatMap(s => {
       const d = 1000 / s.parallax
@@ -477,8 +509,8 @@ export const stage: Stage = {
         ...(s.parallax > 0 ? [{ type: 'value' as const, label: `${s.id}: distance`, value: `${d.toFixed(2)} ± ${dErr.toFixed(2)}`, unit: 'pc',
           help: `${(d * 3.2616).toFixed(1)} light years.` }] : []),
         ...(s.catalogParallax > 0 ? [{ type: 'value' as const, label: `${s.id}: catalog parallax`, value: s.catalogParallax.toFixed(1),
-          unit: 'mas', pass: Math.abs(s.parallax - s.catalogParallax) < 3 * Math.hypot(s.parallaxErr, HIPPARCOS_ERROR),
-          help: 'Hipparcos, measured from Earth\'s orbit. Yours should agree within the errors.' }] : []),
+          unit: 'mas', pass: Math.abs(s.parallax - s.catalogParallax) < 3 * Math.hypot(s.parallaxErr, CATALOG_ERROR),
+          help: 'Gaia, measured from Earth\'s orbit. Yours should agree within the errors.' }] : []),
         { type: 'value' as const, label: `${s.id}: proper motion`, value: `${s.pmra.toFixed(0)}, ${s.pmdec.toFixed(0)}`, unit: 'mas/yr',
           help: `East and north, ± ${s.pmraErr.toFixed(1)} and ${s.pmdecErr.toFixed(1)}.` },
         { type: 'value' as const, label: `${s.id}: χ²/dof`, value: s.dof > 0 ? +(s.chi2 / s.dof).toFixed(2) : '—',
@@ -505,9 +537,9 @@ export const stage: Stage = {
           help: 'No known star was measured, unsaturated, in at least three frames.' }]),
         ...starDiagnostics,
         ...(series.length ? [
-          { type: 'curve' as const, label: `${stars[0].id}: wobble east (proper motion removed)`,
+          { type: 'curve' as const, label: `${stars[0].id}: wobble east (steady drift removed)`,
             x: series.map(s => s.day), y: series.map(s => s.dx), xLabel: 'days', yLabel: 'mas' },
-          { type: 'curve' as const, label: `${stars[0].id}: wobble north (proper motion removed)`,
+          { type: 'curve' as const, label: `${stars[0].id}: wobble north (steady drift removed)`,
             x: series.map(s => s.day), y: series.map(s => s.dy), xLabel: 'days', yLabel: 'mas' },
         ] : []),
         { type: 'curve', label: 'Reference star scatter per frame', x: frames.map(F => +(F.cat.epochJD - jd0).toFixed(2)),

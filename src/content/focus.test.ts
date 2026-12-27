@@ -9,19 +9,19 @@ describe('focusing the telescope', () => {
   const frames = focusFrames()
   const result = runStage(stages.get('focus-curve')!, { frames }, {}, stageContext(), { createdBy: 'p', createdTick: 0 })
   const curve = result.products[0].data as FocusCurve
-  const camera = instruments.get('starter-camera')!
+  const camera = instruments.get('prime-focus')!
 
-  it('finds best focus to a few micrometres, within its stated error', () => {
+  it('finds best focus to a few hundredths of a millimetre, within its stated error', () => {
     if (process.env.SHOW_DIAGNOSTICS) console.log(curve)
     expect(result.qa.passed).toBe(true)
-    expect(Math.abs(curve.best - FOCUS_TRUTH)).toBeLessThan(0.01)
-    expect(Math.abs(curve.best - FOCUS_TRUTH)).toBeLessThan(3 * curve.bestErr + 0.002)
+    expect(Math.abs(curve.best - FOCUS_TRUTH)).toBeLessThan(0.04)
+    expect(Math.abs(curve.best - FOCUS_TRUTH)).toBeLessThan(3 * curve.bestErr)
   })
 
   it('sees stars grow as geometric optics says: FWHM² rises by (2.355 · δ/4N)²', () => {
     const at = (k: number) => curve.fwhm[k] ** 2
     const nearest = curve.focuser.map(f => Math.abs(f - FOCUS_TRUTH)).indexOf(Math.min(...curve.focuser.map(f => Math.abs(f - FOCUS_TRUTH))))
-    // ±0.08 mm: far enough out to see the growth, near enough that plenty of stars are measured.
+    // ±0.4 mm: far enough out to see the growth, near enough that plenty of stars are measured.
     for (const k of [1, curve.focuser.length - 2]) {
       const delta = (curve.focuser[k] - FOCUS_TRUTH) * 1e-3
       const d0 = (curve.focuser[nearest] - FOCUS_TRUTH) * 1e-3

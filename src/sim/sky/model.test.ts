@@ -115,11 +115,14 @@ describe('sky model with Gaia tiles', () => {
     expect(bySource(stars).simulated).toBeGreaterThan(100)
   })
 
-  it('keeps the reference catalog the bright catalog', () => {
+  it('has every star to V = 20 in the reference catalog, and none fainter', () => {
     const sky = createSkyModel(catalog, seed, tiles)
-    const ref = sky.reference({ ...q, magLimit: 99 })
-    expect(ref.every(s => s.source === 'catalog')).toBe(true)
-    expect(ref.length).toBe(createSkyModel(catalog, seed).reference({ ...q, magLimit: 99 }).length)
+    const small = { ra: 85.2 * DEG, dec: -7.4 * DEG, radius: 0.2 * DEG, magLimit: 99 }
+    const ref = sky.reference(small)
+    const all = sky.stars({ ...small, magLimit: 25 })
+    expect(ref.map(s => s.id).sort()).toEqual(all.filter(s => s.vmag < 20).map(s => s.id).sort())
+    expect(ref.some(s => s.source === 'gaia')).toBe(true)
+    expect(all.length).toBeGreaterThan(3 * ref.length)
   })
 
   it('rejects tiles of another order than the index', () => {

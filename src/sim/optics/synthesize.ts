@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { AU, DEG } from '../astro/constants'
+import { ARCSEC, AU, DEG } from '../astro/constants'
+import { radecToVector } from '../astro/frames'
 import { helioPosition } from '../astro/heliocentric'
 import { julianDate } from '../astro/time'
 import type { Body } from '../body'
@@ -11,8 +12,9 @@ import { apparentDirection } from '../sky/apparent'
 import { photonRate } from '../sky/photometry'
 import type { SkyModel } from '../sky/model'
 import { standardToPixel, tangentPlane, toStandard } from '../sky/projection'
-import { SYNTHETIC_DEPTH } from '../sky/synthetic'
+import { DEEP_DEPTH } from '../sky/synthetic'
 import type { Job, Universe } from '../world'
+import { addGalaxy, blurVariance } from './galaxy'
 import { collectingArea, pixelScale, pixelScaleArcsec, type Instrument } from './instrument'
 import { addPsf, buildPsf } from './psf'
 
@@ -24,7 +26,7 @@ import { addPsf, buildPsf } from './psf'
  *
  * The chain, per pixel:
  *   photons: stars (proper motion and parallax applied for the observer's
- *     position on its orbit) and the zodiacal background, through the
+ *     position on its orbit), galaxies and the zodiacal background, through the
  *     collecting area and throughput, spread by the PSF (optics/psf.ts);
  *   flat field: vignetting and pixel response non-uniformity;
  *   dark current (with hot pixels), cosmic-ray tracks;
@@ -59,6 +61,8 @@ export interface ObservationTruth {
   rotation: number
   /** Stars that fell on the detector: pixel position and electrons collected. */
   stars: { id: string, x: number, y: number, vmag: number, electrons: number, source: string }[]
+  /** Galaxies centred on the detector, likewise, with their true shapes. */
+  galaxies: { id: string, x: number, y: number, vmag: number, electrons: number, redshift: number, e1: number, e2: number, discScale: number }[]
   /** Which pixels really are saturated, cosmic-ray hit or hot (Image MASK bits). */
   mask: Uint8Array
 }
@@ -127,6 +131,7 @@ export function synthesize(input: ObservationInput): ObservationResult {
 
   const electrons = new Float64Array(nx * ny)
   const truthStars: ObservationTruth['stars'] = []
+  const truthGalaxies: ObservationTruth['galaxies'] = []
   const area = collectingArea(inst)
 
   if (req.frame === 'science') {
@@ -139,10 +144,14 @@ export function synthesize(input: ObservationInput): ObservationResult {
     const scale = pixelScale(inst)
     const halfDiagonal = 0.5 * Math.hypot(nx, ny) * scale
     const perStar = area * inst.throughput * t
-    const magLimit = Math.min(SYNTHETIC_DEPTH, -2.5 * Math.log10(0.3 / (photonRate(0, inst.filter) * perStar)))
-    const stars = sky.stars({
-      ra: truePointing.ra * DEG, dec: truePointing.dec * DEG, radius: halfDiagonal * 1.05 + 0.01, magLimit,
-    })
+    // Everything that gives a third of an electron or more. The cone reaches
+    // 2′ past the corners: room for parallax and proper motion since J2000
+    // (at most 1′ for the stars we have), and for the edges of large galaxies.
+    const magLimit = Math.min(DEEP_DEPTH, -2.5 * Math.log10(0.3 / (photonRate(0, inst.filter) * perStar)))
+    const cone = {
+      ra: truePointing.ra * DEG, dec: truePointing.dec * DEG, radius: halfDiagonal * 1.05 + 120 * ARCSEC, magLimit,
+    }
+    const stars = sky.stars(cone)
     const tp = tangentPlane(truePointing.ra, truePointing.dec)
     const psf = buildPsf(inst)
     const dir = new Vector3()
@@ -157,6 +166,18 @@ export function synthesize(input: ObservationInput): ObservationResult {
       addPsf(psf, electrons, nx, ny, x, y, e)
       if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
         truthStars.push({ id: s.id, x, y, vmag: s.vmag, electrons: e, source: s.source })
+      }
+    }
+    // Galaxies do not move.
+    const blur = blurVariance(inst)
+    for (const g of sky.galaxies(cone)) {
+      const std = toStandard(tp, radecToVector(g.ra, g.dec))
+      if (!std) continue
+      const [x, y] = standardToPixel(std[0], std[1], scale, truePointing.rotation, nx, ny)
+      const e = photonRate(g.vmag, inst.filter) * perStar
+      addGalaxy(electrons, nx, ny, g, x, y, e, pixelScaleArcsec(inst), truePointing.rotation, blur)
+      if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
+        truthGalaxies.push({ id: g.id, x, y, vmag: g.vmag, electrons: e, redshift: g.redshift, e1: g.e1, e2: g.e2, discScale: g.discScale })
       }
     }
   } else if (req.frame === 'flat') {
@@ -262,6 +283,6 @@ export function synthesize(input: ObservationInput): ObservationResult {
         observerAU: [observer.x, observer.y, observer.z],
       },
     },
-    truth: { ...truePointing, stars: truthStars, mask },
+    truth: { ...truePointing, stars: truthStars, galaxies: truthGalaxies, mask },
   }
 }

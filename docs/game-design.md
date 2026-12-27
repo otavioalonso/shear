@@ -629,31 +629,31 @@ What exists:
 2. An abandoned telescope to find by its distress beacon (signal strength
    and bearing on the HUD): a 4-metre telescope in its dome, long dark.
    Claim it (F), throw the breaker (E) to light the control room and its
-   screens, climb to the observing floor to clean the finder camera's dusty
-   lens (C), and find focus by hand (frames at several focuser settings, a
-   focus curve on the workbench). The great mirror is past use for now;
-   what works is the finder on its tube, a wide-field camera (25 mm f/2, 1024²
-   CCD, 7° field) observing through validated commands (O): bias, flat,
+   screens, climb to the observing floor to clean its dusty mirror with
+   carbon-dioxide snow (C), and find focus by hand (frames at several
+   focuser settings, a focus curve on the workbench). It is the one
+   instrument: a prime-focus camera at f/2.95 (1024² CCD, 7.2′ field, 0.42″
+   pixels) observing through validated commands (O): bias, flat,
    dark and science frames, with a horizon limit and a 30° Sun-avoidance
    limit.
-3. Raw frames synthesised physically: Airy PSF with aberrations and jitter,
+3. Raw frames synthesised physically: stars to V = 25 and galaxies to
+   i = 25.5, Airy PSF with aberrations and jitter,
    zodiacal background, vignetting and pixel response, dark current and hot
    pixels, cosmic-ray tracks, Poisson noise, saturation with bleeding, read
    noise, bias pattern, 16-bit ADC; the mount's reported pointing is off by
-   a few tenths of a degree.
+   about half an arcminute.
 4. A workbench (B) with six stages: focus curve, master bias, master flat, detrending
    with cosmic-ray rejection, source extraction (matched filter, fake-star
    completeness, false detections from the negative image), and astrometric
-   and photometric calibration against the known stars.
+   and photometric calibration against a guide-star catalog (V < 20).
 5. The First Light campaign: eleven steps checked against the world and the
    player's products, granting the first knowledge.
 
-Measured in the end-to-end test: read noise and vignetting recovered to a
-few per cent, about 4,400 sources with no false detections in a 10 s frame,
-64 known stars matched, the mount's 0.47° pointing error found to a fraction
-of a pixel, and the photometric zero point within 0.1 mag of what the optics
-predict. The focus curve finds best focus to a few micrometres, and stars
-grow out of focus as geometric optics predicts (within 20 %).
+Checked by the end-to-end tests: every stage passes its own checks on a 30 s
+frame, the mount's pointing error is found to a fifth of a pixel (0.08″), the
+photometric zero point lies within 0.15 mag of what the optics predict, stars
+to V = 20 come out at their magnitudes within 0.1, and the focus curve finds
+best focus to within 0.04 mm (stars about 1 % larger than their sharpest).
 
 Next for this slice: resources and fabrication, so the camera is something
 you build rather than something you are given; products that survive a

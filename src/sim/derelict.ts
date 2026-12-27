@@ -7,17 +7,15 @@ import { NOBODY, type Structure, type WorldState } from './world'
 /**
  * The abandoned observatory the player finds instead of being handed a
  * telescope: a 4-metre telescope in its dome (observatory.ts), left on high
- * ground long ago with its breaker off and its slit open to the sky. Its
- * great mirror is past use for now, its coating dulled by dust and frost;
- * what still works is the finder, a small wide-field camera on the side of
- * the tube, once its lens is cleaned and its slipped focuser set. Its
- * distress beacon is still calling.
+ * ground long ago with its breaker off and its slit open to the sky. Dust
+ * and frost lie on its great mirror and the focuser of its camera has
+ * slipped, but it all still works. Its distress beacon is still calling.
  * Where it is and what state it is in follow from the universe's seed, so
  * everyone on a server finds the same one.
  */
 export const DERELICT_ID = 'derelict'
-/** The instrument on it that still works: the finder camera (src/content/instruments). */
-export const DERELICT_INSTRUMENT = 'starter-camera'
+/** Its camera, at the prime focus (src/content/instruments). */
+export const DERELICT_INSTRUMENT = 'prime-focus'
 
 /** How far from the given spot it lies, m: a walk of a few minutes. */
 const DISTANCE = [1200, 2000] as const
@@ -55,11 +53,11 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
   }
   const site = body.terrain.surfacePoint(best.x, best.y, best.z)
 
-  // Years of dust and frost cover 30–60 % of the lens; the focuser has
-  // slipped 40–80 µm from best focus (stars about half again as large).
+  // Years of dust and frost cover 30–60 % of the mirror; the focuser has
+  // slipped 0.25–0.5 mm from best focus (stars 1.4 to 2.2 times as large).
   const dust = 0.3 + 0.3 * rng()
   const bestFocus = 11.5 + rng()
-  const slip = (rng() < 0.5 ? -1 : 1) * (0.04 + 0.04 * rng())
+  const slip = (rng() < 0.5 ? -1 : 1) * (0.25 + 0.25 * rng())
   const structure: Structure = {
     id: DERELICT_ID, kind: 'telescope', owner: NOBODY, bodyId: body.id,
     site: [site.x, site.y, site.z], instrumentId: DERELICT_INSTRUMENT,

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
-import { ASTEROID, ASTEROID_PARAMS, UNIVERSE_DEFAULTS } from '../sim/asteroid'
+import { UNIVERSE_DEFAULTS } from '../sim/asteroid'
+import { HOME, HOME_PARAMS } from '../sim/home'
 import { ARCSEC, DEG } from '../sim/astro/constants'
 import { radecToVector } from '../sim/astro/frames'
 import { synthesize } from '../sim/optics/synthesize'
@@ -12,12 +13,12 @@ import { apparentDirection } from '../sim/sky/apparent'
 import { tangentPlane, toStandard } from '../sim/sky/projection'
 import { createWorld } from '../sim/world'
 import { stageContext, testSky } from '../testing/fixtures'
-import { GLIESE_250, parallaxData } from '../testing/parallax-fixtures'
+import { DX_CANCRI, parallaxData } from '../testing/parallax-fixtures'
 import { campaigns, stages } from './registry'
 import type { AstrometricCatalog, ParallaxSolution } from './products'
 import { parallaxFactors } from './stages/parallax'
 
-const TARGET = 'HIP 32984'
+const TARGET = 'DX Cancri'
 const sky = testSky()
 const meta = { createdBy: 'p', createdTick: 0 }
 const run = (id: string, inputs: Parameters<typeof runStage>[1], params = {}) =>
@@ -25,7 +26,7 @@ const run = (id: string, inputs: Parameters<typeof runStage>[1], params = {}) =>
 
 describe('parallax factors', () => {
   it('match the displacement the simulated sky applies', () => {
-    // A star 10 pc away, seen from the asteroid's orbit: the shift that
+    // A star 10 pc away, seen from an orbit of 2.7 AU: the shift that
     // apparentDirection (image synthesis) produces, projected on east and
     // north, is ϖ times the parallax factors, to first order in ϖ.
     const ra = 103.08, dec = -5.17, plx = 100
@@ -40,8 +41,8 @@ describe('parallax factors', () => {
   })
 })
 
-describe('parallax of Gliese 250 A, end to end', () => {
-  const data = parallaxData(GLIESE_250)
+describe('parallax of DX Cancri, end to end', () => {
+  const data = parallaxData(DX_CANCRI)
   const result = run('parallax', { catalogs: data.astrometry })
   const solution = result.products[0].data as ParallaxSolution
   const fitted = solution.stars.find(s => s.id === TARGET)!
@@ -49,15 +50,15 @@ describe('parallax of Gliese 250 A, end to end', () => {
 
   // The truth the images were made from.
   const fieldRadius = 0.5 * Math.SQRT2 * data.instrument.detector.nx * catalogs[0].header.pixelScale * ARCSEC
-  const field = sky.stars({ ra: GLIESE_250.ra * DEG, dec: GLIESE_250.dec * DEG, radius: fieldRadius, magLimit: 15 })
+  const field = sky.stars({ ra: DX_CANCRI.ra * DEG, dec: DX_CANCRI.dec * DEG, radius: fieldRadius, magLimit: 23 })
   const truth = field.find(s => s.id === TARGET)!
   // The reference frame is the background stars, whose mean motion the plate
   // solutions absorb: relative parallax = true − mean background parallax.
-  const background = field.filter(s => s.source === 'simulated' && s.vmag < 14)
+  const background = field.filter(s => s.source === 'simulated' && s.vmag < 21)
   const mean = (f: (s: typeof background[number]) => number) => background.reduce((a, s) => a + f(s), 0) / background.length
 
   it('uses frames a real observer could take: the target is always over 30° from the Sun', () => {
-    const target = radecToVector(GLIESE_250.ra * DEG, GLIESE_250.dec * DEG)
+    const target = radecToVector(DX_CANCRI.ra * DEG, DX_CANCRI.dec * DEG)
     for (const c of catalogs) {
       const sun = new Vector3(...c.header.observerAU).negate().normalize()
       expect(Math.acos(sun.dot(target)) / DEG).toBeGreaterThan(30)
@@ -74,20 +75,19 @@ describe('parallax of Gliese 250 A, end to end', () => {
     }
   })
 
-  it('measures star positions to their errors plus the PSF sampling floor', () => {
+  it('measures star positions to their errors', () => {
     // Normalised deviations from the true pixel positions of every isolated,
     // clean star with S/N ≥ 20, in four frames. The expected variance is the
-    // stated (photon-noise) error plus the synthesis drawing each star at the
-    // nearest fifth of a pixel (uniform within ±0.1 pixel: variance 0.1²/3).
+    // stated (photon-noise) error: the synthesis draws each star exactly in place.
     const pulls: number[] = [], dev: number[] = []
     for (let k = 0; k < 4; k++) {
       const t = synthesize({
-        universe: UNIVERSE_DEFAULTS, body: ASTEROID, structureId: data.structureId, job: data.jobs[k],
+        universe: UNIVERSE_DEFAULTS, body: HOME, structureId: data.structureId, job: data.jobs[k],
         instrument: data.instrument, sky,
       }).truth
       const c = catalogs[k]
       for (const s of t.stars) {
-        if (t.stars.some(o => o !== s && Math.hypot(o.x - s.x, o.y - s.y) < 8)) continue
+        if ([...t.stars, ...t.galaxies].some(o => o !== s && o.electrons > 0.003 * s.electrons && Math.hypot(o.x - s.x, o.y - s.y) < 12)) continue
         let best = -1, bd = 1
         for (let i = 0; i < c.x.length; i++) {
           const d = Math.hypot(c.x[i] - s.x, c.y[i] - s.y)
@@ -95,8 +95,8 @@ describe('parallax of Gliese 250 A, end to end', () => {
         }
         if (best < 0 || c.snr[best] < 20 || c.flags[best]) continue
         dev.push(c.x[best] - s.x, c.y[best] - s.y)
-        pulls.push((c.x[best] - s.x) / Math.sqrt(c.xErr[best] ** 2 + 0.1 ** 2 / 3),
-          (c.y[best] - s.y) / Math.sqrt(c.yErr[best] ** 2 + 0.1 ** 2 / 3))
+        pulls.push((c.x[best] - s.x) / c.xErr[best],
+          (c.y[best] - s.y) / c.yErr[best])
       }
     }
     expect(pulls.length).toBeGreaterThan(60)
@@ -128,11 +128,11 @@ describe('parallax of Gliese 250 A, end to end', () => {
   it('passes its checks, with a frame of background stars', () => {
     expect(result.qa.passed, JSON.stringify(result.qa.diagnostics.filter(d => d.type === 'value'))).toBe(true)
     expect(solution.references).toBeGreaterThanOrEqual(8)
-    expect(fitted.catalogParallax).toBeCloseTo(114.8, 0)
+    expect(fitted.catalogParallax).toBeCloseTo(279.2, 0)
     expect(result.qa.diagnostics.some(d => d.type === 'curve' && d.label.includes('wobble'))).toBe(true)
   })
 
-  it('needs the whole baseline: half the frames, from one side of the orbit, measure it much worse', () => {
+  it('needs the whole baseline: half the frames, over half the arc, measure it much worse', () => {
     const half = run('parallax', { catalogs: data.astrometry.slice(0, 4) }).products[0].data as ParallaxSolution
     const star = half.stars.find(s => s.id === TARGET)!
     expect(star.parallaxErr).toBeGreaterThan(2 * fitted.parallaxErr)
@@ -145,18 +145,18 @@ describe('parallax of Gliese 250 A, end to end', () => {
 
   it('completes the campaign, step by step', () => {
     const store = createMemoryStore()
-    const world = createWorld([ASTEROID_PARAMS])
+    const world = createWorld([HOME_PARAMS])
     const campaign = campaigns.get('parallax')!
     const progress = () => stepsDone(campaign, { world, playerId: 'p', products: store })
     expect(progress()).toEqual([])
-    world.structures.a = { id: 'a', kind: 'telescope', owner: 'p', bodyId: 'asteroid', site: [0, 1000, 0], instrumentId: 'astrograph' }
-    expect(progress()).toEqual(['build'])
+    world.structures.a = { id: 'a', kind: 'telescope', owner: 'p', bodyId: 'home', site: [0, 1000, 0], instrumentId: 'prime-focus' }
+    expect(progress()).toEqual([])
     for (const p of [...data.biases, ...data.flats, data.masterBias, data.masterFlat]) store.put(p)
-    expect(progress()).toEqual(['build', 'calibrate'])
+    expect(progress()).toEqual([])
     for (const p of [...data.science, ...data.calibrated, ...data.sources, data.astrometry[0]]) store.put(p)
-    expect(progress()).toEqual(['build', 'calibrate', 'first-epoch'])
+    expect(progress()).toEqual(['first-epoch'])
     for (const p of data.astrometry) store.put(p)
-    expect(progress()).toEqual(['build', 'calibrate', 'first-epoch', 'baseline'])
+    expect(progress()).toEqual(['first-epoch', 'baseline'])
     result.products.forEach(p => store.put(p))
     expect(progress()).toEqual(campaign.steps.map(s => s.id))
   })

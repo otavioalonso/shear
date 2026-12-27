@@ -153,7 +153,7 @@ function drawTelescope(g: CanvasRenderingContext2D, w: number, _h: number, s: St
   const deg = (r: number) => Math.round((r * 180) / Math.PI)
   lines(g, [
     ['Owner', s.owner ? (s.owner === game.localId ? 'you' : s.owner) : 'nobody'],
-    ['Lens', c ? (c.dust > 0 ? `dusty, ${Math.round(c.dust * 100)} % covered` : 'clean') : '—'],
+    ['Mirror', c ? (c.dust > 0 ? `dusty, ${Math.round(c.dust * 100)} % covered` : 'clean') : '—'],
     ['Focuser', c ? `${c.focuser.toFixed(3)} mm` : '—'],
     ['Status', !job || !world ? 'idle'
       : world.tick < job.startTick ? `turning, ${Math.ceil((job.startTick - world.tick) * SIM_DT)} s to target`

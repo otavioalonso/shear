@@ -1,6 +1,4 @@
 import { useEffect } from 'react'
-import { instruments } from '../content/registry'
-import { submit } from '../sim/runner'
 import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
@@ -15,24 +13,6 @@ import WaitDialog from './WaitDialog'
 import Workbench from './Workbench'
 import { useTick, useUi } from './useUi'
 import './Overlay.css'
-
-const ASTROGRAPH = 'astrograph'
-
-function deployCamera(instrumentId: string, what: string) {
-  const runner = game.runner
-  if (!runner) return
-  if (!instruments.has(instrumentId)) return
-  const id = `${game.localId}:${instrumentId}:${runner.world.tick}`
-  submit(runner, { type: 'deploy', player: game.localId, id, kind: 'telescope', instrumentId },
-    r => toast(r.ok ? `${what} set up. Stand next to it and press O to observe.` : `Cannot set up here: ${r.error}`, r.ok ? 'good' : 'bad'))
-}
-
-/** The astrograph comes after First Light: it needs what you learn there. */
-function deployAstrograph() {
-  const known = game.runner?.world.knowledge[game.localId] ?? []
-  if (!known.includes('calibrated-imaging')) toast('Finish First Light before building the astrograph.', 'bad')
-  else deployCamera(ASTROGRAPH, 'Astrograph')
-}
 
 /** Sit at the console in front of you: its monitors become your workbench. */
 function sit(seat: { structureId: string, consoleId: string }) {
@@ -100,7 +80,6 @@ export default function Overlay() {
       else if (e.code === 'KeyE') { const seat = interact(); if (seat) sit(seat) }
       else if (e.code === 'KeyF') claimNearby()
       else if (e.code === 'KeyC') cleanNearby()
-      else if (e.code === 'KeyY') deployAstrograph()
       else if (e.code === 'KeyZ') setOverlay('wait')
     }
     window.addEventListener('keydown', onKey)

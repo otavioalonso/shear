@@ -87,10 +87,16 @@ export interface AstrometricCatalog {
   flux: number[]                // e⁻, from the source catalog
   snr: number[]
   flags: number[]               // Image MASK bits (saturated, cosmic ray, hot, edge) near the star
-  /** Reference-catalog id of each source if it is a known star ('HIP 54035'), else '' */
+  /** Reference-catalog id of each source if it is a known nearby star ('Wolf 359'), else '' */
   known: string[]
   fwhm: number                  // arcsec, measured from bright unsaturated stars
+  /** How much wider than a star each source is (SExtractor's SPREAD_MODEL): 0 for a star, positive for a galaxy. */
+  spread: number[]
+  spreadErr: number[]
 }
+
+/** Is source `i` a point, as far as this frame can tell? SPREAD_MODEL's usual cut (Desai et al. 2012), 3σ. */
+export const isPointlike = (cat: AstrometricCatalog, i: number) => cat.spread[i] < 0.003 + 3 * cat.spreadErr[i]
 
 /** One star's astrometric solution from several epochs. */
 export interface StarAstrometry {
@@ -106,7 +112,7 @@ export interface StarAstrometry {
   chi2: number
   dof: number
   epochs: number                // frames used
-  /** The reference catalog's (Hipparcos) parallax for comparison, mas; 0 if none. */
+  /** The reference catalog's (Gaia) parallax for comparison, mas; 0 if none. */
   catalogParallax: number
 }
 

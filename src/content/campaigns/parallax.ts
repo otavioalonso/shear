@@ -1,9 +1,14 @@
 import type { Campaign, ProgressContext } from '../../sim/progress/campaign'
-import { KIND, imageOf, type AstrometricCatalog } from '../products'
+import { KIND, type AstrometricCatalog } from '../products'
 
-const ASTROGRAPH = 'astrograph'
-/** AU: how far apart the asteroid must have carried you between your first and last frames (a quarter orbit is 3.7). */
-export const MIN_BASELINE = 4
+/**
+ * AU: how far your world must have carried you between your first and last
+ * frames: about eight Earth years at 1 AU a year. What tells parallax from
+ * the star's own steady drift is how far the orbit bends away from a
+ * straight line meanwhile, b²/8a = 0.23 AU over b = 8 AU at a = 35 AU; it
+ * grows as the square of the baseline.
+ */
+export const MIN_BASELINE = 8
 /** Frames on separate days of one named star before a fit is worth trying. */
 export const MIN_EPOCHS = 5
 
@@ -29,65 +34,46 @@ function coverage(ctx: ProgressContext): { epochs: number, baseline: number }[] 
 
 /**
  * Parallax: the distance to the nearest stars, from how they shift against
- * the far background as the asteroid carries you around the Sun. From
- * 2.65 AU the shift is 2.65 times what astronomers measure from Earth: a star
- * 10 parsecs away swings by ±0.27″ over the asteroid's 4.3-year orbit.
- *
- * It needs a telescope that measures positions to a few hundredths of an
- * arcsecond (the seed camera's 25″ pixels cannot), and months between
- * frames, which is what waiting (Z) is for.
+ * the far background as this world carries you round the Sun. Its year is
+ * 205 Earth years, so nobody waits for a whole swing: but its orbit is 35
+ * times as wide as Earth's, and eight Earth years of it are enough for the
+ * nearest stars, with a telescope that measures positions to a few
+ * thousandths of an arcsecond.
  */
 export const campaign: Campaign = {
   id: 'parallax',
   title: 'Parallax',
   summary:
     'Measure the distance to a nearby star directly, by triangulation: photograph it against the distant background '
-    + 'from opposite sides of your orbit, and watch it shift.',
+    + 'as this world carries you along its orbit, and watch it shift.',
   requires: ['calibrated-imaging'],
   grants: ['parallax', 'stellar-distances'],
   steps: [
     {
-      id: 'build',
-      title: 'Set up the astrograph',
-      description:
-        'A nearby star shifts by an arcsecond or less: a few hundredths of one of your camera\'s pixels. You need a '
-        + 'long-focus telescope that makes small, sharp star images.',
-      hint: 'Press Y to set up the astrograph where you stand.',
-      done: ({ world, playerId }) => Object.values(world.structures)
-        .some(s => s.owner === playerId && s.kind === 'telescope' && s.instrumentId === ASTROGRAPH),
-    },
-    {
-      id: 'calibrate',
-      title: 'Calibrate it',
-      description: 'A new detector has its own bias and flat field. Take bias and flat frames with it and build master frames.',
-      hint: 'Stand by the astrograph: O for bias and flat frames (three each), then B: Master bias, Master flat.',
-      done: ctx => ['master-bias', 'master-flat'].every(frame => ctx.products.list(KIND.IMAGE)
-        .some(p => imageOf(p).header.frame === frame && imageOf(p).header.instrumentId === ASTROGRAPH)),
-    },
-    {
       id: 'first-epoch',
       title: 'Measure a nearby star',
       description:
-        'Point at one of the nearest stars and take a short exposure: it must not saturate, or its centre is lost. '
-        + 'Then find where every star is, to a hundredth of a pixel.',
-      hint: 'O: choose a nearby star from the list, about 2 s. Then B: Detrend, Source extraction, Precise astrometry.',
+        'The stars you see with your eyes flood this telescope at once. The nearest ones it can measure are faint red '
+        + 'dwarfs. Take a short exposure of one: it must not saturate, or its centre is lost. Then find where every '
+        + 'star is, to a hundredth of a pixel.',
+      hint: 'O: choose a nearby star; the dialog suggests an exposure. Then B: Detrend, Source extraction, Precise astrometry.',
       done: ctx => astrometry(ctx).some(c => c.known.some(Boolean)),
     },
     {
       id: 'baseline',
       title: 'Watch it across the orbit',
       description:
-        `Come back to the same star as the asteroid moves along its orbit: at least ${MIN_EPOCHS} times, until your `
-        + `observing positions are ${MIN_BASELINE} AU apart. The shift is largest between opposite sides of the Sun.`,
-      hint: 'Press Z to wait (weeks at a time) while you stand still. Measure each new frame the same way.',
+        `Come back to the same star as this world moves along its orbit: at least ${MIN_EPOCHS} times, until your `
+        + `observing positions are ${MIN_BASELINE} AU apart. The nearer the star, the sooner it shows.`,
+      hint: 'Press Z to wait (a year at a time) while you stand still. Measure each new frame the same way.',
       done: ctx => coverage(ctx).some(c => c.epochs >= MIN_EPOCHS && c.baseline >= MIN_BASELINE),
     },
     {
       id: 'fit',
       title: 'Fit the parallax',
       description:
-        'Tie every frame to the faint background stars, then separate the star\'s yearly wobble (its distance) from '
-        + 'its steady drift across the sky (its proper motion).',
+        'Tie every frame to the faint background stars, then separate the bend in the star\'s path (its distance) '
+        + 'from its steady drift across the sky (its proper motion).',
       hint: 'Workbench: Parallax and proper motion, with all your measurements of that field. Its checks must pass; '
         + 'if the parallax is not yet significant, keep observing: more frames, and more of the orbit.',
       done: ctx => ctx.products.list(KIND.PARALLAX_SOLUTION).some(p => p.qa?.passed),

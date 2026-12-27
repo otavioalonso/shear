@@ -2,20 +2,21 @@ import { Vector3 } from 'three'
 import type { Stage } from '../../sim/pipeline/stage'
 import { MASK } from '../../sim/pipeline/image'
 import { median } from '../../sim/pipeline/imageops'
+import { solveField } from '../../sim/pipeline/match'
 import { ARCSEC, DEG } from '../../sim/astro/constants'
 import { collectingArea } from '../../sim/optics/instrument'
 import { apparentDirection } from '../../sim/sky/apparent'
 import { photonRate } from '../../sim/sky/photometry'
-import { standardToPixel, tangentPlane, toStandard } from '../../sim/sky/projection'
-import { KIND, imageOf, isCalibratedImage, type AstrometricCatalog, type SourceCatalog } from '../products'
+import type { SkyStar } from '../../sim/sky/model'
+import { tangentPlane, toStandard } from '../../sim/sky/projection'
+import { KIND, imageOf, isCalibratedImage, isPointlike, type AstrometricCatalog, type SourceCatalog } from '../products'
 
 /**
  * Precise astrometry: re-measure every detected star's position on the
  * calibrated frame with a Gaussian-windowed centroid, and give each position
- * an error from the photon and background noise. Then name the known stars
- * in the frame (reference catalog, V < 8) by matching the brightest
- * detections to them near where the mount reported it pointed, checking
- * that each is as bright as it should be.
+ * an error from the photon and background noise. Then find where the frame
+ * lies from the guide stars in it, and name the nearby stars: those whose
+ * parallax can be measured.
  *
  * The windowed centroid is SExtractor's XWINIMAGE (Bertin, SExtractor
  * manual, "windowed positional parameters"): iterate
@@ -29,14 +30,19 @@ import { KIND, imageOf, isCalibratedImage, type AstrometricCatalog, type SourceC
  * it uses only pixels above the threshold, so it is pulled towards the
  * centre of the brightest pixel.
  *
- * What is left out: the error does not include the image synthesis's
- * sub-pixel sampling of the PSF (a star is drawn at the nearest fifth of a
- * pixel, so up to ±0.1 pixel off, about 0.06 pixel rms). The parallax fit
- * measures that floor from the reference stars' scatter.
+ * Stars and galaxies are told apart by SExtractor's SPREAD_MODEL (Desai et
+ * al. 2012, ApJ 757, 83; Dark Energy Survey catalogs use it): with φ the
+ * star image and G the same image smeared by an exponential disc of scale
+ * length FWHM/16,
+ *   spread = (G·p)/(φ·p) − (G·φ)/(φ·φ)
+ * over the source's pixels p: 0 for a star, positive for anything wider.
+ * Both are taken as Gaussians here (G's variance per axis is larger by
+ * 3 (FWHM/16)²). A galaxy's stated position error is too small, since the
+ * window is matched to stars, by about 2 for the faint ones.
  *
- * No astrometric solution is fitted here: parallax needs one tied to the
- * background stars, not to catalog positions that already assume the
- * answer (see parallax.ts).
+ * The solution against the guide stars only names stars; it is not passed
+ * on. Parallax needs one tied to the background stars of the same frames,
+ * not to catalog positions that already assume the answer (parallax.ts).
  */
 
 /** Unweighted second moment of the light within radius r (pixels): σ of an equivalent Gaussian. */
@@ -124,9 +130,32 @@ function windowedCentroid(
   return { x, y, xErr: (2 * Math.sqrt(ex)) / sw, yErr: (2 * Math.sqrt(ey)) / sw, ok: sw > 0, masked }
 }
 
+/** SPREAD_MODEL and its error (see the comment at the top); σ the star image's, pixels. */
+function spreadModel(img: Float32Array, w: number, h: number, x: number, y: number, sigma: number, bg: number, noise: number): [number, number] {
+  const varG = sigma * sigma * (1 + 3 * (2.3548 / 16) ** 2)
+  const R = Math.ceil(4 * sigma)
+  const cx = Math.round(x), cy = Math.round(y)
+  const phi: number[] = [], g: number[] = [], p: number[] = []
+  let gp = 0, fp = 0, gf = 0, ff = 0
+  for (let yy = Math.max(0, cy - R); yy <= Math.min(h - 1, cy + R); yy++) {
+    for (let xx = Math.max(0, cx - R); xx <= Math.min(w - 1, cx + R); xx++) {
+      const d2 = (xx - x) ** 2 + (yy - y) ** 2
+      const f = Math.exp(-d2 / (2 * sigma * sigma)) / (2 * Math.PI * sigma * sigma)
+      const e = Math.exp(-d2 / (2 * varG)) / (2 * Math.PI * varG)
+      const v = img[yy * w + xx] - bg
+      phi.push(f); g.push(e); p.push(v)
+      gp += e * v; fp += f * v; gf += e * f; ff += f * f
+    }
+  }
+  if (!(fp > 0)) return [0, Infinity]
+  let variance = 0
+  for (let k = 0; k < p.length; k++) variance += ((g[k] * fp - phi[k] * gp) / (fp * fp)) ** 2 * (Math.max(0, p[k]) + noise * noise)
+  return [gp / fp - gf / ff, Math.sqrt(variance)]
+}
+
 export const stage: Stage = {
   id: 'astrometry',
-  version: '1',
+  version: '2',
   name: 'Precise astrometry',
   description:
     'Measure each star\'s position to a small fraction of a pixel, with its error, and name the known stars in '
@@ -141,8 +170,8 @@ export const stage: Stage = {
         + 'sensitive to the pixel grid.' },
     minSnr: { type: 'number', label: 'Minimum signal-to-noise', default: 5, min: 2, max: 100, step: 1,
       help: 'Fainter detections are dropped: their positions are too uncertain to help.' },
-    searchRadius: { type: 'number', label: 'Known-star search radius', default: 6, min: 0.5, max: 30, step: 0.5,
-      unit: '′', help: 'How far from where the mount reported it pointed to look for the known stars.' },
+    searchRadius: { type: 'number', label: 'Pointing search radius', default: 3, min: 0.5, max: 15, step: 0.5,
+      unit: '′', help: 'How far from where the mount reported it pointed to look for the pattern of guide stars.' },
   },
   outputKinds: [KIND.ASTROMETRIC_CATALOG],
   run(inputs, params, ctx) {
@@ -157,21 +186,23 @@ export const stage: Stage = {
     const scale = header.pixelScale // arcsec per pixel
     const noise = cat.noise
 
-    // Star size, from the second moments of bright, clean, unsaturated stars.
+    // Star size, from the second moments of bright, clean, unsaturated
+    // sources. Galaxies among them are wider and stars all alike, so the
+    // median of the smaller half (the lower quartile) is a star's.
     const bright = cat.x.map((_, i) => i)
       .filter(i => !(cat.flags[i] & (MASK.SATURATED | MASK.EDGE | MASK.COSMIC)) && cat.flux[i] > 50 * cat.fluxErr[i])
       .sort((a, b) => cat.flux[b] - cat.flux[a]).slice(0, 40)
     const sigmas = bright.map(i => momentSigma(pixels, w, h, cat.x[i], cat.y[i], 6,
       localBackground(pixels, w, h, cat.x[i], cat.y[i], 8, 14, mask))).filter(Number.isFinite)
     // Fall back on the catalog's aperture if nothing bright is clean.
-    const fwhmPx = sigmas.length ? 2.3548 * median(sigmas) : cat.apertureRadius
+    const fwhmPx = sigmas.length ? 2.3548 * sigmas.sort((a, b) => a - b)[Math.floor(sigmas.length / 4)] : cat.apertureRadius
     const sigmaW = Math.max(0.5, ((params.window as number) * fwhmPx) / 2.3548)
 
     // Re-measure every source that is significant enough.
     const out: AstrometricCatalog = {
       sources: sourcesProduct.id, image: imageProduct.id, header, epochJD: header.startJD + header.exposure / 2 / 86400,
       width: w, height: h, x: [], y: [], xErr: [], yErr: [], flux: [], snr: [], flags: [], known: [],
-      fwhm: +(fwhmPx * scale).toFixed(4),
+      fwhm: +(fwhmPx * scale).toFixed(4), spread: [], spreadErr: [],
     }
     const minSnr = params.minSnr as number
     const r0 = Math.max(4, 3 * fwhmPx), r1 = r0 + Math.max(4, 2 * fwhmPx)
@@ -189,66 +220,61 @@ export const stage: Stage = {
       out.snr.push(+snr.toFixed(1))
       out.flags.push(cat.flags[i] | (c.masked & ~MASK.EDGE))
       out.known.push('')
+      const [spread, spreadErr] = spreadModel(pixels, w, h, c.x, c.y, fwhmPx / 2.3548, Number.isFinite(bg) ? bg : 0, noise)
+      out.spread.push(+spread.toFixed(5))
+      out.spreadErr.push(Number.isFinite(spreadErr) ? +spreadErr.toFixed(5) : 1)
     }
 
-    // Known stars: project the reference catalog at the reported pointing
-    // (proper motion applied, parallax not: that is what we will measure),
-    // and find the offset that puts the most of them on bright detections.
+    // Where the telescope pointed: the guide-star catalog matched to the
+    // detections (proper motion applied; the field's own stars are too far
+    // for their parallax to matter here).
     const { ra: ra0, dec: dec0, rotation } = header.pointing
     const tp = tangentPlane(ra0, dec0)
     const search = (params.searchRadius as number) * 60 // arcsec
     const halfDiag = 0.5 * Math.hypot(w, h) * scale
-    const refs = ctx.sky.reference({ ra: ra0 * DEG, dec: dec0 * DEG, radius: (halfDiag + search) * ARCSEC, magLimit: 99 })
     const dir = new Vector3()
-    const pred = refs.flatMap(s => {
+    const project = (s: SkyStar) => {
       apparentDirection(s.ra, s.dec, s.pmra, s.pmdec, 0, out.epochJD, null, dir)
       const st = toStandard(tp, dir)
-      if (!st) return []
-      const [x, y] = standardToPixel(st[0], st[1], scale * ARCSEC, rotation, w, h)
-      return [{ id: s.id, x, y, vmag: s.vmag }]
+      return st && { id: s.id, vmag: s.vmag, xi: st[0], eta: st[1] }
+    }
+    const nearby = ctx.sky.nearby()
+    const near = new Set(nearby.map(s => s.id))
+    const field = ctx.sky.reference({ ra: ra0 * DEG, dec: dec0 * DEG, radius: (halfDiag + search) * ARCSEC, magLimit: 99 })
+      .filter(s => !near.has(s.id)).map(project).filter(p => p !== null)
+    const byFlux = out.x.map((_, i) => i)
+      .filter(i => !(out.flags[i] & (MASK.SATURATED | MASK.EDGE))).sort((a, b) => out.flux[b] - out.flux[a])
+    const solved = solveField(byFlux.map(i => ({ x: out.x[i], y: out.y[i] })), field, {
+      scale: scale * ARCSEC, rotation, w, h, searchPx: search / scale, maxRotation: 1.5, matchRadius: 2,
     })
-    const candidates = out.x.map((_, i) => i).sort((a, b) => out.flux[b] - out.flux[a]).slice(0, 15)
-    const tol = Math.max(3 / scale, 2 * fwhmPx) // pixels
-    const searchPx = search / scale
-    // A known star must also be about as bright as its magnitude says, through
-    // this telescope's design (collecting area × throughput in its filter).
-    // Within a factor of 4 (1.5 mag): aperture losses and colour terms are far
-    // smaller, and a field star mistaken for it is usually much fainter. A
-    // saturated star's flux is a lower limit.
+    const taken = new Set(solved.matches.map(m => byFlux[m.d]))
+
+    // The nearby stars: near where they should be, but not there, since
+    // their parallax is what we are after. From 35 AU the nearest of all
+    // stands up to 27″ from its catalog place, so look within 30″, among
+    // detections no field star explains, for one as bright as the catalog
+    // says (within 1 mag, through this telescope's design: area ×
+    // throughput in its filter; dust and aperture losses are smaller. A
+    // saturated star's flux is only a lower limit).
     const inst = ctx.instrument(header.instrumentId)
-    const plausible = (d: number, vmag: number) => {
-      if (!inst) return true
-      const expected = photonRate(vmag, inst.filter) * collectingArea(inst) * inst.throughput * header.exposure
-      const ratio = out.flux[d] / expected
-      return ratio > 0.25 && (ratio < 4 || !!(out.flags[d] & MASK.SATURATED))
-    }
-    let best = { n: 0, flux: 0, dx: 0, dy: 0 }
-    for (const p of pred) {
-      for (const c of candidates) {
-        const dx = out.x[c] - p.x, dy = out.y[c] - p.y
-        if (Math.hypot(dx, dy) > searchPx || !plausible(c, p.vmag)) continue
-        let n = 0, flux = 0
-        for (const q of pred) {
-          for (const d of candidates) {
-            if (Math.hypot(out.x[d] - q.x - dx, out.y[d] - q.y - dy) < tol && plausible(d, q.vmag)) {
-              n++; flux += out.flux[d]; break
-            }
-          }
-        }
-        if (n > best.n || (n === best.n && flux > best.flux)) best = { n, flux, dx, dy }
-      }
-    }
     const named: string[] = []
-    if (best.n > 0) {
-      for (const q of pred) {
-        let hit = -1, hd = tol
-        for (const d of candidates) {
-          const dist = Math.hypot(out.x[d] - q.x - best.dx, out.y[d] - q.y - best.dy)
-          if (dist < hd && !out.known[d] && plausible(d, q.vmag)) { hd = dist; hit = d }
+    if (solved.matches.length >= 6) {
+      for (const s of nearby) {
+        const q = project(s)
+        if (!q || Math.hypot(q.xi, q.eta) > (halfDiag + search) * ARCSEC) continue
+        const [px, py] = solved.predict(q.xi, q.eta)
+        const expected = inst ? photonRate(q.vmag, inst.filter) * collectingArea(inst) * inst.throughput * header.exposure : 0
+        let hit = -1, off = 1
+        for (let d = 0; d < out.x.length; d++) {
+          if (taken.has(d) || out.known[d] || Math.hypot(out.x[d] - px, out.y[d] - py) * scale > 30) continue
+          const dm = expected > 0 ? 2.5 * Math.log10(out.flux[d] / expected) : 0
+          const miss = out.flags[d] & MASK.SATURATED ? Math.max(0, Math.abs(dm) - 2) : Math.abs(dm)
+          if (miss < off) { off = miss; hit = d }
         }
         if (hit >= 0) { out.known[hit] = q.id; named.push(q.id) }
       }
     }
+    const offset = Math.hypot(solved.a[2], solved.a[5]) / ARCSEC // arcsec, of the frame's centre
     const saturatedKnown = named.filter(id => out.flags[out.known.indexOf(id)] & MASK.SATURATED)
 
     const good = out.x.map((_, i) => i).filter(i => out.snr[i] >= 10 && !(out.flags[i] & (MASK.SATURATED | MASK.EDGE)))
@@ -261,16 +287,18 @@ export const stage: Stage = {
       diagnostics: [
         { type: 'value', label: 'Stars measured', value: out.x.length },
         { type: 'value', label: 'Well-measured stars (S/N ≥ 10, clean)', value: good.length, pass: good.length >= 10 },
+        { type: 'value', label: 'Galaxies among them', value: good.filter(i => !isPointlike(out, i)).length,
+          help: 'Sources clearly wider than a star. They make poor position references: a star is a point, a galaxy is not.' },
         { type: 'value', label: 'Star image size (FWHM)', value: +(fwhmPx * scale).toFixed(2), unit: '″',
           help: `${fwhmPx.toFixed(2)} pixels. Each star must cover a few pixels for its centre to be found to a small fraction of one.` },
         { type: 'value', label: 'Position error, bright stars', value: Number.isFinite(medErr) ? +medErr.toFixed(1) : '—',
           unit: 'mas', help: 'Median 1σ error per axis for stars with S/N ≥ 50, from photon and background noise.' },
-        { type: 'value', label: 'Known stars in the field', value: named.length ? named.join(', ') : 'none',
-          help: 'Stars from your reference catalog (brighter than V = 8) found in this frame.' },
-        ...(saturatedKnown.length ? [{ type: 'value' as const, label: 'Saturated known stars', value: saturatedKnown.join(', '),
+        { type: 'value', label: 'Nearby stars in the field', value: named.length ? named.join(', ') : 'none',
+          help: 'Stars known to be within 10 parsecs, found in this frame.' },
+        { type: 'value', label: 'Guide stars matched', value: solved.matches.length },
+        ...(saturatedKnown.length ? [{ type: 'value' as const, label: 'Saturated nearby stars', value: saturatedKnown.join(', '),
           pass: false, help: 'Their centres are lost to full-well bleeding. Take a shorter exposure.' }] : []),
-        ...(named.length ? [{ type: 'value' as const, label: 'Mount pointing offset',
-          value: +((Math.hypot(best.dx, best.dy) * scale) / 60).toFixed(2), unit: '′' }] : []),
+        ...(solved.matches.length ? [{ type: 'value' as const, label: 'Mount pointing offset', value: +offset.toFixed(1), unit: '″' }] : []),
       ],
     }
   },

@@ -34,6 +34,11 @@ playable end to end. Everything below builds on it.
   cosmology.
 - **Owns:** `src/sim/sky/galaxies.ts`, `src/sim/cosmology/` (new), a
   `galaxies(q)` method added to `SkyModel` (contract extension).
+- **Done:** galaxies to i = 25.5 with published counts, redshifts, sizes and
+  ellipticities (LSST Science Book; Miller et al. 2013), bulge and disc drawn
+  through the telescope's blur (`src/sim/optics/galaxy.ts`), and simulated
+  stars to V = 25. Not yet: clustering, shear, spiral arms, and the bright
+  named galaxies from a real catalog (OpenNGC).
 - **Plan:** luminosity function and n(z); Sérsic profiles with size–magnitude
   relations; intrinsic ellipticities; a lognormal convergence field with the
   power spectrum of the hidden cosmology (w₀, wₐ, Ωₘ, σ₈ drawn per universe);
@@ -98,22 +103,21 @@ playable end to end. Everything below builds on it.
 
 ### A1. Act I campaigns: parallax, proper motion, variable stars
 - **Owns:** new files in `src/content/stages/` and `src/content/campaigns/`.
-- **Done:** the parallax campaign: an astrograph (20 cm f/16, 0.57″ pixels),
-  precise windowed centroids (`astrometry`), a five-parameter fit against the
-  background stars (`parallax`), and skipping ahead in time while everyone
-  rests (the `wait` command, Z). Recovers HIP 32984's parallax within its
-  error in tests and in the browser.
+- **Done:** the parallax campaign, with the 4-metre telescope from the home
+  world. Precise windowed centroids and star–galaxy separation
+  (`astrometry`, SPREAD_MODEL), a five-parameter fit against the background
+  stars, whose own proper motions are solved for too (`parallax`), and
+  skipping ahead in time while everyone rests (the `wait` command, Z).
+  Targets: 18 faint dwarfs within 7.1 pc with Gaia astrometry
+  (`tools/data/build_nearby_stars.py`). Eight epochs over eight years (8.6
+  AU of the orbit) give DX Cancri's parallax as 295 ± 8 mas in the test;
+  Gaia has 279.
 - **Next:** proper motions and variable stars (the Cepheid period–luminosity
-  relation); a test on a sparse high-latitude field; the deploy command
-  should check knowledge (the astrograph is gated only in the client); finer
-  PSF sub-pixel sampling (I1) would cut the astrometric errors about 3×.
-- **Retune for the home world:** the campaign was built at 2.7 AU. At 35 AU
-  the baseline grows by about 1 AU per Earth year (the year is about 205
-  Earth years), so the epochs and the wait between them need choosing
-  again, and the test re-run.
+  relation); telling the player which targets the orbit bends across (it
+  bends towards the Sun, so stars far from that line show most).
 - **Plan:** multi-epoch astrometry over an arc of the orbit (needs time warp
   for long baselines), a parallax fit, the Cepheid period–luminosity relation.
-  Uses real Hipparcos parallaxes and proper motions already in the catalog.
+  Uses the real parallaxes and proper motions in the catalog.
 - **Done when:** the campaign completes in a test using simulated epochs, and
   the measured parallaxes match the catalog within their errors.
 
@@ -218,12 +222,14 @@ playable end to end. Everything below builds on it.
   (horseshoe mount, Serrurier truss, f/2.7 mirror, prime-focus cage),
   physical light levels, work lights under the dome that go out for each
   exposure. Consoles with the workbench on their monitors (`seat.ts`).
-- **Note:** what takes the pictures is still the finder camera on the tube
-  (`starter-camera`). Saves from before (schema 2) get the new building on
-  the same site.
-- **Next:** bring the 4-metre mirror back (realuminise it, a prime-focus
-  camera): needs a deeper sky than the V = 15 there is now, and galaxies
-  (S2). Closing the dome; a lift; the data centre (racks that need power and
+- **Done (one telescope):** the small cameras are gone (schema 4). The
+  4-metre mirror and its prime-focus camera
+  (`src/content/instruments/prime-focus.ts`: f/2.95, 0.42″ pixels, 7.2′
+  field, V = 24.5 at 5σ in 30 s) take every picture, from First Light to
+  parallax. Its dusty mirror is cleaned with carbon-dioxide snow.
+- **Next:** a mosaic camera with a wide field and filters, as the Mayall and
+  the Blanco got (Mosaic, DECam): the upgrade that makes a survey possible.
+  Reflections in the mirror. Closing the dome; a lift; the data centre (racks that need power and
   cooling, where heavy stages run); more building plans, from content files.
 
 ### A0. Hands-on calibration

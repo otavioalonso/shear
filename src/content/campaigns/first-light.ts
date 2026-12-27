@@ -8,11 +8,11 @@ const telescopes = ({ world, playerId }: ProgressContext) =>
   Object.values(world.structures).filter(s => s.owner === playerId && s.kind === 'telescope')
 const focusCurves = (ctx: ProgressContext) =>
   ctx.products.list(KIND.FOCUS_CURVE).filter(p => p.qa?.passed).map(p => p.data as FocusCurve)
-/** In focus: within twice the curve's error of its best, and never worse than 5 µm (a tenth of a pixel of blur at f/2). */
-const inFocus = (reading: number, c: FocusCurve) => Math.abs(reading - c.best) <= Math.max(2 * c.bestErr, 0.005)
+/** In focus: within twice the curve's error of its best, or 30 µm (which makes this telescope's stars half a per cent larger). */
+const inFocus = (reading: number, c: FocusCurve) => Math.abs(reading - c.best) <= Math.max(2 * c.bestErr, 0.03)
 
 /**
- * First Light: from a bare camera to a calibrated catalog of real stars.
+ * First Light: from an abandoned telescope to a calibrated catalog of real stars.
  * Each step is a real step of the pipeline every imaging survey runs.
  */
 export const campaign: Campaign = {
@@ -44,10 +44,10 @@ export const campaign: Campaign = {
     },
     {
       id: 'clean',
-      title: 'Clean the lens',
+      title: 'Clean the mirror',
       description:
-        'The great mirror is past use for now, but the finder camera on the side of the tube still works. '
-        + 'Years of dust and frost cover its lens. Clean it.',
+        'The telescope still works, but years of dust and frost lie on its great mirror and steal its light. '
+        + 'Blow them off with carbon-dioxide snow, as observatories do.',
       hint: 'Take the stairs up to the observing floor. By the telescope, press C.',
       done: ctx => telescopes(ctx).some(s => !s.condition || s.condition.dust === 0),
     },
@@ -56,14 +56,14 @@ export const campaign: Campaign = {
       title: 'Take bias frames',
       description:
         'A zero-second exposure records only the detector\'s electronic offset and read noise. Take at least three.',
-      hint: 'Stand by the camera, press O, choose Bias.',
+      hint: 'Press O anywhere in the observatory, choose Bias.',
       done: ctx => frames(ctx, 'bias') >= 3,
     },
     {
       id: 'flat',
       title: 'Take flat fields',
       description:
-        'Uniform light from the calibration lamp shows how each pixel responds, and how the lens darkens the corners. '
+        'Uniform light from the calibration lamp shows how each pixel responds, and how the optics darken the corners. '
         + 'Take at least three.',
       hint: 'Press O, choose Flat.',
       done: ctx => frames(ctx, 'flat') >= 3,
@@ -74,7 +74,7 @@ export const campaign: Campaign = {
       description:
         'The focuser has slipped and the stars are blurred. Photograph stars at several focuser settings, '
         + 'on both sides of focus, measure where they are smallest, and set the focuser there.',
-      hint: 'Press O: change the focuser, take short Science frames, at least four settings. '
+      hint: 'Press O: change the focuser in steps of 0.2 mm or so, take 5 s Science frames, at least four settings. '
         + 'Workbench: Focus curve. Then set the focuser to its best value.',
       done: ctx => focusCurves(ctx).some(c => telescopes(ctx).some(s =>
         s.id === c.structureId && s.condition !== undefined && inFocus(s.condition.focuser, c))),
@@ -82,8 +82,10 @@ export const campaign: Campaign = {
     {
       id: 'science',
       title: 'Photograph a star field',
-      description: 'Now in focus, point the camera at the sky, away from the Sun and above the horizon, and take an exposure.',
-      hint: 'Look at the sky, press O, choose Science.',
+      description:
+        'Now in focus, photograph the sky, away from the Sun and above the horizon. In half a minute this telescope '
+        + 'sees ten million times fainter than your eyes: most of the small smudges are galaxies.',
+      hint: 'Look at a dark patch between the bright stars, press O, choose Science, 30 s. A star you can see with your eyes floods the detector.',
       done: ctx => images(ctx).some(i => i.header.frame === 'science' && i.unit === 'ADU'
         && (i.header.focuser === undefined
           || focusCurves(ctx).some(c => c.structureId === i.header.structureId && inFocus(i.header.focuser!, c)))),
@@ -115,7 +117,7 @@ export const campaign: Campaign = {
       id: 'calibrate',
       title: 'Tie them to the sky',
       description:
-        'Lay the chart of stars you know over your frame and pair them with your detections, to learn exactly '
+        'Lay the observatory\'s chart of guide stars over your frame and pair them with your detections, to learn exactly '
         + 'where the camera pointed and how bright each star is. Do it by hand: the automatic solver comes after.',
       hint: 'Workbench: Plate solve (by hand). Drag the chart onto your stars, pair at least six across the frame. Its checks must pass.',
       done: ctx => ctx.products.list(KIND.CALIBRATED_CATALOG).some(p => p.qa?.passed && p.stage.name === 'plate-solve'),

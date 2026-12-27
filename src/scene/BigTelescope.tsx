@@ -69,8 +69,8 @@ export default function BigTelescope({ mount, pointing, dusty }: {
   }, [])
 
   const mirror = useMemo(() => {
-    // A paraboloid, z = r² / 4f, with its central hole.
-    const pts = Array.from({ length: 13 }, (_, i) => 0.35 + (1.65 * i) / 12).map(r => new THREE.Vector2(r, (r * r) / (4 * FOCAL)))
+    // A paraboloid, z = r² / 4f, with its central hole; from the rim inwards, so that it faces up the tube.
+    const pts = Array.from({ length: 13 }, (_, i) => 2 - (1.65 * i) / 12).map(r => new THREE.Vector2(r, (r * r) / (4 * FOCAL)))
     return new THREE.LatheGeometry(pts, 72).rotateX(Math.PI / 2)
   }, [])
 
@@ -94,7 +94,11 @@ export default function BigTelescope({ mount, pointing, dusty }: {
     return { truss, vanes }
   }, [])
 
-  const mirrorMaterial = useMemo(() => new THREE.MeshStandardMaterial({ color: '#c2c6c9', metalness: 0.55, roughness: 0.38 }), [])
+  // Bare aluminium reflects 0.9 of the light; under dust and frost it
+  // scatters it instead. Reflections of the dome are not drawn, so the clean
+  // mirror is only half metal: a full one would look black.
+  const mirrorMaterial = useMemo(() => new THREE.MeshStandardMaterial(dusty
+    ? { color: '#8f7a68', metalness: 0, roughness: 1 } : { color: '#eef2f4', metalness: 0.45, roughness: 0.22 }), [dusty])
   // Boxes: [size, centre].
   const beam = (key: string, size: [number, number, number], at: [number, number, number], material: THREE.Material) => (
     <mesh key={key} position={at} material={material} castShadow receiveShadow><boxGeometry args={size} /></mesh>
@@ -127,7 +131,12 @@ export default function BigTelescope({ mount, pointing, dusty }: {
           {beam('cb', [2 * HALF, 0.35, 2.2], [0, -HALF + 0.17, 0], MAT.tube)}
           {beam('cl', [0.35, 2 * HALF, 2.2], [-HALF + 0.17, 0, 0], MAT.tube)}
           {beam('cr', [0.35, 2 * HALF, 2.2], [HALF - 0.17, 0, 0], MAT.tube)}
-          <mesh rotation={[0, 0, Math.PI / 2]} material={MAT.steel}><cylinderGeometry args={[0.5, 0.5, 2 * HALF + 1.2, 24, 1, true]} /></mesh>
+          {/* The declination axle: a stub on each side, so that nothing crosses the light. */}
+          {[-1, 1].map(side => (
+            <mesh key={side} position={[side * (HALF + 0.3), 0, 0]} rotation={[0, 0, Math.PI / 2]} material={MAT.steel}>
+              <cylinderGeometry args={[0.5, 0.5, 0.6, 24, 1, true]} />
+            </mesh>
+          ))}
           <Bars matrices={truss} material={MAT.tube} />
           {/* The mirror in its cell. */}
           <mesh position={[0, 0, MIRROR_Z - 0.55]} rotation={[Math.PI / 2, 0, 0]} material={MAT.mount} castShadow receiveShadow>
@@ -147,18 +156,6 @@ export default function BigTelescope({ mount, pointing, dusty }: {
             <cylinderGeometry args={[0.82, 0.82, 2.1, 36]} />
           </mesh>
           <mesh position={[0, 0, MIRROR_Z + FOCAL - 0.92]}><circleGeometry args={[0.6, 32]} /><primitive object={MAT.dark} attach="material" /></mesh>
-          {/* The finder camera on the side of the tube: the one that still works. */}
-          <group position={[1.2, HALF + 0.42, 0.4]}>
-            {beam('foot', [0.3, 0.5, 0.5], [0, -0.22, 0], MAT.steel)}
-            <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.17, 0.17, 0.9, 20]} />
-              <meshStandardMaterial color={dusty ? '#a8907c' : '#2a2d33'} roughness={dusty ? 0.95 : 0.45} />
-            </mesh>
-            <mesh position={[0, 0, 0.456]}>
-              <circleGeometry args={[0.14, 24]} />
-              <meshStandardMaterial color={dusty ? '#9c8574' : '#0c1a2a'} metalness={dusty ? 0 : 0.8} roughness={dusty ? 1 : 0.08} />
-            </mesh>
-          </group>
         </group>
       </group>
     </group>

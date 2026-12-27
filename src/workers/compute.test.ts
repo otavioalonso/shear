@@ -6,7 +6,10 @@ import { runStage } from '../sim/pipeline/stage'
 import { verifyProduct, type DataProduct } from '../sim/products'
 import type { Job } from '../sim/world'
 import { loadCatalog } from '../testing/catalog'
-import { firstLightData, stageContext } from '../testing/fixtures'
+import { DEG } from '../sim/astro/constants'
+import { radecToVector } from '../sim/astro/frames'
+import { vecToPix } from '../sim/sky/healpix'
+import { FIELD, firstLightData, stageContext } from '../testing/fixtures'
 import { createComputeClient, type WorkerLike } from './client'
 import type { ComputeRequest } from './protocol'
 import { serve, type PortLike } from './serve'
@@ -38,10 +41,10 @@ function channelWorker(): WorkerLike {
 // computes its products on this thread.
 const job = (id: string, frame: Job['request']['frame'], exposure: number): Job => ({
   id, kind: 'observation', owner: 'p', structureId: 'scope', startTick: 1000, endTick: 1000,
-  request: { frame, exposure, ra: 83.8, dec: -5.4, rotation: 10 },
+  request: { frame, exposure, ...FIELD, rotation: 10 },
 })
 const observe = (j: Job): ComputeRequest => ({
-  type: 'observe', universe: UNIVERSE_DEFAULTS, body: ASTEROID_PARAMS, job: j, instrumentId: 'starter-camera',
+  type: 'observe', universe: UNIVERSE_DEFAULTS, body: ASTEROID_PARAMS, job: j, instrumentId: 'prime-focus',
 })
 const stage = (stageId: string, inputs: Record<string, DataProduct[]>): ComputeRequest => ({
   type: 'stage', seed: UNIVERSE_DEFAULTS.seed, stageId, inputs, params: {}, meta: { createdBy: 'p', createdTick: 0 },
@@ -63,7 +66,7 @@ describe('pipeline workers', () => {
     const got = await Promise.all([
       one(observe(job('b1', 'bias', 0))),
       one(observe(job('f2', 'flat', 5))),
-      one(observe(job('sci', 'science', 10))),
+      one(observe(job('sci', 'science', 30))),
     ])
     expect(got.map(p => p.id)).toEqual([main.biases[0].id, main.flats[1].id, main.science.id])
     for (const p of got) {
@@ -181,17 +184,19 @@ describe('workers with real faint stars (Gaia tiles)', () => {
     const tiles = loadGaiaTiles()
     const index = tiles.index
     const all = Object.keys(index.tiles).map(Number).map(p => tiles.tile(p)!).filter(Boolean)
-    const j = job('gaia-sci', 'science', 10)
+    const u = radecToVector(FIELD.ra * DEG, FIELD.dec * DEG)
+    const here = vecToPix(index.order, u.x, u.y, u.z) // the tile the field lies in
+    const j = job('gaia-sci', 'science', 30)
     const real = observationProduct(UNIVERSE_DEFAULTS, getBody(ASTEROID_PARAMS), j,
-      instruments.get('starter-camera')!, createSkyModel(catalog, UNIVERSE_DEFAULTS.seed, tiles))
+      instruments.get('prime-focus')!, createSkyModel(catalog, UNIVERSE_DEFAULTS.seed, tiles))
     const simulated = observationProduct(UNIVERSE_DEFAULTS, getBody(ASTEROID_PARAMS), j,
-      instruments.get('starter-camera')!, createSkyModel(catalog, UNIVERSE_DEFAULTS.seed))
+      instruments.get('prime-focus')!, createSkyModel(catalog, UNIVERSE_DEFAULTS.seed))
     expect(real.id).not.toBe(simulated.id)
 
     const client = createComputeClient({ spawn: channelWorker, size: 1 })
     try {
       // Tiles split over two requests: the worker must keep what it was sent before.
-      const first = await client.run(catalog, observe(j), { index, tiles: all.slice(0, 40) })
+      const first = await client.run(catalog, observe(j), { index, tiles: all.filter(t => t.pix !== here) })
       const second = await client.run(catalog, observe(j), { index, tiles: all })
       expect(second.products[0].id).toBe(real.id)
       expect(first.products[0].id).not.toBe(real.id)

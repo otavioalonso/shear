@@ -1,8 +1,9 @@
 import { radecToVector } from '../astro/frames'
 import type { StarCatalog } from './catalog'
 import { vCompleteness } from './gaia'
+import { galaxiesInCone, type SkyGalaxy } from './galaxies'
 import { maxPixelRadius, pixToVec, queryCone, vecToPix } from './healpix'
-import { SYNTHETIC_BRIGHT, syntheticStarsInCone } from './synthetic'
+import { SYNTHETIC_BRIGHT, deepStarsInCone, syntheticStarsInCone } from './synthetic'
 import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './tiles'
 
 /**
@@ -10,12 +11,18 @@ import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './t
  * (`reference`). One interface, so real catalogs (Gaia tiles) can replace the
  * simulated part without touching image synthesis or the pipeline.
  *
- * The bright catalog (HYG, V < 8) everywhere; real Gaia DR3 stars to G = 15
- * where star tiles are loaded (sky/tiles.ts); simulated stars
- * (sky/synthetic.ts) everywhere else, and deeper than the tiles reach. Only
- * the bright catalog is in the reference catalog: it is what the seed
- * "knows" at the start.
+ * The bright catalog (HYG, V < 8, and a few nearby faint stars) everywhere;
+ * real Gaia DR3 stars to G = 15 where star tiles are loaded (sky/tiles.ts);
+ * simulated stars (sky/synthetic.ts) everywhere else, and deeper than the
+ * tiles reach; simulated galaxies (sky/galaxies.ts).
+ *
+ * The reference catalog is the observatory's guide-star catalog: every star
+ * to V = 20, as an all-sky survey like Gaia would have left it. Left out:
+ * its errors (Gaia's at V = 20 are about 0.5 mas and 0.01 mag, far below
+ * what one frame measures).
  */
+export const REFERENCE_DEPTH = 20
+
 export interface SkyStar {
   id: string
   ra: number        // rad, ICRS J2000
@@ -37,8 +44,13 @@ export interface ConeQuery {
 }
 
 export interface SkyModel {
+  /** Stars in a cone. Fainter than V = 15, keep the cone to a degree or so: there are a billion. */
   stars(q: ConeQuery): SkyStar[]
   reference(q: ConeQuery): SkyStar[]
+  /** Galaxies in a cone (a degree or so at most). */
+  galaxies(q: ConeQuery): SkyGalaxy[]
+  /** The known stars within 10 pc: whose distances you can hope to measure. */
+  nearby(): SkyStar[]
   /**
    * Star tiles that cover part of this cone but are not loaded yet (empty
    * without tiles). While any are pending, `stars(q)` fills them with
@@ -66,6 +78,11 @@ export const CROSS_MATCH_RADIUS = 3 / 206264.806 // rad
  * is all simulated, as before).
  */
 export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarTileSource): SkyModel {
+  const catalogStar = (i: number): SkyStar => ({
+    id: catalog.meta.ids?.[i] ?? (catalog.hip[i] > 0 ? `HIP ${catalog.hip[i]}` : `cat:${i}`),
+    ra: catalog.ra[i], dec: catalog.dec[i], vmag: catalog.vmag[i], bv: catalog.bv[i],
+    pmra: catalog.pmra[i], pmdec: catalog.pmdec[i], parallax: catalog.parallax[i], source: 'catalog',
+  })
   const fromCatalog = (q: ConeQuery): SkyStar[] => {
     const c = radecToVector(q.ra, q.dec)
     const cosR = Math.cos(q.radius)
@@ -74,11 +91,7 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
     for (let i = 0; i < catalog.count; i++) {
       if (catalog.vmag[i] >= q.magLimit) continue
       if (u[3 * i] * c.x + u[3 * i + 1] * c.y + u[3 * i + 2] * c.z < cosR) continue
-      out.push({
-        id: catalog.hip[i] > 0 ? `HIP ${catalog.hip[i]}` : `cat:${i}`,
-        ra: catalog.ra[i], dec: catalog.dec[i], vmag: catalog.vmag[i], bv: catalog.bv[i],
-        pmra: catalog.pmra[i], pmdec: catalog.pmdec[i], parallax: catalog.parallax[i], source: 'catalog',
-      })
+      out.push(catalogStar(i))
     }
     return out
   }
@@ -123,8 +136,14 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
     return { loaded, pending }
   }
 
-  return {
-    reference: fromCatalog,
+  const model: SkyModel = {
+    reference: q => model.stars({ ...q, magLimit: Math.min(q.magLimit, REFERENCE_DEPTH) }),
+    galaxies: q => galaxiesInCone(seed, radecToVector(q.ra, q.dec), q.radius, q.magLimit),
+    nearby: () => {
+      const out: SkyStar[] = []
+      for (let i = 0; i < catalog.count; i++) if (catalog.parallax[i] >= 100) out.push(catalogStar(i))
+      return out
+    },
     pending: q => tilesIn(q).pending,
     stars(q) {
       const out = fromCatalog(q)
@@ -132,7 +151,7 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
       const cosR = Math.cos(q.radius)
       const { loaded } = tilesIn(q)
       // V to which each loaded tile is complete: the simulated stars stand
-      // aside there (none of the generator's stars, V < 15, survive a G = 15 tile).
+      // aside there (of V < 15, none survive a G = 15 tile).
       const complete = new Map<number, number>()
       for (const t of loaded) {
         complete.set(t.pix, vCompleteness(t.gLimit))
@@ -148,7 +167,7 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
       }
       if (q.magLimit > SYNTHETIC_BRIGHT) {
         const order = tiles?.index.order ?? 0
-        for (const s of syntheticStarsInCone(seed, c, q.radius, q.magLimit)) {
+        for (const s of [...syntheticStarsInCone(seed, c, q.radius, q.magLimit), ...deepStarsInCone(seed, c, q.radius, q.magLimit)]) {
           if (complete.size) {
             const limit = complete.get(vecToPix(order, s.unit.x, s.unit.y, s.unit.z))
             if (limit !== undefined && s.vmag < limit) continue
@@ -162,5 +181,6 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
       return out
     },
   }
+  return model
 }
 

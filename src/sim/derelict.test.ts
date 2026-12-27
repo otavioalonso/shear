@@ -38,7 +38,7 @@ describe('the abandoned telescope', () => {
   it('is dusty and out of focus', () => {
     const c = derelict.condition!
     expect(c.dust).toBeGreaterThanOrEqual(0.3)
-    expect(Math.abs(c.focuser - c.bestFocus)).toBeGreaterThanOrEqual(0.039)
+    expect(Math.abs(c.focuser - c.bestFocus)).toBeGreaterThanOrEqual(0.249)
   })
 
   it('can be claimed, cleaned and focused only from close by, and only by its owner', () => {

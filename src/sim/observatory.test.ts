@@ -282,3 +282,30 @@ describe('saves from before the dome', () => {
     expect(m.players.me.grounded).toBe(true)
   })
 })
+
+describe('saves from when there were small cameras', () => {
+  it('leave the 4-metre telescope alone in the dome, and restart what was half done with the others', () => {
+    const { w, s } = fresh()
+    const best = s.condition!.bestFocus
+    const old = JSON.parse(JSON.stringify(w))
+    old.schema = 3
+    old.structures[DERELICT_ID].instrumentId = 'starter-camera'
+    old.structures[DERELICT_ID].condition.focuser = best + 0.06
+    old.structures.tripod = { id: 'tripod', kind: 'telescope', owner: 'me', bodyId: s.bodyId, site: s.site, instrumentId: 'astrograph' }
+    old.jobs.j = { id: 'j' }
+    old.progress = {
+      me: { 'first-light': ['find', 'power', 'clean', 'bias', 'flat'], parallax: ['build', 'calibrate'] },
+      done: { 'first-light': ['find', 'power', 'clean', 'bias', 'flat', 'focus', 'science', 'extract', 'calibrate'] },
+    }
+    old.knowledge = { done: ['first-light'] }
+    const m = deserializeWorld(JSON.stringify(old))
+    expect(m.schema).toBe(WORLD_SCHEMA)
+    expect(Object.keys(m.structures)).toEqual([DERELICT_ID])
+    expect(m.structures[DERELICT_ID].instrumentId).toBe('prime-focus')
+    expect(m.structures[DERELICT_ID].condition!.focuser - best).toBeCloseTo(0.36, 2)
+    expect(m.jobs).toEqual({})
+    expect(m.progress.me).toEqual({ 'first-light': ['find', 'power', 'clean'] })
+    expect(m.progress.done['first-light']).toHaveLength(9)
+    expect(m.knowledge.done).toEqual(['first-light'])
+  })
+})

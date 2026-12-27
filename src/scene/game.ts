@@ -46,7 +46,10 @@ export const game = {
 function createProductStore(): ProductStore {
   if (typeof window === 'undefined') return createMemoryStore()
   let warned = false
+  // Everything saved before was made with the small cameras that are gone (world schema 4).
+  window.indexedDB?.deleteDatabase('shear-products')
   return createPersistentStore({
+    name: 'shear-products-4m',
     clear: new URLSearchParams(window.location.search).has('fresh'),
     keep: p => p.stage.name !== 'observe',
     onError: err => {

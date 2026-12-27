@@ -14,8 +14,11 @@ const EDGE = 12 // pixels kept clear of the frame's edge
  * Sizes of the bright, isolated, unsaturated stars in a raw frame: second
  * moments about the centroid, inside a window of 4σ (refined twice), with
  * the background taken from a ring just outside. σ² = (Mxx + Myy) / 2 and
- * FWHM = 2√(2 ln 2) σ, the Gaussian equivalent. Single hot pixels and
- * cosmic-ray hits are smaller than any star (σ under 0.6 pixel) and dropped.
+ * FWHM = 2√(2 ln 2) σ, the Gaussian equivalent. A star lights the pixels
+ * on all four sides of its brightest one (to at least 0.3 of it, for images
+ * of FWHM 2 pixels or more); a hot pixel lights none and a cosmic-ray track
+ * at most two, so peaks with a neighbour under 0.15 are dropped. It matters
+ * far from focus, where they outshine the spread-out stars.
  */
 export function starSizes(img: Image, threshold: number, maxStars: number): number[] {
   const { width: w, height: h, pixels } = img
@@ -33,7 +36,8 @@ export function starSizes(img: Image, threshold: number, maxStars: number): numb
           if ((dx || dy) && pixels[(y + dy) * w + x + dx] > v) { isMax = false; break }
         }
       }
-      if (isMax) peaks.push({ x, y, v })
+      const faintest = Math.min(pixels[y * w + x - 1], pixels[y * w + x + 1], pixels[(y - 1) * w + x], pixels[(y + 1) * w + x])
+      if (isMax && faintest - bg > 0.15 * (v - bg)) peaks.push({ x, y, v })
     }
   }
   peaks.sort((a, b) => b.v - a.v)
@@ -119,7 +123,7 @@ function invert3(m: number[][]): number[][] | null {
  */
 export const stage: Stage = {
   id: 'focus-curve',
-  version: '1',
+  version: '2',
   name: 'Focus curve',
   description:
     'Measure how big the stars are in frames taken at different focuser settings, and find the setting '
@@ -129,7 +133,7 @@ export const stage: Stage = {
     threshold: { type: 'number', label: 'Star threshold', default: 30, min: 5, max: 200, step: 5, unit: 'σ',
       help: 'Only peaks this far above the background noise are measured: bright stars give clean sizes.' },
     stars: { type: 'number', label: 'Stars per frame', default: 40, min: 5, max: 200, step: 5,
-      help: 'The brightest isolated stars in each frame. The median of their sizes resists odd ones.' },
+      help: 'The brightest isolated stars in each frame. The median of their sizes resists odd ones (and the odd galaxy).' },
   },
   outputKinds: [KIND.FOCUS_CURVE],
   run(inputs, params) {
@@ -157,7 +161,14 @@ export const stage: Stage = {
       const g = [0, -1 / (2 * c2), c1 / (2 * c2 * c2)]
       let v = 0
       for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) v += g[j] * solved.cov[j][k] * g[k]
-      bestErr = Math.sqrt(Math.max(v, 0))
+      // The medians' errors leave out what differs from frame to frame (which
+      // stars, their neighbours): if the points scatter about the parabola by
+      // more than their errors, scale the error up to match.
+      const chi2 = good.reduce((a, p) => {
+        const du = p.focuser - solved.xm
+        return a + ((p.fwhm ** 2 - c0 - c1 * du - c2 * du * du) / (2 * p.fwhm * p.err)) ** 2
+      }, 0)
+      bestErr = Math.sqrt(Math.max(v, 0) * Math.max(1, good.length > 3 ? chi2 / (good.length - 3) : 1))
       minFwhm = Math.sqrt(Math.max(c0 - (c1 * c1) / (4 * c2), 0))
       const xs = good.map(p => p.focuser)
       const lo = Math.min(...xs), hi = Math.max(...xs)
@@ -170,7 +181,11 @@ export const stage: Stage = {
     }
     const xs = good.map(p => p.focuser)
     const bracketed = Number.isFinite(best) && best > Math.min(...xs) && best < Math.max(...xs)
-    const precise = bestErr < 0.01
+    // Good enough when setting the focuser wrong by the uncertainty makes stars
+    // under 1 % larger: FWHM² = F² + c₂ δ², so δ² < 2 % of F² / c₂. How many
+    // micrometres that is depends on the telescope.
+    const tolerance = solved && solved.c[2] > 0 ? Math.sqrt((0.02 * minFwhm ** 2) / solved.c[2]) : NaN
+    const precise = bestErr < tolerance
     const passed = sameScope && settings >= 4 && bracketed && precise
 
     const curve: FocusCurve = {
@@ -197,8 +212,8 @@ export const stage: Stage = {
         { type: 'value', label: 'Best focus', value: Number.isFinite(best) ? +best.toFixed(3) : 'no minimum', unit: 'mm',
           pass: bracketed, help: 'The bottom of the curve. It must lie between your lowest and highest settings: bracket it.' },
         { type: 'value', label: 'Uncertainty', value: Number.isFinite(bestErr) ? +bestErr.toFixed(4) : '—', unit: 'mm',
-          pass: precise, help: 'More settings, or settings further either side of focus, pin the minimum down better.' },
-        { type: 'value', label: 'Sharpest stars (fit)', value: Number.isFinite(minFwhm) ? +minFwhm.toFixed(1) : '—', unit: '″ FWHM' },
+          pass: precise, help: `To keep stars within 1 % of their sharpest, know best focus to ${Number.isFinite(tolerance) ? tolerance.toFixed(3) : '—'} mm. More settings, or settings further either side of focus, pin it down better.` },
+        { type: 'value', label: 'Sharpest stars (fit)', value: Number.isFinite(minFwhm) ? +minFwhm.toFixed(2) : '—', unit: '″ FWHM' },
         {
           type: 'curve', label: 'Star size against focuser', pointsOnly: true,
           x: order.map(i => per[i].focuser), y: order.map(i => +per[i].fwhm.toFixed(2)),

@@ -147,14 +147,18 @@ describe('commands', () => {
     return { ra: ra * 180 / Math.PI, dec: dec * 180 / Math.PI }
   }
 
-  it('deploys a telescope where the player stands and schedules exposures on it', () => {
-    const w = newWorld()
-    expect(applyCommand(w, { type: 'deploy', player: 'alice', id: 'scope1', kind: 'telescope', instrumentId: 'x' }).ok).toBe(true)
-    const s = w.structures.scope1
-    expect(s.owner).toBe('alice')
-    const z = zenith(w)
-    expect(altitudeAt(body, worldTime(w), s.site, z.ra, z.dec)).toBeGreaterThan(80)
+  /** Give alice a plain telescope where she stands. */
+  const telescope = (w: ReturnType<typeof newWorld>) => {
+    const p = w.players.alice
+    const site = toBodyFixed(body, worldTime(w), load(p.pos))
+    w.structures.scope1 = { id: 'scope1', kind: 'telescope', owner: 'alice', bodyId: p.bodyId, site: [site.x, site.y, site.z], instrumentId: 'x' }
+  }
 
+  it('schedules exposures on your own telescope, once each', () => {
+    const w = newWorld()
+    telescope(w)
+    const z = zenith(w)
+    expect(altitudeAt(body, worldTime(w), w.structures.scope1.site, z.ra, z.dec)).toBeGreaterThan(80)
     const request = { frame: 'bias' as const, exposure: 0, ra: z.ra, dec: z.dec, rotation: 0 }
     expect(applyCommand(w, { type: 'observe', player: 'alice', id: 'j1', structureId: 'scope1', request }).ok).toBe(true)
     expect(applyCommand(w, { type: 'observe', player: 'alice', id: 'j1', structureId: 'scope1', request }).ok).toBe(false) // id taken
@@ -163,7 +167,7 @@ describe('commands', () => {
 
   it('refuses targets below the horizon and bad requests', () => {
     const w = newWorld()
-    applyCommand(w, { type: 'deploy', player: 'alice', id: 'scope1', kind: 'telescope', instrumentId: 'x' })
+    telescope(w)
     const z = zenith(w)
     const nadir = { ra: (z.ra + 180) % 360, dec: -z.dec }
     const science = (ra: number, dec: number, exposure = 10) =>
@@ -177,11 +181,11 @@ describe('commands', () => {
   it('records campaign steps and knowledge once', () => {
     const w = newWorld()
     stepWorld(w, {}, [
-      { type: 'complete-step', player: 'alice', campaignId: 'first-light', stepId: 'deploy' },
-      { type: 'complete-step', player: 'alice', campaignId: 'first-light', stepId: 'deploy' },
+      { type: 'complete-step', player: 'alice', campaignId: 'first-light', stepId: 'find' },
+      { type: 'complete-step', player: 'alice', campaignId: 'first-light', stepId: 'find' },
       { type: 'learn', player: 'alice', knowledgeId: 'first-light' },
     ])
-    expect(w.progress.alice['first-light']).toEqual(['deploy'])
+    expect(w.progress.alice['first-light']).toEqual(['find'])
     expect(w.knowledge.alice).toEqual(['first-light'])
   })
 })

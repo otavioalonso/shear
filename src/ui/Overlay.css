@@ -137,8 +137,9 @@
 
 /* Plate solving: the chart, square, filling its space; the panel of pairs. */
 .viewer.plate { align-items: center !important; justify-content: center; }
-.plate-chart { height: 100%; display: flex; align-items: center; justify-content: center; }
-.plate-chart canvas { height: 100%; max-width: 100%; aspect-ratio: 1; cursor: crosshair; touch-action: none; display: block; }
+/* Square, as large as fits: a stretched chart would turn into a wrong plate solution. */
+.plate-chart { width: 100%; height: 100%; container-type: size; display: flex; align-items: center; justify-content: center; }
+.plate-chart canvas { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); cursor: crosshair; touch-action: none; display: block; }
 .monitor-body.chart { display: flex; overflow: hidden; }
 .monitor-body.chart .viewer { flex: 1; min-height: 0; }
 .plate-panel .steps { margin: 6px 0; padding-left: 18px; }

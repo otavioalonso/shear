@@ -6,7 +6,7 @@ import { DEG } from '../sim/astro/constants'
 import { synthesize } from '../sim/optics/synthesize'
 import { runStage } from '../sim/pipeline/stage'
 import type { Job } from '../sim/world'
-import { firstLightData, stageContext, testSky } from '../testing/fixtures'
+import { FIELD, firstLightData, stageContext, testSky } from '../testing/fixtures'
 import type { CalibratedCatalog, SourceCatalog } from './products'
 import { instruments, stages } from './registry'
 import { plateReferences, plateToSky, scorePlate } from './stages/plate-solve'
@@ -40,9 +40,9 @@ describe('plate solving by hand', () => {
     const solved = r.products[0].data as CalibratedCatalog
     // The truth: where the mount really pointed (the frame's hidden pointing).
     const job: Job = { id: 'sci', kind: 'observation', owner: 'p', structureId: 'scope', startTick: 1000, endTick: 1000,
-      request: { frame: 'science', exposure: 10, ra: 83.8, dec: -5.4, rotation: 10 } }
+      request: { frame: 'science', exposure: 30, ...FIELD, rotation: 10 } }
     const truth = synthesize({ universe: UNIVERSE_DEFAULTS, body: ASTEROID, structureId: 'scope', job,
-      instrument: instruments.get('starter-camera')!, sky: testSky() }).truth
+      instrument: instruments.get('prime-focus')!, sky: testSky() }).truth
     // The frame's centre, solved from the pairs, against where the camera really pointed.
     const refs = new Map(plateReferences(testSky(), cat.header, cat.width, cat.height).map(r => [r.id, r]))
     const cx = (cat.width - 1) / 2, cy = (cat.height - 1) / 2
@@ -53,8 +53,8 @@ describe('plate solving by hand', () => {
     const sep = (Math.acos(Math.min(1, centre.dot(radecToVector(truth.ra * DEG, truth.dec * DEG)))) / DEG) * 3600
     const reported = (Math.acos(Math.min(1, radecToVector(cat.header.pointing.ra * DEG, cat.header.pointing.dec * DEG)
       .dot(radecToVector(truth.ra * DEG, truth.dec * DEG)))) / DEG) * 3600
-    expect(reported).toBeGreaterThan(300) // the mount was off by minutes of arc
-    expect(sep).toBeLessThan(5)           // the solution finds the true centre to a fifth of a 25″ pixel
+    expect(reported).toBeGreaterThan(5) // the mount was off by many pixels
+    expect(sep).toBeLessThan(0.08)       // the solution finds the true centre to a fifth of a 0.42″ pixel
     expect(solved.match.filter(Boolean).length).toBeGreaterThan(30) // pairs plus confirmations
   })
 

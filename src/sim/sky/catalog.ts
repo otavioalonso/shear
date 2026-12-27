@@ -12,6 +12,8 @@ export interface StarCatalogMeta {
   count: number
   fields: string[]
   names: Record<string, string>
+  /** Ids of the nearby faint stars merged in (tools/data/build_nearby_stars.py), by index. */
+  ids?: Record<string, string>
 }
 
 export interface StarCatalog {
