@@ -9,15 +9,13 @@ import { domeLit } from './buildingMaterials'
 import { buildingsOn } from '../sim/world'
 import { DEG } from '../sim/astro/constants'
 import { game, toast, ui } from './game'
-import { DOME_LUX, INTERIOR_LUX, SUN_INTENSITY, SUN_LUX_1AU, luxToIntensity } from './light'
+import { DOME_LUX, INTERIOR_LUX, SUN_COLOR, SUN_INTENSITY, SUN_LUX_1AU, luxToIntensity } from './light'
 import { addLamp } from './render/lamps'
 
 const DISTANCE = 80000
 
 /** A 1,000-lumen headlamp in a 30° beam: about 4,700 candela. */
 const HEADLAMP_CANDELA = 4700
-/** The Sun's colour above the air: 5,772 K is a slightly warm white to eyes adapted to daylight. */
-export const SUN_COLOR = new THREE.Color('#fff6ea')
 
 /**
  * The Sun: where it is, from the body's orbit at the current world time, so

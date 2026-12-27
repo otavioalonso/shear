@@ -28,6 +28,11 @@ work that is open and who owns which files.
    colour, brighter haze, bigger glare) only through named factors in
    `src/scene/style.ts`. Nothing in `src/sim/` or `src/content/` reads it,
    and images taken by in-game instruments are never stylised.
+7. **Light goes through `src/scene/render/`.** There are no three.js lights:
+   lamps are added with `addLamp` (candela, and the space they shine in),
+   standard materials are lit by `render/lit.ts`, and what casts shadows and
+   then moves calls `renderer.shadowsChanged`. A material with its own
+   `onBeforeCompile` calls `patchLit` first.
 
 ## Commands
 
@@ -61,6 +66,7 @@ src/content/        game content, one item per file, registered automatically
   products.ts       product kinds and their data shapes
   registry.ts       collects the folders above
 src/scene/          React Three Fiber view (reads the world, never owns state)
+  render/           lighting, shadows and the image pipeline (see docs/workstreams.md, W7)
 src/ui/             overlays: workbench, dialogs, objectives; IndexedDB product store
 src/workers/        pipeline workers: exposures and stages off the main thread
 src/testing/        test fixtures (catalog loader, First Light data set)

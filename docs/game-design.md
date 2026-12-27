@@ -425,8 +425,8 @@ of years (its escape speed is over six times the thermal speed of nitrogen
 at 40 K, the Jeans criterion; tested), which gives a sky with a haze and
 the colours of Pluto's surface. Walking is ordinary; orbit becomes a
 late-game vehicle milestone rather than a jetpack trick. The terrain is
-analytic and rendered with a quadtree whose finest vertices are 1.5 m
-apart, so a large world costs no more memory than a small one.
+analytic and rendered with a quadtree whose finest vertices are 0.2 m
+apart (textures carry on to millimetres), so a large world costs no more memory than a small one.
 
 ### 11.3 Time in a shared world
 
@@ -454,16 +454,17 @@ planning matter.
 
 ### 11.7 Art direction (decided)
 
-The look aims for bold, warm, saturated colour and a little exaggeration, in
-the spirit of stylised games, without copying any particular one.
+The game looks as the place would look: colours as measured, light in real
+units, shadows as black as they are without air. Two looks can be chosen in
+the settings, natural (the default) and vivid, the bolder and more saturated
+painting the game began with.
 **The rule**: the simulation and every data product stay exact; only the
 presentation may exaggerate, and only through named factors in
-`src/scene/style.ts` (colour saturation, haze brightness, glare size).
-Images taken by in-game instruments are never stylised: they come from the
-physics alone. The factors so far: saturation and a colour grade, haze
-brightness and aerial perspective, glare and bloom, the Milky Way's
-perceived brightness. This is how Outer Wilds treats its small planets: the
-physics is real, the painting is a choice.
+`src/scene/style.ts` (colour saturation, haze brightness and aerial
+perspective, glare, the colour grade, the brightness of the night and the
+Milky Way as a dark-adapted eye perceives them). In the natural look all but
+the last two and a mild grade are 1. Images taken by in-game instruments are
+never stylised: they come from the physics alone.
 
 ### 11.6 Real facility names
 

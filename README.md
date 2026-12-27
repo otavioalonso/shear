@@ -39,6 +39,8 @@ npm run build
 | X | change the great telescope's camera, at its foot |
 | O | observe with a telescope in reach |
 | B | open the workbench: data products, viewer, analysis stages |
+| L | headlamp |
+| P | photo mode: time stops, S saves, F and the wheel set the lens |
 | [ and ] | time warp ×1, ×10, ×100 (single player) |
 
 The world autosaves in the browser every 10 seconds and when the page is

@@ -197,17 +197,34 @@ playable end to end. Everything below builds on it.
   and swapped region by region so the ground never has holes
   (`displaySet`). Art direction in `src/scene/style.ts` (presentation only).
   A new player wakes in the morning (`morningSite`).
-- **Next:** a Sputnik-Planitia-like nitrogen basin as a landmark; far mountains' shading
-  (they are lit like the ground near you, with no haze between); boulders as real collision objects (the physics must know them);
-  the remaining shadow acne on crater rims in grazing light; the opposition
-  surge; structure models; the Milky Way from star counts; a faint outline of
-  the night side in the map view.
+- **Done (the ground at the scale of a walk):** block mountains, craters from
+  4 m, hummocks (`src/sim/relief.ts`); solid boulders (`src/sim/boulders.ts`,
+  the measured D^-2.5 law) and small rocks in the same shapes; ground
+  textures made in the browser (`src/scene/groundTextures.ts`): soil, stones,
+  broken and pitted ice, frost on slopes turned from the Sun; the opposition
+  surge; your footprints.
+- **Next:** a Sputnik-Planitia-like nitrogen basin as a landmark; structure
+  models; the Milky Way from star counts; a faint outline of the night side
+  in the map view.
 - **Done when:** screenshots in a pull request, no change to simulation results.
 
-### W7. Look and feel (done in a first pass)
-- **Done:** a render pipeline in linear light (`src/scene/Post.tsx`): bloom
-  that follows the eye's exposure, AgX tone mapping, a colour grade, SMAA,
-  vignette and grain, soft shadows, the Sun's light going out as it sets.
+### W7. Look and feel
+- **Done (the renderer, `src/scene/render/`):** its own lighting in place of
+  three.js's (`lit.ts`): the Sun, only the lamps that are on and in the same
+  space, light bounced off the ground, under the dome (an integrating sphere)
+  and round the control room (a small radiosity solution, `roomLight.ts`,
+  worked out in a worker and tested against the sphere's formula),
+  reflections, haze. Shadows out to 40 km in one atlas, redrawn only when
+  something has moved (`shadows.ts`). Ambient occlusion, temporal
+  anti-aliasing and upscaling, glare, AgX, grain (`pipeline.ts`, `passes.ts`).
+  The resolution follows the frame rate (`governor.ts`). The great mirror
+  reflects the dome above it (`mirror.ts`); buildings are weathered
+  (`weather.ts`). Photo mode (P): a still averaged over many frames, with a
+  real lens's depth of field.
+- **Done (speed):** static parts of buildings are joined by material
+  (`mergeStatic.ts`); the ground is drawn outside React from meshes that are
+  used again (`groundMeshes.ts`).
+- **Done:**
   The Milky Way from a smooth Galaxy model with dust
   (`src/sim/sky/milkyway.ts`, calibrated to Pioneer 10: 23.3 mag/arcsec² at
   the poles, tested; drawn in perceived units, `src/scene/MilkyWay.tsx`).
@@ -220,7 +237,7 @@ playable end to end. Everything below builds on it.
   (`src/scene/chunkPool.ts`, `terrain.worker.ts`), nearest first, and only
   handed to the GPU by the main thread, which builds them itself where there
   are no workers.
-- **Next:** auto-exposure from the scene's own brightness; sound.
+- **Next:** a measurement on real graphics cards, weak ones above all; sound.
 
 ### W4. Interface
 - **Owns:** `src/ui/`.

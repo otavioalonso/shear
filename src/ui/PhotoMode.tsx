@@ -1,37 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ui, uiChanged } from '../scene/game'
 import { renderer } from '../scene/render/state'
+import { closePhoto, savePhoto } from './photo'
 import { useTick } from './useUi'
 
 /** Focus settings the wheel steps through, m; the last is infinity. */
 const DISTANCES = [0.7, 1, 1.5, 2, 3, 4, 6, 9, 14, 22, 35, 60, Infinity]
 /** f-numbers of the 35 mm lens; 0: a pinhole, everything sharp. */
 const STOPS = [0, 1.4, 2.8, 5.6]
-
-export function openPhoto(): void {
-  ui.photo = true
-  renderer.still = 1
-  if (document.pointerLockElement) document.exitPointerLock()
-  uiChanged()
-}
-function close(): void {
-  ui.photo = false
-  renderer.still = 0
-  renderer.lens = { stop: 0, focus: Infinity }
-  uiChanged()
-}
-
-/** Save the picture as it stands: taken right after the next frame, while it is still in the canvas. */
-function save(): void {
-  renderer.onFrame = canvas => canvas.toBlob(b => {
-    if (!b) return
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(b)
-    a.download = `shear-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`
-    a.click()
-    window.setTimeout(() => URL.revokeObjectURL(a.href), 10000)
-  })
-}
 
 /**
  * Photo mode (P): the world stands still, everything over the picture goes,
@@ -50,9 +25,9 @@ export default function PhotoMode() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat) return
-      if (e.code === 'Escape' || e.code === 'KeyP') { e.stopPropagation(); close() }
+      if (e.code === 'Escape' || e.code === 'KeyP') { e.stopPropagation(); closePhoto() }
       else if (e.code === 'KeyF') setStop(s => (s + 1) % STOPS.length)
-      else if (e.code === 'Enter' || e.code === 'KeyS') save()
+      else if (e.code === 'Enter' || e.code === 'KeyS') savePhoto()
     }
     const onWheel = (e: WheelEvent) => setFocus(f => Math.max(0, Math.min(DISTANCES.length - 1, f - Math.sign(e.deltaY))))
     window.addEventListener('keydown', onKey, true)

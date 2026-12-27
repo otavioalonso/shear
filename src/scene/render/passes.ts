@@ -64,6 +64,8 @@ vec3 at( ivec2 p ) {
   p = clamp( p, ivec2( 0 ), ivec2( uSize ) - 1 );
   return viewPos( ( vec2( p ) + 0.5 ) / uSize, viewZ( texelFetch( tDepth, p, 0 ).r ) );
 }
+/** Past the edge of the picture nothing is known, and nothing is taken to be in the way. */
+bool inside( ivec2 p ) { return p.x >= 0 && p.y >= 0 && p.x < int( uSize.x ) && p.y < int( uSize.y ); }
 void main() {
   ivec2 p = ivec2( gl_FragCoord.xy ) * 2;
   float d = texelFetch( tDepth, min( p, ivec2( uSize ) - 1 ), 0 ).r;
@@ -92,11 +94,12 @@ void main() {
     for ( int i = 0; i < STEPS; i ++ ) {
       float k = ( float( i ) + jitter ) / float( STEPS );
       vec2 o = w * ( 1.5 + k * k * px );
-      vec3 a = at( p + ivec2( o ) ) - c, e = at( p - ivec2( o ) ) - c;
+      ivec2 pa = p + ivec2( o ), pe = p - ivec2( o );
+      vec3 a = at( pa ) - c, e = at( pe ) - c;
       float la = length( a ), le = length( e );
       // What is farther than the radius fades out, so thin things near the eye do not darken what is far behind them.
-      h1 = max( h1, mix( -1.0, dot( a, v ) / max( la, 1e-4 ), clamp( 2.0 - 2.0 * la / radius, 0.0, 1.0 ) ) );
-      h0 = max( h0, mix( -1.0, dot( e, v ) / max( le, 1e-4 ), clamp( 2.0 - 2.0 * le / radius, 0.0, 1.0 ) ) );
+      if ( inside( pa ) ) h1 = max( h1, mix( -1.0, dot( a, v ) / max( la, 1e-4 ), clamp( 2.0 - 2.0 * la / radius, 0.0, 1.0 ) ) );
+      if ( inside( pe ) ) h0 = max( h0, mix( -1.0, dot( e, v ) / max( le, 1e-4 ), clamp( 2.0 - 2.0 * le / radius, 0.0, 1.0 ) ) );
     }
     float a0 = -fastAcos( clamp( h0, -1.0, 1.0 ) ), a1 = fastAcos( clamp( h1, -1.0, 1.0 ) );
     a0 = gamma + max( a0 - gamma, -PI / 2.0 );

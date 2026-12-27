@@ -8,7 +8,7 @@ import { MIRROR_LAYER } from './shadows'
  * A reflected ray is followed to the dome it is under, so the image sits
  * where it should as you walk past.
  */
-const SIZE = 384
+const SIZE = 640
 const uniforms = {
   uMirrorCube: { value: null as THREE.CubeTexture | null },
   /** View → the cube's frame, metres from where it was drawn. */

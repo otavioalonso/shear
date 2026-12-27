@@ -1,3 +1,4 @@
+import { Color } from 'three'
 import { game } from './game'
 
 /**
@@ -10,6 +11,8 @@ import { game } from './game'
  */
 export const SUN_INTENSITY = 3
 export const SUN_LUX_1AU = 127000
+/** The Sun's colour above the air: 5,772 K is a slightly warm white to eyes adapted to daylight. */
+export const SUN_COLOR = new Color('#fff6ea')
 /** Scene intensity per lux (for lights in lux or candela at 1 m). */
 export const luxToIntensity = () => SUN_INTENSITY / game.sunLux
 /**

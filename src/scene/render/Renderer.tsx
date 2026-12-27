@@ -5,17 +5,16 @@ import * as THREE from 'three'
 import { spinAngle, toBodyFixed, type Body } from '../../sim/body'
 import { DEG } from '../../sim/astro/constants'
 import { game } from '../game'
-import { SUN_INTENSITY } from '../light'
+import { SUN_COLOR, SUN_INTENSITY } from '../light'
 import { settings, quality } from '../settings'
 import { style } from '../style'
-import { SUN_COLOR } from '../Sun'
 import { collectLamps } from './lamps'
 import { LIT } from './lit'
 import { createMirror } from './mirror'
 import { createPipeline } from './pipeline'
 import { dome } from '../rooms'
 import { renderer } from './state'
-import { createShadows, type SpotShadow } from './shadows'
+import { MIRROR_LAYER, createShadows, type SpotShadow } from './shadows'
 import { createGovernor } from './governor'
 
 /**
@@ -51,6 +50,7 @@ export default function Renderer({ body }: { body: Body }) {
 
   useFrame((state, delta) => {
     const camera = state.camera as THREE.PerspectiveCamera
+    camera.layers.enable(MIRROR_LAYER)
     gl.info.reset()
     const now = state.clock.elapsedTime
     scene.updateMatrixWorld()
@@ -84,10 +84,13 @@ export default function Renderer({ body }: { body: Body }) {
 
     // What the mirror shows, a face at a time.
     if (surface && dome.radius > 0) {
+      const at = LIT.uFrame.value
       mirror.update(gl, scene, camera.position, dome.state, dome.centre, dome.radius, t.fixed, t.toScene.makeRotationY(spin), cam => {
         collectLamps(cam.matrixWorldInverse, camera.position, t.fixed, spots.current)
         aim(cam)
+        LIT.uFrame.value = -1 // one look, with nothing to average it over
       })
+      LIT.uFrame.value = at
       collectLamps(camera.matrixWorldInverse, camera.position, t.fixed, spots.current)
     }
     aim(camera)
