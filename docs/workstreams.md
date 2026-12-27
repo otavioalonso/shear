@@ -203,6 +203,14 @@ playable end to end. Everything below builds on it.
   textures made in the browser (`src/scene/groundTextures.ts`): soil, stones,
   broken and pitted ice, frost on slopes turned from the Sun; the opposition
   surge; your footprints.
+- **Done (ices, weathering, close-up depth):** nitrogen ice filled to a level
+  (`iceLevelAt`, schema 8), bedrock judged from slopes over 24 m. The
+  textures are laid in randomly shifted patches so they do not repeat
+  (`patchOf` in `regolith.ts`); loose grit is settled to its angle of repose
+  (`settle` in `groundTextures.ts`); on high and ultra the line of sight is
+  followed into a map of heights within 24 m, with small shadows
+  (`reliefSteps` in `settings.ts`). A stone's outline against what lies
+  behind the mesh is still flat.
 - **Next:** a Sputnik-Planitia-like nitrogen basin as a landmark; structure
   models; the Milky Way from star counts; a faint outline of the night side
   in the map view.

@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { chartAt, type Chart } from '../sim/relief'
-import { LAYERS, SLOPE_RANGE } from './groundTextures'
+import { LAYERS, SLOPE_RANGE, RELIEF } from './groundTextures'
 import { game } from './game'
 import { patchLit } from './render/lit'
-import { settings } from './settings'
+import { quality, settings } from './settings'
 import { style } from './style'
 
 /**
@@ -49,6 +49,9 @@ const LOOKS = [
 ]
 export const groundUniforms = {
   uGroundMap: { value: null as THREE.DataArrayTexture | null },
+  uGroundRelief: { value: null as THREE.DataArrayTexture | null },
+  /** Steps of the march into the relief near you (0: the ground is drawn flat, only its slopes shaded). */
+  uReliefSteps: { value: 0 },
   /** View-space gradient of each look's two coordinates, per metre along the ground; w: the coordinate where the eye is, in tiles. */
   uLookX: { value: LOOKS.map(() => new THREE.Vector4()) },
   uLookY: { value: LOOKS.map(() => new THREE.Vector4()) },
@@ -62,33 +65,41 @@ function flatTexture(): THREE.DataArrayTexture {
   t.needsUpdate = true
   return t
 }
+function layered(data: Uint8Array<ArrayBuffer>, n: number, anisotropy: number, format: THREE.PixelFormat = THREE.RGBAFormat): THREE.DataArrayTexture {
+  const t = new THREE.DataArrayTexture(data, n, n, 4)
+  t.format = format
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.minFilter = THREE.LinearMipmapLinearFilter
+  t.magFilter = THREE.LinearFilter
+  t.generateMipmaps = true
+  t.anisotropy = anisotropy
+  t.needsUpdate = true
+  return t
+}
 
 /** Make the ground's textures in workers and use them once they are there (a second or so after the start). */
 export function loadGroundTextures(gl: THREE.WebGLRenderer): void {
   if (groundUniforms.uGroundMap.value) return
   groundUniforms.uGroundMap.value = flatTexture()
+  groundUniforms.uGroundRelief.value = flatTexture()
   if (typeof Worker === 'undefined') return
   const n = settings.quality === 'low' ? 512 : 1024
-  const all = new Uint8Array(n * n * 16)
+  const all = new Uint8Array(n * n * 16), heights = new Uint8Array(n * n * 4)
   let left = 4
   // Two at a time: the terrain's workers are busy at the same moment.
   const start = (layers: number[]) => {
     const w = new Worker(new URL('./groundTextures.worker.ts', import.meta.url), { type: 'module' })
     w.onmessage = e => {
-      const { layer, data } = e.data as { layer: number, data: Uint8Array }
-      all.set(data, layer * n * n * 4)
+      const { layer, surface, relief } = e.data as { layer: number, surface: Uint8Array, relief: Uint8Array }
+      all.set(surface, layer * n * n * 4)
+      heights.set(relief, layer * n * n)
       if (layers.length) w.postMessage({ size: n, layer: layers.shift() })
       else w.terminate()
       if (--left) return
-      const t = new THREE.DataArrayTexture(all, n, n, 4)
-      t.wrapS = t.wrapT = THREE.RepeatWrapping
-      t.minFilter = THREE.LinearMipmapLinearFilter
-      t.magFilter = THREE.LinearFilter
-      t.generateMipmaps = true
-      t.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy())
-      t.needsUpdate = true
       groundUniforms.uGroundMap.value?.dispose()
-      groundUniforms.uGroundMap.value = t
+      groundUniforms.uGroundRelief.value?.dispose()
+      groundUniforms.uGroundMap.value = layered(all, n, Math.min(8, gl.capabilities.getMaxAnisotropy()))
+      groundUniforms.uGroundRelief.value = layered(heights, n, 1, THREE.RedFormat)
     }
     w.postMessage({ size: n, layer: layers.shift() })
   }
@@ -133,6 +144,7 @@ export function layGround(eye: THREE.Vector3, radius: number, fixedToView: THREE
     groundUniforms.uLookY.value[n].set(_y.x, _y.y, _y.z, fy - 2 * PERIOD * Math.floor(fy / (2 * PERIOD)))
   })
   groundUniforms.uSaturation.value = style().saturation
+  groundUniforms.uReliefSteps.value = quality().reliefSteps
 }
 
 /** Corners after which the patches' places come round again: 160 m for the finest texture, over a kilometre for the others. */
@@ -141,6 +153,8 @@ const PERIOD = 64
 export const GROUND_GLSL = /* glsl */ `
 #define LOOKS ${LOOKS.length}
 uniform highp sampler2DArray uGroundMap;
+uniform highp sampler2DArray uGroundRelief;
+uniform int uReliefSteps;
 uniform vec4 uLookX[ LOOKS ];
 uniform vec4 uLookY[ LOOKS ];
 uniform float uSaturation;
@@ -159,8 +173,12 @@ vec2 patchPlace( ivec2 c ) {
 float patchDither( float k ) {
   return fract( 52.9829189 * fract( dot( floor( 0.5 * gl_FragCoord.xy ) + 5.588238 * max( uFrame, 0.0 ) + 17.3 * k, vec2( 0.06711056, 0.00583715 ) ) ) );
 }
-vec4 lookAt( int k, float tile, float layer, vec3 p ) {
-  vec2 at = vec2( uLookX[ k ].w + dot( uLookX[ k ].xyz, p ) / tile, uLookY[ k ].w + dot( uLookY[ k ].xyz, p ) / tile );
+/** Where a point lies on a look's texture, in tiles. */
+vec2 spotOf( int k, float tile, vec3 p ) {
+  return vec2( uLookX[ k ].w + dot( uLookX[ k ].xyz, p ) / tile, uLookY[ k ].w + dot( uLookY[ k ].xyz, p ) / tile );
+}
+/** Where the patch to use there is taken from. */
+vec2 patchOf( int k, vec2 at ) {
   // Pixels are shaded in blocks of 2 × 2, and the size of a pixel on the texture is worked out from their differences. So all
   // four must take the same patch: the choice is made for the middle of the block.
   vec2 q = 0.5 - mod( floor( gl_FragCoord.xy ), 2.0 ), mid = at + dFdx( at ) * q.x + dFdy( at ) * q.y;
@@ -171,10 +189,18 @@ vec4 lookAt( int k, float tile, float layer, vec3 p ) {
   if ( w.x < 0.0 ) { c0 += ivec2( 1, 1 ); w = vec3( -w.x, 1.0 - f.y, 1.0 - f.x ); }
   // Sharp weights: over most of the ground one patch is all there is to see. Where two or three meet, each block takes one of
   // them by chance, as often as its weight says, and the frames after it average that out (render/pipeline.ts).
-  w = w * w * w; w = w * w; w /= w.x + w.y + w.z;
+  w = w * w * w; w = w * w; w = w * w; w /= w.x + w.y + w.z;
   float pick = patchDither( float( k ) );
   ivec2 c = pick < w.x ? c0 : pick < w.x + w.y ? c1 : c2;
-  return texture( uGroundMap, vec3( at + patchPlace( c ), layer ) );
+  return patchPlace( c );
+}
+vec4 lookAt( int k, float tile, float layer, vec3 p ) {
+  vec2 at = spotOf( k, tile, p );
+  return texture( uGroundMap, vec3( at + patchOf( k, at ), layer ) );
+}
+/** Height of the relief, m: the soil's grain on the larger texture of the place. */
+float reliefAt( vec2 fine, vec3 broad, float range, vec2 lod ) {
+  return ( textureLod( uGroundRelief, vec3( fine, 0.0 ), lod.x ).r * 2.0 - 1.0 ) * ${RELIEF[0].toFixed(3)} + ( textureLod( uGroundRelief, broad, lod.y ).r * 2.0 - 1.0 ) * range;
 }
 vec3 slopeOf( int k, vec4 t ) {
   vec2 s = ( t.xy * 2.0 - 1.0 ) * ${SLOPE_RANGE.toFixed(2)};
@@ -204,9 +230,60 @@ const SURFACE = /* glsl */ `
   float dist = length( p );
   // Past some 80 m the soil's grain is far below a pixel seen this flat: its mean (the last mipmap) will do.
   float grain = 1.0 - smoothstep( 50.0, 80.0, dist );
+  vec2 soilPatch = patchOf( 0, spotOf( 0, ${LAYERS[0].toFixed(2)}, p ) );
+  vec2 groundPatch = patchOf( 1, spotOf( 1, ${LAYERS[1].toFixed(2)}, p ) ), rockPatch = vec2( 0.0 ), icePatch = vec2( 0.0 );
+  if ( vRock > 0.02 ) rockPatch = patchOf( 3, spotOf( 3, ${LAYERS[2].toFixed(2)}, p ) );
+  if ( diffuseColor.g > 0.4 ) icePatch = patchOf( 5, spotOf( 5, ${LAYERS[3].toFixed(2)}, p ) );
+
+  // Near you the ground has depth. The line of sight is followed down through the relief, from its highest to its lowest, to where
+  // it meets it, and what is seen there is drawn (relief mapping: Policarpo et al. 2005); then a line from there to the Sun, to see
+  // whether a stone stands in it. Starts are scattered by up to a step and averaged over frames.
+  vec3 at = p;
+  float sunSeen = 1.0, across = min( length( dFdx( p ) ), length( dFdy( p ) ) );
+  float mu = dot( normal, p ) / - dist, depth = ( 1.0 - smoothstep( 14.0, 24.0, dist ) ) * smoothstep( 0.05, 0.15, mu );
+  if ( uReliefSteps > 0 && depth > 0.0 ) {
+    int k = 1; vec3 broad = vec3( groundPatch, 1.0 ); float tile = ${LAYERS[1].toFixed(2)}, range = ${RELIEF[1].toFixed(2)};
+    if ( vRock > 0.5 ) { k = 3; broad = vec3( rockPatch, 2.0 ); tile = ${LAYERS[2].toFixed(2)}; range = ${RELIEF[2].toFixed(2)}; }
+    else if ( diffuseColor.g > 0.6 ) { k = 5; broad = vec3( icePatch, 3.0 ); tile = ${LAYERS[3].toFixed(2)}; range = ${RELIEF[3].toFixed(2)}; }
+    vec2 fine0 = spotOf( 0, ${LAYERS[0].toFixed(2)}, p ) + soilPatch;
+    vec3 broad0 = vec3( spotOf( k, tile, p ), 0.0 ) + broad;
+    // Texels a pixel covers, across the line of sight (nearly the same for all heights).
+    float pixel = across * float( textureSize( uGroundRelief, 0 ).x );
+    vec2 lod = max( log2( vec2( pixel / ${LAYERS[0].toFixed(2)}, pixel / tile ) ), 0.0 );
+    // How far the look-ups move for each metre of height along the line.
+    vec3 v = - p / ( dist * mu );
+    vec2 fineV = vec2( dot( uLookX[ 0 ].xyz, v ), dot( uLookY[ 0 ].xyz, v ) ) / ${LAYERS[0].toFixed(2)};
+    vec3 broadV = vec3( dot( uLookX[ k ].xyz, v ), dot( uLookY[ k ].xyz, v ), 0.0 ) / tile;
+    float top = ( range + ${RELIEF[0].toFixed(3)} ) * depth, stride = 2.0 * top / float( uReliefSteps ), noise = patchDither( 9.0 );
+    float z = top - stride * noise, z1 = top, h = 0.0, h1 = 0.0;
+    for ( int i = 0; i < uReliefSteps + 1; i ++ ) {
+      h = depth * reliefAt( fine0 + fineV * z, broad0 + broadV * z, range, lod );
+      if ( h >= z ) break;
+      z1 = z; h1 = h; z -= stride;
+    }
+    // Between the last step above the surface and the first below it.
+    float over = z1 - h1, under = h - z;
+    z = mix( z1, z, clamp( over / max( over + under, 1e-5 ), 0.0, 1.0 ) );
+    at = p + v * z;
+    float rise = dot( normal, uSunDir );
+    if ( rise > 0.03 ) {
+      vec3 s = uSunDir / rise;
+      vec2 fineS = vec2( dot( uLookX[ 0 ].xyz, s ), dot( uLookY[ 0 ].xyz, s ) ) / ${LAYERS[0].toFixed(2)};
+      vec3 broadS = vec3( dot( uLookX[ k ].xyz, s ), dot( uLookY[ k ].xyz, s ), 0.0 ) / tile;
+      fine0 += fineV * z; broad0 += broadV * z;
+      float worst = 0.0;
+      for ( int i = 0; i < uReliefSteps / 2; i ++ ) {
+        float up = ( float( i ) + 0.3 + noise ) / float( uReliefSteps / 2 );
+        up = up * up * ( top - z );
+        worst = max( worst, depth * reliefAt( fine0 + fineS * up, broad0 + broadS * up, range, lod ) - z - up );
+        if ( worst > 0.008 ) break;
+      }
+      sunSeen = 1.0 - smoothstep( 0.0015, 0.008, worst );
+    }
+  }
   vec4 soil = textureLod( uGroundMap, vec3( 0.5, 0.5, 0.0 ), 12.0 );
-  if ( grain > 0.0 ) soil = mix( soil, lookAt( 0, ${LAYERS[0].toFixed(2)}, 0.0, p ), grain );
-  vec4 ground = lookAt( 1, ${LAYERS[1].toFixed(2)}, 1.0, p ), wide = lookAt( 2, ${(LAYERS[1] * 8.7).toFixed(3)}, 1.0, p );
+  if ( grain > 0.0 ) soil = mix( soil, texture( uGroundMap, vec3( spotOf( 0, ${LAYERS[0].toFixed(2)}, at ) + soilPatch, 0.0 ) ), grain );
+  vec4 ground = texture( uGroundMap, vec3( spotOf( 1, ${LAYERS[1].toFixed(2)}, at ) + groundPatch, 1.0 ) ), wide = lookAt( 2, ${(LAYERS[1] * 8.7).toFixed(3)}, 1.0, p );
   // The mesh near you has the swales already; the texture takes over as its vertices grow apart.
   vec3 slope = slopeOf( 0, soil ) + slopeOf( 1, ground ) + slopeOf( 2, wide ) * smoothstep( 150.0, 900.0, dist );
   float open = soil.z * ground.z;
@@ -216,7 +293,7 @@ const SURFACE = /* glsl */ `
   // Bedrock, where the slope is too steep for soil: its edge follows the fine relief, soil lying in the hollows.
   float rock = smoothstep( 0.35, 0.65, vRock + ( ground.w - 0.5 ) * 0.8 + ( soil.z - 0.85 ) * 0.4 );
   if ( vRock > 0.02 ) {
-    vec4 near = lookAt( 3, ${LAYERS[2].toFixed(2)}, 2.0, p ), far = lookAt( 4, ${(LAYERS[2] * 6.3).toFixed(2)}, 2.0, p );
+    vec4 near = texture( uGroundMap, vec3( spotOf( 3, ${LAYERS[2].toFixed(2)}, at ) + rockPatch, 2.0 ) ), far = lookAt( 4, ${(LAYERS[2] * 6.3).toFixed(2)}, 2.0, p );
     slope = mix( slope, slopeOf( 3, near ) * 0.65 + slopeOf( 4, far ) * 0.45 + slopeOf( 0, soil ) * 0.4, rock );
     open = mix( open, near.z * mix( 1.0, far.z, 0.6 ), rock );
     tone = mix( tone, near.w * 2.0 * far.w * 2.0, rock );
@@ -224,7 +301,7 @@ const SURFACE = /* glsl */ `
   // Volatile ices, where the ground is bright, are smoother and pitted.
   float icy = smoothstep( 0.45, 0.7, diffuseColor.g ) * ( 1.0 - rock );
   if ( icy > 0.01 ) {
-    vec4 ice = lookAt( 5, ${LAYERS[3].toFixed(2)}, 3.0, p );
+    vec4 ice = texture( uGroundMap, vec3( spotOf( 5, ${LAYERS[3].toFixed(2)}, at ) + icePatch, 3.0 ) );
     slope = mix( slope, slopeOf( 5, ice ) + 0.35 * slope, icy );
     open = mix( open, ice.z, icy );
     tone = mix( tone, ice.w * 2.0, icy );
@@ -242,7 +319,7 @@ const SURFACE = /* glsl */ `
   normal = normalize( normal - along );
   groundOpen = open;
   // Micro-shadowing: light below the horizon of a hollow does not reach its floor.
-  groundShade = clamp( dot( nonPerturbedNormal, uSunDir ) * 1.6 + 2.0 * open * open - 1.0, 0.0, 1.0 );
+  groundShade = clamp( dot( nonPerturbedNormal, uSunDir ) * 1.6 + 2.0 * open * open - 1.0, 0.0, 1.0 ) * sunSeen;
 }
 `
 
@@ -271,7 +348,7 @@ export function createRegolithMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <common>', '#include <common>\nvarying vec3 vGround;\nvarying float vRock;\nvarying float vFrost;')
       .replace('#include <color_fragment>', 'diffuseColor.rgb = vGround;')
   }
-  material.customProgramCacheKey = () => 'regolith-v5'
+  material.customProgramCacheKey = () => 'regolith-v6'
   return material
 }
 

@@ -13,8 +13,9 @@ import { seedRandom } from './random'
  *   and shapes as the large ones (craters.ts), but far too many to list, so
  *   they are scattered in cells that each hold at most one per size band.
  * - Hummocks: the uneven regolith between them, tens of metres down to
- *   decimetres, with r.m.s. slopes of some 10°, as on the lunar maria at
- *   these scales (Helfenstein & Shepard 1999).
+ *   decimetres, with r.m.s. slopes of some 4° along a line. The textures of
+ *   the ground add to that (scene/groundTextures.ts, which compares the sum
+ *   with the Moon).
  */
 export interface ReliefParams {
   massifs?: MassifParams

@@ -328,9 +328,15 @@ make it interesting, all from real physics:
   Pluto's), so over the long year each pole has decades of daylight and
   decades of night, and where the Sun stands overhead moves far north and
   south. Nitrogen ice migrates with it.
-- **Ices follow height and climate**: nitrogen fills the lowland plains,
-  methane frost caps the peaks, dark red tholins cover an equatorial belt,
-  fresh craters expose water-ice bedrock.
+- **Ices lie where physics puts them**: nitrogen ice flows, so it fills basins
+  and deep craters to a level, with a flat top and a ragged shore, and covers
+  about a tenth of the globe; methane freezes on high peaks and, where there is
+  methane, on slopes turned from the Sun; dark red tholins cover an equatorial
+  belt; cliffs and fresh craters expose water-ice bedrock. Loose material rests
+  at its angle of repose, in aprons at the feet of the mountains.
+- **Landing is forgiving**: after a flight the suit grips the ground at
+  touchdown and slides to a stop instead of bouncing. An amber ring on the
+  ground marks where you will come down, with an arc for the last 10 s.
 - **A thin atmosphere**: about 10 Pa of nitrogen in vapour equilibrium with
   the ice at 40 K (ten times Pluto's), with a blue haze that glows towards
   the Sun. Too thin to blur a telescope (seeing is negligible), but it

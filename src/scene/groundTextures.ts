@@ -4,8 +4,8 @@ import { seedRandom } from '../sim/random'
  * The ground closer than the mesh shows it: four square patches of surface,
  * made here once at the start from the same statistics as the rest of the
  * terrain, that repeat seamlessly and are laid over it at their true size.
- * Each texel holds the slope both ways, how open it is to the sky, and its
- * albedo relative to the mean:
+ * Each texel holds the slope both ways, how open it is to the sky, its
+ * albedo relative to the mean, and, in a map of its own, its height:
  *
  * 0 soil    2.56 m across, 2.5 mm a texel: fine regolith, its clods and
  *           grit, pits of small impacts.
@@ -14,15 +14,26 @@ import { seedRandom } from '../sim/random'
  * 3 ice     40 m: wind- and Sun-pitted volatile ice, smooth and cracked
  *           into plates.
  *
- * Roughness follows what is measured on the Moon: r.m.s. slopes of 15–20° at
- * centimetres, falling slowly with scale (Helfenstein & Shepard 1999), and
- * stones and pits with cumulative counts N(>D) ∝ D⁻² or so.
+ * Roughness: soil, ground and the mesh under them (4° at decimetres) add up
+ * to r.m.s. slopes along a line of 17° at 2.5 mm, 13° at 1 cm and 7° at
+ * 10 cm. The Moon's regolith has 15–20° at centimetres, falling slowly with
+ * scale (Helfenstein & Shepard 1999), so this is smoother than the Moon from
+ * a centimetre up: a choice of looks, since rougher ground turns blotchy in
+ * a low Sun. Stones and pits have cumulative counts N(>D) ∝ D⁻² or so.
  */
 export const LAYERS = [2.56, 25.6, 20, 40] // m across
+/**
+ * The relief map: heights that stand out from their surroundings by less than RELIEF, m, up or down, for looking past
+ * stones and into cracks (regolith.ts). Undulations wider than RELIEF_SPAN, m, are left out: the slopes show those.
+ */
+export const RELIEF = [0.03, 0.12, 0.3, 0.15]
+const RELIEF_SPAN = [0.3, 1.2, 2.5, 4]
 /** Slopes are stored as s / SLOPE_RANGE from −1 to 1. */
 export const SLOPE_RANGE = 1.6
 
 type Field = Float32Array
+/** Angle of repose of dry angular grit, rad: 35° (lunar soil 31–35°: Carrier et al. 1991). It does not depend on gravity to speak of. */
+const REPOSE = (35 * Math.PI) / 180
 
 /** Periodic gradient noise: `cells` lattice cells across the patch. */
 function addNoise(h: Field, n: number, cells: number, amplitude: number, seed: string, shape: (v: number) => number = v => v) {
@@ -142,6 +153,43 @@ function blurred(h: Field, n: number, r: number): Field {
   return out
 }
 
+/**
+ * Weathering: loose material steeper than its angle of repose slides until
+ * it no longer is (Musgrave et al. 1989, thermal weathering). Each round
+ * every cell hands its lower neighbours a share of what is too much. What
+ * lies loose is `loose` m deep over the solid ground `h`, and only that
+ * moves; without it the ground itself is loose. `h` becomes the new surface.
+ */
+export function settle(h: Field, n: number, size: number, repose: number, rounds: number, loose?: Field) {
+  const m = size / n, most = Math.tan(repose) * m, d = new Float32Array(n * n)
+  if (loose) for (let i = 0; i < n * n; i++) h[i] += loose[i]
+  for (let q = 0; q < rounds; q++) {
+    d.fill(0)
+    for (let j = 0; j < n; j++) {
+      const up = ((j + 1) % n) * n
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i, r = (i + 1) % n
+        // Each pair of neighbours once: to the right, up, and the two diagonals, √2 as far.
+        for (let s = 0; s < 4; s++) {
+          const o = s === 0 ? j * n + r : s === 1 ? up + i : s === 2 ? up + r : up + ((i - 1 + n) % n)
+          const drop = h[k] - h[o], over = Math.abs(drop) - (s < 2 ? most : most * Math.SQRT2)
+          if (over <= 0) continue
+          const from = drop > 0 ? k : o, give = Math.min(0.1 * over, loose ? 0.12 * loose[from] : Infinity)
+          d[from] -= give
+          d[from === k ? o : k] += give
+        }
+      }
+    }
+    for (let i = 0; i < n * n; i++) { h[i] += d[i]; if (loose) loose[i] = Math.max(0, loose[i] + d[i]) }
+  }
+}
+
+/** The relief map of a patch: its height over the mean of its surroundings. */
+function reliefMap(h: Field, n: number, layer: number): Uint8Array {
+  const r = Math.max(1, Math.round((0.25 * RELIEF_SPAN[layer] * n) / LAYERS[layer])), wide = blurred(blurred(h, n, r), n, r)
+  return Uint8Array.from(h, (v, i) => Math.max(0, Math.min(255, Math.round(127.5 + (127.5 * (v - wide[i])) / RELIEF[layer]))))
+}
+
 /** Pack a patch: slopes by central differences, openness from how far a point lies below its surroundings at three scales, albedo. */
 function pack(out: Uint8Array, at: number, h: Field, albedo: Field, n: number, size: number) {
   const m = size / n, near = [2, 6, 18].map(r => ({ r, h: blurred(blurred(h, n, r), n, r) }))
@@ -161,17 +209,18 @@ function pack(out: Uint8Array, at: number, h: Field, albedo: Field, n: number, s
   }
 }
 
-/** Texels: `n` × `n` × 4 layers × (slope x, slope y, openness, albedo / 2). */
-export function buildGroundTextures(n: number, only?: number): Uint8Array {
-  const out = new Uint8Array(n * n * 4 * (only === undefined ? 4 : 1))
-  const px = n * n
-  const put = (layer: number, h: Field, a: Field) => pack(out, only === undefined ? layer * px * 4 : 0, h, a, n, LAYERS[layer])
-  const wanted = (l: number) => only === undefined || only === l
+/** One layer, `n` × `n` texels: `surface` (slope x, slope y, openness, albedo / 2) and `relief` (one byte each). */
+export function buildGroundTexture(n: number, layer: number): { surface: Uint8Array, relief: Uint8Array } {
+  const px = n * n, surface = new Uint8Array(4 * px)
+  let relief: Uint8Array = new Uint8Array(0)
+  const put = (_: number, h: Field, a: Field) => { pack(surface, 0, h, a, n, LAYERS[layer]); relief = reliefMap(h, n, layer) }
+  const wanted = (l: number) => layer === l
 
   if (wanted(0)) {
     const h = new Float32Array(px), tint = new Float32Array(px), a = new Float32Array(px), rng = seedRandom('ground:soil')
-    fbm(h, n, 4, 8, 0.03, 0.52, 'soil:')
+    fbm(h, n, 4, 8, 0.034, 0.53, 'soil:')
     pits(h, n, 2.56, 260, 0.02, 0.4, rng)
+    settle(h, n, 2.56, REPOSE, 40)
     stones(h, tint, n, 2.56, 5200, 0.007, 0.07, 2.2, rng)
     fbm(a, n, 8, 6, 0.1, 0.75, 'soil:albedo')
     for (let i = 0; i < px; i++) a[i] = tint[i] ? tint[i] * (1 + 0.5 * a[i]) : 0.97 + a[i]
@@ -181,6 +230,7 @@ export function buildGroundTextures(n: number, only?: number): Uint8Array {
     const h = new Float32Array(px), tint = new Float32Array(px), a = new Float32Array(px), rng = seedRandom('ground:ground')
     fbm(h, n, 7, 7, 0.12, 0.5, 'ground:')
     pits(h, n, 25.6, 500, 0.15, 3, rng)
+    settle(h, n, 25.6, REPOSE, 40)
     stones(h, tint, n, 25.6, 2600, 0.06, 0.45, 2.4, rng)
     fbm(a, n, 5, 7, 0.13, 0.7, 'ground:albedo')
     for (let i = 0; i < px; i++) a[i] = tint[i] ? tint[i] : 1 + a[i]
@@ -199,8 +249,16 @@ export function buildGroundTextures(n: number, only?: number): Uint8Array {
       }
     }
     const soft = blurred(h, n, 1)
+    // Grit that crumbled off it, a hand deep on the whole, has slid from the steep faces into the joints and corners, where it lies
+    // darker than the ice, as the soil is.
+    const grit = new Float32Array(px).fill(0.06)
+    settle(soft, n, 20, REPOSE, 90, grit)
+    // Its last ripples, a texel wide, are the grid's, not the grit's.
+    const even = blurred(blurred(grit, n, 1), n, 1)
+    for (let i = 0; i < px; i++) soft[i] += even[i] - grit[i]
+    grit.set(even)
     fbm(a, n, 6, 7, 0.1, 0.75, 'rock:albedo')
-    for (let i = 0; i < px; i++) a[i] = 1 + a[i]
+    for (let i = 0; i < px; i++) a[i] = (1 + a[i]) * (1 - 0.35 * Math.min(1, Math.max(0, (grit[i] - 0.05) / 0.08)))
     put(2, soft, a)
   }
   if (wanted(3)) {
@@ -216,5 +274,5 @@ export function buildGroundTextures(n: number, only?: number): Uint8Array {
     fbm(a, n, 6, 6, 0.05, 0.7, 'ice:albedo')
     put(3, blurred(h, n, 1), a)
   }
-  return out
+  return { surface, relief }
 }

@@ -33,14 +33,16 @@ export interface QualityLevel {
   groundSpacing: number
   /** Share of the rocks drawn, and how far off the small ones are, relative to high. */
   rocks: number
+  /** Steps of the march that gives the ground near you depth (regolith.ts); 0: none. */
+  reliefSteps: number
   /** Most device pixels per CSS pixel. */
   maxDpr: number
 }
 export const QUALITY: Record<Quality, QualityLevel> = {
-  low: { shadowTile: 1024, occlusion: false, groundDetail: 0.8, groundSpacing: 0.8, rocks: 0.4, maxDpr: 1 },
-  medium: { shadowTile: 1024, occlusion: true, groundDetail: 0.9, groundSpacing: 0.4, rocks: 0.7, maxDpr: 1.5 },
-  high: { shadowTile: 2048, occlusion: true, groundDetail: 1, groundSpacing: 0.2, rocks: 1, maxDpr: 2 },
-  ultra: { shadowTile: 2730, occlusion: true, groundDetail: 1.5, groundSpacing: 0.2, rocks: 1.5, maxDpr: 2 },
+  low: { shadowTile: 1024, occlusion: false, groundDetail: 0.8, groundSpacing: 0.8, rocks: 0.4, reliefSteps: 0, maxDpr: 1 },
+  medium: { shadowTile: 1024, occlusion: true, groundDetail: 0.9, groundSpacing: 0.4, rocks: 0.7, reliefSteps: 0, maxDpr: 1.5 },
+  high: { shadowTile: 2048, occlusion: true, groundDetail: 1, groundSpacing: 0.2, rocks: 1, reliefSteps: 8, maxDpr: 2 },
+  ultra: { shadowTile: 2730, occlusion: true, groundDetail: 1.5, groundSpacing: 0.2, rocks: 1.5, reliefSteps: 16, maxDpr: 2 },
 }
 
 const KEY = 'shear.settings'
