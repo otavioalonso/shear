@@ -1,3 +1,4 @@
+import { leastSquares } from '../../sim/pipeline/leastsq'
 import type { Stage } from '../../sim/pipeline/stage'
 import { MASK } from '../../sim/pipeline/image'
 import { median } from '../../sim/pipeline/imageops'
@@ -64,45 +65,6 @@ const MODELS: Record<string, { n: number, rows: (u: number, v: number) => [numbe
   linear: { n: 6, rows: (u, v) => [[u, v, 1, 0, 0, 0], [0, 0, 0, u, v, 1]] },
   // ξ' = a u − b v + c,  η' = b u + a v + d  (offset, rotation, scale)
   similarity: { n: 4, rows: (u, v) => [[u, -v, 1, 0], [v, u, 0, 1]] },
-}
-
-/** Inverse of a small symmetric positive-definite matrix (Gauss–Jordan with partial pivoting), or null if singular. */
-function invert(m: number[][]): number[][] | null {
-  const n = m.length
-  const a = m.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))])
-  for (let c = 0; c < n; c++) {
-    let p = c
-    for (let r = c + 1; r < n; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r
-    if (!(Math.abs(a[p][c]) > 1e-300)) return null
-    ;[a[c], a[p]] = [a[p], a[c]]
-    const d = a[c][c]
-    for (let j = 0; j < 2 * n; j++) a[c][j] /= d
-    for (let r = 0; r < n; r++) {
-      if (r === c) continue
-      const f = a[r][c]
-      if (f === 0) continue
-      for (let j = 0; j < 2 * n; j++) a[r][j] -= f * a[c][j]
-    }
-  }
-  return a.map(row => row.slice(n))
-}
-
-/** Weighted linear least squares: rows with targets and weights; returns parameters and their covariance. */
-function leastSquares(rows: number[][], targets: number[], weights: number[], n: number): { p: number[], cov: number[][] } | null {
-  const N = Array.from({ length: n }, () => new Array(n).fill(0))
-  const b = new Array(n).fill(0)
-  for (let k = 0; k < rows.length; k++) {
-    const r = rows[k], w = weights[k]
-    for (let i = 0; i < n; i++) {
-      if (r[i] === 0) continue
-      b[i] += w * r[i] * targets[k]
-      for (let j = 0; j < n; j++) N[i][j] += w * r[i] * r[j]
-    }
-  }
-  const cov = invert(N)
-  if (!cov) return null
-  const p = cov.map(row => row.reduce((s, v, j) => s + v * b[j], 0))
-  return { p, cov }
 }
 
 interface Plate { p: number[], cov: number[][] }
@@ -223,7 +185,7 @@ export const stage: Stage = {
         const [xi, eta] = pixelToStandard(cat.x[i], cat.y[i], scale, cat.header.pointing.rotation, cat.width, cat.height)
         u.push(xi / ARCSEC); v.push(eta / ARCSEC)
         s2.push(((cat.xErr[i] ** 2 + cat.yErr[i] ** 2) / 2) * cat.header.pixelScale ** 2)
-        good.push(!(cat.flags[i] & (MASK.SATURATED | MASK.COSMIC | MASK.EDGE)) && Number.isFinite(cat.xErr[i]))
+        good.push(!(cat.flags[i] & (MASK.SATURATED | MASK.COSMIC | MASK.EDGE | MASK.BLENDED)) && Number.isFinite(cat.xErr[i]))
       }
       return { id, cat, u, v, s2, good }
     })

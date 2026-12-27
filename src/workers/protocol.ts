@@ -34,7 +34,19 @@ export interface StageRequest {
   meta: { createdBy: string, createdTick: number }
 }
 
-export type ComputeRequest = ObserveRequest | StageRequest
+/** Read out an observation and reduce it straight to a calibrated catalog (content/reduce.ts). */
+export interface ReduceRequest {
+  type: 'reduce'
+  universe: Universe
+  body: BodyParams
+  job: Job
+  instrumentId: string
+  bias: DataProduct
+  flat: DataProduct
+  meta: { createdBy: string, createdTick: number }
+}
+
+export type ComputeRequest = ObserveRequest | StageRequest | ReduceRequest
 
 export interface ComputeResult {
   products: DataProduct[]

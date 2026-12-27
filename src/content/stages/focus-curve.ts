@@ -1,7 +1,7 @@
 import type { Stage } from '../../sim/pipeline/stage'
 import { median, robustStats } from '../../sim/pipeline/imageops'
 import type { Image } from '../../sim/pipeline/image'
-import { KIND, imageOf, type FocusCurve } from '../products'
+import { KIND, imageOf, type FocusCurve, telescopeOf } from '../products'
 
 /** A raw star frame taken with a focuser reading in its header. */
 const isFocusFrame = (p: { kind: string, data: unknown }) =>
@@ -128,7 +128,7 @@ export const stage: Stage = {
   description:
     'Measure how big the stars are in frames taken at different focuser settings, and find the setting '
     + 'where they are smallest. Bracket the best focus: take frames on both sides of it.',
-  inputs: [{ name: 'frames', label: 'Raw star frames at several focuser settings', kind: KIND.IMAGE, min: 4, max: 30, accepts: isFocusFrame }],
+  inputs: [{ name: 'frames', label: 'Raw star frames at several focuser settings', kind: KIND.IMAGE, min: 4, max: 30, accepts: isFocusFrame, group: telescopeOf }],
   params: {
     threshold: { type: 'number', label: 'Star threshold', default: 30, min: 5, max: 200, step: 5, unit: 'σ',
       help: 'Only peaks this far above the background noise are measured: bright stars give clean sizes.' },

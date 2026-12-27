@@ -32,6 +32,24 @@ export function robustStats(values: ArrayLike<number>, maxSamples = 200000): { m
   return { median: m, sigma: s }
 }
 
+/**
+ * The level of a patch of sky: the mean of the middle half of its values
+ * (the interquartile mean), after 3σ clipping. As deaf to the stars in the
+ * patch as the median, but pixels come in whole counts, and with a read
+ * noise of a count or two the median can only jump between them: an error
+ * of up to half a count in every pixel, a tenth of a magnitude for a faint
+ * star. This mean moves smoothly.
+ */
+export function skyLevel(values: ArrayLike<number>): number {
+  const { median: m, sigma: s } = robustStats(values)
+  const kept = Float64Array.from(values).filter(v => Math.abs(v - m) < 3 * s + 1e-12).sort()
+  const from = Math.floor(kept.length / 4), to = kept.length - from
+  if (to <= from) return m
+  let sum = 0
+  for (let i = from; i < to; i++) sum += kept[i]
+  return sum / (to - from)
+}
+
 /** Per-pixel median of a stack of equally sized images. */
 export function stackMedian(frames: Float32Array[]): Float32Array {
   const n = frames.length
@@ -53,7 +71,7 @@ export function stackMean(frames: Float32Array[]): Float32Array {
 }
 
 /**
- * Smooth background map: robust median in mesh × mesh boxes (masked pixels
+ * Smooth background map: robust level in mesh × mesh boxes (masked pixels
  * skipped), bilinearly interpolated between box centres.
  */
 export function backgroundMap(img: Float32Array, w: number, h: number, mesh: number, mask?: Uint8Array): Float32Array {
@@ -69,7 +87,7 @@ export function backgroundMap(img: Float32Array, w: number, h: number, mesh: num
         const k = y * w + x
         if (!mask || !mask[k]) vals.push(img[k])
       }
-      grid[j * bx + i] = vals.length ? robustStats(vals).median : 0
+      grid[j * bx + i] = vals.length ? skyLevel(vals) : 0
     }
   }
   const out = new Float32Array(w * h)
@@ -151,6 +169,57 @@ export function findComponents(
   return out
 }
 
+/**
+ * Split a pixel group that holds several stars, at the saddles between
+ * their peaks (the idea of SExtractor's deblending, Bertin & Arnouts 1996,
+ * A&AS 117, 393). Pixels are taken from the brightest down; each joins the
+ * peak it touches. Where two peaks meet, the lower is a star of its own if
+ * it rises above that saddle by more than 5σ of its noise and by more than
+ * `contrast` of the higher one; otherwise they are one star. A group that
+ * touches a masked pixel stays whole: round a saturated or removed core the
+ * brightest pixels left are no peaks.
+ */
+export function deblend(
+  img: Float32Array, w: number, h: number, comp: number[], sigmaAt: (v: number) => number, mask?: Uint8Array, contrast = 0.005,
+): number[][] {
+  if (comp.length < 4) return [comp]
+  const order = [...comp].sort((a, b) => img[b] - img[a] || a - b)
+  const label = new Map<number, number>()
+  const parent: number[] = [], top: number[] = []
+  const root = (l: number) => { while (parent[l] !== l) l = parent[l]; return l }
+  for (const k of order) {
+    const x = k % w, y = (k - x) / w
+    const near: number[] = []
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const px = x + dx, py = y + dy
+      if ((!dx && !dy) || px < 0 || py < 0 || px >= w || py >= h) continue
+      const q = py * w + px
+      if (mask && mask[q]) return [comp]
+      const l = label.get(q)
+      if (l !== undefined && !near.includes(root(l))) near.push(root(l))
+    }
+    if (!near.length) {
+      label.set(k, parent.length)
+      parent.push(parent.length)
+      top.push(img[k])
+      continue
+    }
+    near.sort((a, b) => top[b] - top[a])
+    label.set(k, near[0])
+    for (const l of near.slice(1)) {
+      if (top[l] - img[k] < Math.max(5 * sigmaAt(top[l]), contrast * top[near[0]])) parent[l] = near[0]
+    }
+  }
+  const groups = new Map<number, number[]>()
+  for (const k of comp) {
+    const l = root(label.get(k)!)
+    const g = groups.get(l)
+    if (g) g.push(k)
+    else groups.set(l, [k])
+  }
+  return [...groups.values()]
+}
+
 /** Flux-weighted centroid of a pixel group (positive pixels only). */
 export function centroid(img: Float32Array, w: number, comp: number[]): { x: number, y: number, peak: number } {
   let sx = 0, sy = 0, s = 0, peak = -Infinity
@@ -170,20 +239,38 @@ export function centroid(img: Float32Array, w: number, comp: number[]): { x: num
   return { x: sx / s, y: sy / s, peak }
 }
 
+/** Sub-pixels a side for pixels cut by an aperture's edge, as in SExtractor (Bertin & Arnouts 1996). */
+const SUBPIXELS = 5
+
 /**
- * Sum within a circular aperture (pixels whose centres lie within r), and
- * the pixel count; also whether any of them is flagged in `mask`.
+ * Sum within a circular aperture and its area in pixels; also whether any
+ * pixel in it is flagged in `mask`. Pixels on the edge count by the share of
+ * them inside, from 5 × 5 sub-pixels: counting whole ones only would change
+ * the aperture's size with where the star falls on the pixels, and make a
+ * steady star seem to vary by a few percent.
  */
 export function apertureSum(
   img: Float32Array, w: number, h: number, x: number, y: number, r: number, mask?: Uint8Array,
 ): { sum: number, n: number, flagged: number } {
   let sum = 0, n = 0, flagged = 0
+  const half = Math.SQRT1_2 // from a pixel's centre to its corner
   for (let yy = Math.max(0, Math.floor(y - r)); yy <= Math.min(h - 1, Math.ceil(y + r)); yy++) {
     for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(w - 1, Math.ceil(x + r)); xx++) {
-      if ((xx - x) ** 2 + (yy - y) ** 2 > r * r) continue
+      const d = Math.hypot(xx - x, yy - y)
+      if (d >= r + half) continue
+      let share = 1
+      if (d > r - half) {
+        let inside = 0
+        for (let j = 0; j < SUBPIXELS; j++) for (let i = 0; i < SUBPIXELS; i++) {
+          const sx = xx + (i + 0.5) / SUBPIXELS - 0.5 - x, sy = yy + (j + 0.5) / SUBPIXELS - 0.5 - y
+          if (sx * sx + sy * sy <= r * r) inside++
+        }
+        if (!inside) continue
+        share = inside / SUBPIXELS ** 2
+      }
       const k = yy * w + xx
-      sum += img[k]
-      n++
+      sum += share * img[k]
+      n += share
       if (mask) flagged |= mask[k]
     }
   }

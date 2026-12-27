@@ -42,6 +42,12 @@ export interface StageInput {
   max?: number
   /** Further restriction, e.g. only bias frames. */
   accepts?: (p: DataProduct) => boolean
+  /**
+   * What must match across a stage's inputs: every product given to inputs
+   * that define a group must be of the same one (e.g. all from one
+   * telescope). The workbench offers whole groups at a time.
+   */
+  group?: (p: DataProduct) => string
 }
 
 export type ParamSpec =
@@ -94,6 +100,7 @@ export function resolveParams(stage: Stage, given: Partial<ParamValues> = {}): P
 /** Check that `inputs` satisfies the stage's declared inputs; returns problems, empty if fine. */
 export function checkInputs(stage: Stage, inputs: Record<string, DataProduct[]>): string[] {
   const problems: string[] = []
+  const groups = new Set<string>()
   for (const spec of stage.inputs) {
     const list = inputs[spec.name] ?? []
     const min = spec.min ?? 1
@@ -103,8 +110,10 @@ export function checkInputs(stage: Stage, inputs: Record<string, DataProduct[]>)
     for (const p of list) {
       if (p.kind !== spec.kind) problems.push(`${spec.label}: ${p.kind} is not a ${spec.kind}`)
       else if (spec.accepts && !spec.accepts(p)) problems.push(`${spec.label}: does not accept this ${p.kind}`)
+      else if (spec.group) groups.add(spec.group(p))
     }
   }
+  if (groups.size > 1) problems.push('these come from different telescopes')
   return problems
 }
 

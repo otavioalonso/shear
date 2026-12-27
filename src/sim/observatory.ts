@@ -13,6 +13,8 @@ import { load, type Vec3 } from './vec'
  * door) towards +x: the direction at azimuth a is (sin a, 0, cos a).
  */
 export interface Building {
+  /** Which design it is built to; absent: the great observatory. */
+  plan?: 'small'
   /** Origin of the local frame, body-fixed, m. */
   origin: Vec3
   /** Local axes, body-fixed unit vectors: x and z horizontal, y up. */
@@ -93,7 +95,25 @@ export const OBSERVATORY = {
   spring: 14,                   // m: where the dome begins, level with the telescope's axes
   pier: 3.4,                    // m, radius
 }
+/**
+ * The small dome beside it: a round room with a 0.9-metre telescope on a
+ * pier in the middle, like the domes of the 0.9 m telescopes that stand by
+ * the 4-metres at Kitt Peak and Cerro Tololo. The observer works in the same
+ * room as the telescope.
+ */
+export const SMALL_DOME = {
+  inner: 4.4, outer: 4.6,       // m, the round wall
+  spring: 3.2,                  // m above the floor: where the dome begins
+  pivot: 3.5,                   // m above the floor: where the telescope's axes cross
+  pier: 0.5,                    // m, radius
+}
+/** The outer radius of a building's wall, m. */
+export const outerRadius = (b: Building) => (b.plan === 'small' ? SMALL_DOME : OBSERVATORY).outer
+/** The height (local y) of its ground floor. */
+export const floorOf = (b: Building) => b.rooms[0].y0 + 0.1
+
 const DOOR = { halfWidth: 2.2, height: 4.6 }
+const SMALL_DOOR = { halfWidth: 1.3, height: 2.7 }
 const WINDOWS = { bottom: 1.3, top: 3.6 }  // the glass band, m above the floor
 const STEP = { rise: 0.2, run: 0.6 }
 const STAIR = { inner: 13.2, start: 25 * Math.PI / 180, open: 19 } // open: the ceiling opens above this step
@@ -123,14 +143,11 @@ export function roomAt(b: Building, fixed: Vector3): Room['id'] | null {
 export const azimuth = (a: number): Vec3 => [Math.sin(a), 0, Math.cos(a)]
 
 /**
- * The observatory around a telescope at `site` (body-fixed, on the
- * surface), its door facing `toward` (a body-fixed point, e.g. where the
- * player comes from). Ground floor: the control room, round the pier, with
- * stairs up along the wall. Above: the observing floor under the dome. The
- * ground floor lies 0.4 m above the highest ground under it, on a
- * foundation that reaches 2 m below the lowest.
+ * A building begun: its frame at `site`, z (the door) towards `toward`, a
+ * ground floor 0.4 m above the highest ground within `reach` metres, and
+ * helpers that add parts at heights above that floor.
  */
-export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Building {
+function begin(body: Body, site: Vector3, toward: Vector3, reach: number[]) {
   const y = site.clone().normalize()
   // z: horizontal, pointing at `toward`; x completes a right-handed frame.
   const z = toward.clone().sub(site)
@@ -142,14 +159,13 @@ export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Bu
     origin: [site.x, site.y, site.z], x: [x.x, x.y, x.z], y: [y.x, y.y, y.z], z: [z.x, z.y, z.z],
     boxes: [], rings: [], fixtures: [], rooms: [], powered: false,
   }
-  const O = OBSERVATORY, R = O.inner, W = O.outer
   // Height of the ground (local y) at a local (x, z).
   const ground = (lx: number, lz: number) => {
     const p = toFixed(b, [lx, 0, lz])
     return toLocal(b, body.terrain.surfacePoint(p.x, p.y, p.z)).y
   }
   let hi = ground(0, 0), lo = hi
-  for (const r of [6, 12, W + 1]) {
+  for (const r of reach) {
     for (let i = 0; i < 24; i++) {
       const [sx, , cz] = azimuth((i * Math.PI) / 12)
       const g = ground(r * sx, r * cz)
@@ -157,13 +173,75 @@ export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Bu
     }
   }
   const floor = hi + 0.4
-  const deg = Math.PI / 180, TAU = 2 * Math.PI
   const box = (part: Part, c: Vec3, h: Vec3, yaw?: number) =>
     b.boxes.push({ part, c: [c[0], c[1] + floor, c[2]], h, ...(yaw ? { yaw } : {}) })
   const ring = (part: Part, r: [number, number], y01: [number, number], a?: [number, number]) =>
     b.rings.push({ part, r0: r[0], r1: r[1], y0: y01[0] + floor, y1: y01[1] + floor, ...(a ? { a0: a[0], a1: a[1] } : {}) })
   const fixture = (id: string, kind: Fixture['kind'], p: Vec3, facing: Vec3) =>
     b.fixtures.push({ id, kind, p: [p[0], p[1] + floor, p[2]], facing })
+  /** Steps from a door at radius `wall` down to the ground. */
+  const doorSteps = (wall: number, halfWidth: number) => {
+    const doorGround = ground(0, wall + 1.5) - floor
+    const steps = Math.max(0, Math.ceil(-doorGround / STEP.rise) - 1)
+    for (let k = 1; k <= steps; k++) {
+      const top = -k * STEP.rise - 0.1
+      box('step', [0, (top + doorGround - 1) / 2, wall + 0.35 + (k - 0.5) * STEP.run],
+        [halfWidth + 0.6, (top - doorGround + 1) / 2, STEP.run / 2])
+    }
+  }
+  // The pole that is up here: the spin axis, or its other end.
+  const pole = new Vector3(b.x[1], b.y[1], b.z[1])
+  if (pole.y < 0) pole.negate()
+  return { b, floor, lo, box, ring, fixture, doorSteps, pole }
+}
+
+/**
+ * The small dome at `site`, its door facing `toward`: one round room, the
+ * telescope on its pier in the middle, a console at the back, the breaker by
+ * the door.
+ */
+export function buildSmallDome(body: Body, site: Vector3, toward: Vector3): Building {
+  const S = SMALL_DOME, R = S.inner, W = S.outer
+  const { b, floor, lo, box, ring, fixture, doorSteps, pole } = begin(body, site, toward, [2.5, W + 0.6])
+  b.plan = 'small'
+  ring('foundation', [0, W + 0.3], [lo - 1.5 - floor, -0.15])
+  ring('floor', [0, W], [-0.15, 0])
+  const door = Math.asin(SMALL_DOOR.halfWidth / R)
+  ring('wall', [R, W], [0, SMALL_DOOR.height], [door, 2 * Math.PI - door])
+  ring('wall', [R, W], [SMALL_DOOR.height, S.spring])
+  doorSteps(W, SMALL_DOOR.halfWidth)
+
+  // The pier comes up through the floor without touching it, and the mount stands on it.
+  ring('pier', [0, S.pier], [0, 1.5])
+  b.mount = { pivot: [0, floor + S.pivot, 0], pole: [pole.x, pole.y, pole.z] }
+  b.dome = { y: floor + S.spring, r0: R, r1: W, slit: 0.8, sill: 0.35, back: 1 }
+
+  const back = -3.35
+  box('desk', [0, 0.45, back], [1.5, 0.45, 0.45])
+  fixture('console-0', 'console', [0, 1.1, back], [0, 0, 1])
+  const at = azimuth((-32 * Math.PI) / 180)
+  fixture('breaker', 'breaker', [at[0] * (R - 0.1), 1.5, at[2] * (R - 0.1)], [-at[0], 0, -at[2]])
+  for (const s of [1, -1]) {
+    const d = azimuth(s * 1.75)
+    fixture(`floodlight-${s}`, 'floodlight', [(R - 0.2) * d[0], S.spring - 0.35, (R - 0.2) * d[2]], [-d[0], 0, -d[2]])
+  }
+  fixture('telescope', 'telescope', [0, 1, 0], [0, 0, 1])
+  b.rooms = [{ id: 'dome', r: R, y0: floor - 0.1, y1: floor + S.spring + R }]
+  return b
+}
+
+/**
+ * The observatory around a telescope at `site` (body-fixed, on the
+ * surface), its door facing `toward` (a body-fixed point, e.g. where the
+ * player comes from). Ground floor: the control room, round the pier, with
+ * stairs up along the wall. Above: the observing floor under the dome. The
+ * ground floor lies 0.4 m above the highest ground under it, on a
+ * foundation that reaches 2 m below the lowest.
+ */
+export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Building {
+  const O = OBSERVATORY, R = O.inner, W = O.outer
+  const { b, floor, lo, box, ring, fixture, doorSteps, pole } = begin(body, site, toward, [6, 12, W + 1])
+  const deg = Math.PI / 180, TAU = 2 * Math.PI
 
   // Foundation, ground floor, and the pier through both to carry the telescope.
   ring('foundation', [0, W + 0.6], [lo - 2 - floor, -0.2])
@@ -186,14 +264,7 @@ export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Bu
   ring('wall', [R, W], [DOOR.height, O.observing])
   ring('wall', [R, W], [O.observing, O.spring])
 
-  // Steps from the door down to the ground.
-  const doorGround = ground(0, W + 1.5) - floor
-  const steps = Math.max(0, Math.ceil(-doorGround / STEP.rise) - 1)
-  for (let k = 1; k <= steps; k++) {
-    const top = -k * STEP.rise - 0.1
-    box('step', [0, (top + doorGround - 1) / 2, W + 0.35 + (k - 0.5) * STEP.run],
-      [DOOR.halfWidth + 0.6, (top - doorGround + 1) / 2, STEP.run / 2])
-  }
+  doorSteps(W, DOOR.halfWidth)
 
   // Stairs along the wall to the observing floor, which is open above their upper part.
   const n = Math.round(O.observing / STEP.rise) - 1
@@ -219,8 +290,6 @@ export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Bu
   // The mount: its polar axis points at the pole that is up here (the spin axis, or its other end), so one
   // turn a day about it follows the sky. The horseshoe end rests on the pedestal towards the pole, the other
   // end on a bearing opposite.
-  const pole = new Vector3(b.x[1], b.y[1], b.z[1])
-  if (pole.y < 0) pole.negate()
   b.mount = { pivot: [0, floor + O.spring, 0], pole: [pole.x, pole.y, pole.z] }
   const lat = Math.asin(Math.min(1, pole.y)), aN = Math.atan2(pole.x, pole.z)
   const [nx, , nz] = azimuth(aN)

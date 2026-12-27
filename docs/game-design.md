@@ -159,7 +159,9 @@ You can see: bright stars, the Sun, planets, the Milky Way, zodiacal light.
   centroiding and astrometric calibration are good. Distances to nearby
   stars unlock the physics of stellar luminosity.
 - **Variable stars**: Cepheid period-luminosity relation, calibrated with
-  your own parallaxes. The first rung of the distance ladder.
+  parallaxes. The first rung of the distance ladder. Playable: the 0.9 m
+  follows Cepheids by itself while you use the 4 m for something else, and
+  the 4 m then finds those of the galaxy IC 1613.
 
 Landmark: *the distance ladder*. Unlocks larger apertures, filters, a
 cooled CCD, tracking mounts.

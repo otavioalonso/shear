@@ -112,12 +112,21 @@ playable end to end. Everything below builds on it.
   (`tools/data/build_nearby_stars.py`). Eight epochs over eight years (8.6
   AU of the orbit) give DX Cancri's parallax as 295 ± 8 mas in the test;
   Gaia has 279.
-- **Next:** proper motions and variable stars (the Cepheid period–luminosity
-  relation); telling the player which targets the orbit bends across (it
-  bends towards the Sun, so stars far from that line show most).
+- **Done (variable stars):** the `standard-candles` campaign, beside whatever
+  the 4 m does. The 0.9 m runs a programme (`src/sim/programme.ts`: many
+  stars, many visits, unevenly spaced so that periods have no aliases); its
+  frames are reduced by themselves (`src/content/reduce.ts`). Stages:
+  `light-curve` (ensemble photometry), `period` (a trimmed Fourier fit on
+  trial periods), `period-luminosity` (Gaia parallaxes, in the space of
+  parallax so that faint stars do not bias it), `galaxy-distance` (IC 1613,
+  with the 4 m). Real Cepheids (`public/data/variables`). Tested against the
+  published relation and distance. The photometry this needed (deblending,
+  fractional aperture pixels, a sky level without rounding) holds constant
+  stars to 3–5 mmag.
+- **Next:** proper motions; telling the player which targets the orbit bends
+  across (it bends towards the Sun, so stars far from that line show most).
 - **Plan:** multi-epoch astrometry over an arc of the orbit (needs time warp
-  for long baselines), a parallax fit, the Cepheid period–luminosity relation.
-  Uses the real parallaxes and proper motions in the catalog.
+  for long baselines), a parallax fit. Uses the real parallaxes and proper motions in the catalog.
 - **Done when:** the campaign completes in a test using simulated epochs, and
   the measured parallaxes match the catalog within their errors.
 
@@ -227,6 +236,11 @@ playable end to end. Everything below builds on it.
   (`src/content/instruments/prime-focus.ts`: f/2.95, 0.42″ pixels, 7.2′
   field, V = 24.5 at 5σ in 30 s) take every picture, from First Light to
   parallax. Its dusty mirror is cleaned with carbon-dioxide snow.
+- **Done (the 0.9 m):** a second telescope in its own small dome 62 m away
+  (schema 5), as smaller domes stand by the 4 m at Kitt Peak and Cerro
+  Tololo: a Cassegrain camera (`cassegrain-09.ts`: f/7.5, 0.73″ pixels, 12.5′
+  field) for the stars too bright for the big mirror. Locked until First
+  Light is done (`Structure.requires`).
 - **Next:** a mosaic camera with a wide field and filters, as the Mayall and
   the Blanco got (Mosaic, DECam): the upgrade that makes a survey possible.
   Reflections in the mirror. Closing the dome; a lift; the data centre (racks that need power and

@@ -1,4 +1,4 @@
-import { NOBODY, atSite, atTelescope, bodyOf, isIndoors, structurePosition, worldTime } from '../sim/world'
+import { NOBODY, atSite, atTelescope, bodyOf, canOperate, isIndoors, structurePosition, worldTime } from '../sim/world'
 import { toInertial } from '../sim/body'
 import { FIXTURE_REACH, toFixed, type Fixture } from '../sim/observatory'
 import { submit } from '../sim/runner'
@@ -25,6 +25,15 @@ export function nearestTelescope() {
   return best?.id ?? null
 }
 
+/** Every telescope of yours you can use from here, the one you are at first: from a control desk, all on the site. */
+export function telescopesHere(): string[] {
+  const world = game.runner?.world
+  if (!world) return []
+  const first = nearestTelescope()
+  const rest = Object.values(world.structures)
+    .filter(s => s.id !== first && s.kind === 'telescope' && s.owner === game.localId && canOperate(world, s, game.localId)).map(s => s.id)
+  return first ? [first, ...rest] : rest
+}
 
 /** The nearest structure within reach that nobody owns, if any. */
 function nearestUnclaimed() {
@@ -43,9 +52,12 @@ export function claimNearby() {
   const id = nearestUnclaimed()
   if (!runner) return
   if (!id) { toast('Nothing here to claim. Follow the beacon.', 'bad'); return }
+  const small = runner.world.structures[id].building?.plan === 'small'
   submit(runner, { type: 'claim', player: game.localId, structureId: id }, r => toast(r.ok
-    ? 'A four-metre telescope in its dome, long dark. It is yours now; the beacon falls silent.'
-    : `Cannot claim it: ${r.error}`, r.ok ? 'good' : 'bad'))
+    ? small ? 'The lock turns. A 0.9-metre telescope under its covers, waiting for someone who can use it.'
+      : 'A four-metre telescope in its dome, long dark. It is yours now; the beacon falls silent.'
+    : r.error === 'it is locked' ? 'Locked. A note on the door: "Observers only. Finish your First Light."'
+      : `Cannot claim it: ${r.error}`, r.ok ? 'good' : 'bad'))
 }
 
 /** C: clean the optics of your telescope within reach. */

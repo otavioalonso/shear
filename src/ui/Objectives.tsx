@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { campaigns } from '../content/registry'
-import { stepsDone } from '../sim/progress/campaign'
+import { activeCampaigns } from '../content/registry'
+import { stepsDone, type Campaign } from '../sim/progress/campaign'
 import { submit } from '../sim/runner'
-import { game, toast } from '../scene/game'
+import { game, toast, ui, uiChanged } from '../scene/game'
 import { useTick } from './useUi'
 
 /**
- * The active campaign's steps, ticked off as the world and your data products
+ * The steps of a campaign under way (K for the next one: several run side by
+ * side), ticked off as the world and your data products
  * satisfy them. Completed steps and granted knowledge are recorded in the
  * world through commands (so a facility can check them later).
  */
@@ -18,6 +19,7 @@ export default function Objectives() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (e.code === 'KeyJ' && !e.repeat && tag !== 'INPUT' && tag !== 'SELECT') setExpanded(v => !v)
+      if (e.code === 'KeyK' && !e.repeat && tag !== 'INPUT' && tag !== 'SELECT') { ui.campaign++; uiChanged() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -25,14 +27,16 @@ export default function Objectives() {
   const runner = game.runner
   const world = runner?.world
   const known = new Set(world?.knowledge[game.localId] ?? [])
-  const campaign = [...campaigns.values()].find(c =>
-    c.requires.every(r => known.has(r)) && !c.grants.every(g => known.has(g))) ?? null
-  const done = campaign && world
-    ? stepsDone(campaign, { world, playerId: game.localId, products: game.products })
-    : []
+  const active = activeCampaigns(known).map(campaign => ({
+    campaign, done: world ? stepsDone(campaign, { world, playerId: game.localId, products: game.products }) : [],
+  }))
 
   useEffect(() => {
-    if (!runner || !campaign) return
+    if (!runner) return
+    for (const { campaign, done } of active) report(campaign, done)
+  })
+  const report = (campaign: Campaign, done: string[]) => {
+    if (!runner) return
     for (const id of done) {
       const key = `${campaign.id}/${id}`
       if (reported.current.has(key)) continue
@@ -52,9 +56,10 @@ export default function Objectives() {
         toast(`${campaign.title} complete. You now know: ${campaign.grants.join(', ')}`, 'good')
       }
     }
-  })
+  }
 
-  if (!campaign) {
+  const shown = active[ui.campaign % (active.length || 1)]
+  if (!shown) {
     return known.size ? (
       <div className="panel objectives glass">
         <div className="eyebrow">Knowledge</div>
@@ -62,6 +67,7 @@ export default function Objectives() {
       </div>
     ) : null
   }
+  const { campaign, done } = shown
   const next = campaign.steps[done.length]
   const total = campaign.steps.length
   return (
@@ -85,7 +91,8 @@ export default function Objectives() {
           ))}
         </ol>
       )}
-      <div className="toggle"><kbd>J</kbd> {expanded ? 'fewer' : 'all steps'}</div>
+      <div className="toggle"><kbd>J</kbd> {expanded ? 'fewer' : 'all steps'}
+        {active.length > 1 && <> · <kbd>K</kbd> {active.filter(a => a !== shown).map(a => a.campaign.title).join(', ')}</>}</div>
     </div>
   )
 }

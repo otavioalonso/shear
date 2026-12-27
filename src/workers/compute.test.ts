@@ -89,7 +89,7 @@ describe('pipeline workers', () => {
     const result = await client.run(catalog, stage('calibrate', { sources: [sources] }))
     expect(result.products[0].id).toBe(main.solved.id)
     expect(result.qa).toEqual(main.solved.qa)
-  })
+  }, 30000) // whole frames through six stages: seconds alone, longer beside other tests
 
   it('gives the same result when the same frame is read out again (worker caches stay intact)', async () => {
     const a = await one(observe(job('f1', 'flat', 5)))

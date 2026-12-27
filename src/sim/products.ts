@@ -47,6 +47,8 @@ export type Diagnostic =
     pointsOnly?: boolean
     /** A model drawn over the measurements, e.g. a fit. */
     fit?: { x: number[], y: number[] }
+    /** Magnitudes: brighter (smaller) at the top. */
+    magnitudes?: boolean
   }
 
 export interface MakeProductOptions {

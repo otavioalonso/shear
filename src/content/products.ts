@@ -13,6 +13,10 @@ export const KIND = {
   ASTROMETRIC_CATALOG: 'astrometric-catalog',
   PARALLAX_SOLUTION: 'parallax-solution',
   FOCUS_CURVE: 'focus-curve',
+  LIGHT_CURVES: 'light-curves',
+  VARIABLE_CATALOG: 'variable-catalog',
+  PERIOD_LUMINOSITY: 'period-luminosity',
+  GALAXY_DISTANCE: 'galaxy-distance',
 } as const
 
 /** Detections on one image, in pixel coordinates (instrumental). */
@@ -38,7 +42,7 @@ export interface CalibratedCatalog {
   sources: string               // id of the source catalog
   ra: number[]                  // deg, ICRS
   dec: number[]                 // deg
-  mag: number[]                 // V
+  mag: number[]                 // V; NO_MAG where the flux came out negative
   magErr: number[]
   x: number[]
   y: number[]
@@ -49,6 +53,10 @@ export interface CalibratedCatalog {
   zeroPointScatter: number      // mag
   astrometricRms: number        // arcsec
   epochJD: number
+  /** The frame it was measured on. */
+  header: ImageHeader
+  /** Image MASK bits touching each source (saturated, cosmic ray, hot, edge). */
+  flags: number[]
 }
 
 /**
@@ -148,6 +156,102 @@ export interface FocusCurve {
   bestErr: number               // mm, 1σ
   minFwhm: number               // arcsec, at the minimum (from the fit)
 }
+
+/** Written for a magnitude that is undefined (noise took the flux below zero), as in most catalogs. */
+export const NO_MAG = 99
+
+/** One star's brightness, frame after frame. */
+export interface LightCurve {
+  /** The variable star the finding chart names here, or a name made up from the field and its rank ('IC 1613 V3'). */
+  name: string
+  /** Is `name` from the chart? */
+  charted: boolean
+  /** Index into the product's fields. */
+  field: number
+  ra: number                    // deg
+  dec: number
+  jd: number[]                  // Julian date at the Sun, mid-exposure
+  mag: number[]                 // V
+  magErr: number[]
+  mean: number                  // median magnitude
+  /** How many times larger its scatter (χ²) is than that of stars as bright. */
+  excess: number
+}
+
+/**
+ * Light curves from many calibrated frames of one or more fields: every
+ * frame's zero point refined by the field's constant stars, and the stars
+ * that vary, with how steady all the others are.
+ */
+export interface LightCurves {
+  instrumentId: string
+  structureId: string
+  fields: {
+    name: string
+    ra: number                  // deg, reported pointing
+    dec: number
+    frames: number
+    comparisons: number         // constant stars that set the zero points
+    /** Every star measured: mean V and scatter, mag. */
+    mean: number[]
+    rms: number[]
+  }[]
+  variables: LightCurve[]
+}
+
+/** A periodic variable: its period and the light curve folded on it. */
+export interface PeriodicStar {
+  name: string
+  charted: boolean
+  field: string
+  ra: number                    // deg
+  dec: number
+  period: number                // days
+  periodErr: number
+  /** Magnitude of the mean flux over a cycle, V. */
+  meanV: number
+  meanVErr: number
+  amplitude: number             // mag, faintest minus brightest
+  epoch: number                 // JD at the Sun of maximum light
+  /** V(φ) = c₀ + Σ c₂ₖ₋₁ cos 2πkφ + c₂ₖ sin 2πkφ, φ from JD `t0`. */
+  fit: { t0: number, c: number[] }
+  /** Share of the star's variation that the periodic curve explains, 0..1. */
+  explained: number
+  epochs: number
+}
+
+export interface VariableCatalog {
+  curves: string                // id of the light curves
+  instrumentId: string
+  stars: PeriodicStar[]
+  /** Variables for which no period was found. */
+  unsolved: string[]
+}
+
+/** Cepheids' luminosity against their period: M_V = slope (log₁₀ P − 1) + zero. */
+export interface PeriodLuminosity {
+  slope: number
+  slopeErr: number
+  zero: number                  // M_V at P = 10 days
+  zeroErr: number
+  /** Covariance of slope and zero. */
+  cov: number
+  scatter: number               // mag, intrinsic, about the line
+  rv: number                    // extinction: A_V = rv · E(B−V)
+  stars: { name: string, period: number, meanV: number, ebv: number, parallax: number, parallaxErr: number, absV: number, absVErr: number }[]
+}
+
+export interface GalaxyDistance {
+  field: string
+  modulus: number               // mag, true (dust removed)
+  modulusErr: number
+  parsecs: number
+  scatter: number               // mag, of single stars about the relation
+  stars: { name: string, period: number, meanV: number, modulus: number, used: boolean }[]
+}
+
+/** Which telescope an image comes from: frames of two telescopes do not mix. */
+export const telescopeOf = (p: DataProduct) => (p.data as Image).header.structureId
 
 export const imageOf = (p: DataProduct): Image => p.data as Image
 export const isFrame = (frame: ImageHeader['frame']) => (p: DataProduct) =>

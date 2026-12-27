@@ -53,3 +53,7 @@ deterministic simulation, plain-data state) and how to add content.
 
 The bright-star catalog in `public/data/stars/` is derived from the HYG
 database and licensed CC BY-SA 4.0; see its README.
+Real faint stars in `public/data/gaia/` come from Gaia DR3 (CC BY-SA 3.0
+IGO). The Cepheids in `public/data/variables/` come from published tables
+read through VizieR (CDS), free for scientific use with citation: ask before
+any commercial use.

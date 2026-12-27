@@ -3,13 +3,14 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
 import type { Pointing } from '../sim/mount'
-import { OBSERVATORY, type Box, type Building as BuildingData, type Fixture, type Ring } from '../sim/observatory'
+import { OBSERVATORY, SMALL_DOME, floorOf, type Box, type Building as BuildingData, type Fixture, type Ring } from '../sim/observatory'
 import type { Vec3 } from '../sim/vec'
 import { NOBODY, pointingOf, type Structure } from '../sim/world'
 import BigTelescope from './BigTelescope'
+import SmallTelescope from './SmallTelescope'
 import Dome from './Dome'
 import { Bars } from './Bars'
-import { MAT, PARTS, UNIT_BOX, domeLit, setInteriorLight } from './buildingMaterials'
+import { MAT, PARTS, SMALL_PARTS, UNIT_BOX, domeLit } from './buildingMaterials'
 import { game, ui } from './game'
 import { Screen, type ScreenKind } from './screens'
 import { FACE, MONITORS, seatDom } from './seat'
@@ -43,7 +44,6 @@ export default function Building({ structure }: { structure: Structure }) {
     const world = game.runner?.world
     const s = world?.structures[structure.id]
     if (world && s) pointing.current = pointingOf(world, s, game.renderTime)
-    setInteriorLight(powered, powered && domeLit(world, structure.id))
   })
 
   // The monitor faces of each console, so a seat can look at them and draw on them.
@@ -65,17 +65,18 @@ export default function Building({ structure }: { structure: Structure }) {
     for (const screen of Object.values(screens)) screen.update(s, !!s.building?.powered)
   })
 
-  const floor = b.rooms.find(r => r.id === 'control')!.y0 + 0.1
+  const floor = floorOf(b), small = b.plan === 'small'
   return (
     <group position={position} quaternion={quaternion}>
-      {b.boxes.map((box, i) => <Solid key={i} box={box} />)}
-      {b.rings.map((r, i) => (r.part === 'rail' ? <Rail key={i} ring={r} /> : <Curved key={i} ring={r} observing={floor + OBSERVATORY.observing} />))}
+      {b.boxes.map((box, i) => <Solid key={i} box={box} small={small} />)}
+      {b.rings.map((r, i) => (r.part === 'rail' ? <Rail key={i} ring={r} /> : <Curved key={i} ring={r} observing={floor + OBSERVATORY.observing} small={small} />))}
       <StairRail steps={steps} />
-      <Facade floor={floor} />
+      {small ? <SmallFacade floor={floor} /> : <Facade floor={floor} />}
       {b.dome && <Dome dome={b.dome} pointing={pointing} />}
-      {b.mount && <BigTelescope mount={b.mount} pointing={pointing} dusty={(structure.condition?.dust ?? 0) > 0} />}
+      {b.mount && (small ? <SmallTelescope mount={b.mount} floor={floor} pointing={pointing} />
+        : <BigTelescope mount={b.mount} pointing={pointing} dusty={(structure.condition?.dust ?? 0) > 0} />)}
       {b.fixtures.map(f => (
-        <FixtureView key={f.id} fixture={f} powered={powered} screens={screens} floor={floor}
+        <FixtureView key={f.id} fixture={f} powered={powered} screens={screens} floor={floor} small={small}
           calling={structure.owner === NOBODY} lit={() => domeLit(game.runner?.world, structure.id)}
           onFace={(k, o) => {
             const list = faces.current.get(f.id) ?? [null, null]
@@ -83,7 +84,7 @@ export default function Building({ structure }: { structure: Structure }) {
             faces.current.set(f.id, list)
           }} />
       ))}
-      <DoorLamp floor={floor} powered={powered} />
+      <DoorLamp y={floor + (small ? 3 : 5.25)} z={(small ? SMALL_DOME : OBSERVATORY).outer + (small ? 0.12 : 0.35)} size={small ? 0.5 : 1} powered={powered} />
     </group>
   )
 }
@@ -106,28 +107,29 @@ function makeScreens(): Record<string, Screen> {
 
 // --- The building's parts ------------------------------------------------------
 
-function Solid({ box }: { box: Box }) {
+function Solid({ box, small }: { box: Box, small: boolean }) {
   return (
-    <mesh position={box.c} rotation={[0, box.yaw ?? 0, 0]} material={PARTS[box.part]} castShadow receiveShadow>
+    <mesh position={box.c} rotation={[0, box.yaw ?? 0, 0]} material={(small && SMALL_PARTS[box.part]) || PARTS[box.part]} castShadow receiveShadow>
       <boxGeometry args={[2 * box.h[0], 2 * box.h[1], 2 * box.h[2]]} />
     </mesh>
   )
 }
 
 /** A curved wall, floor or stair, its faces dressed by what they face: outdoors, the control room, or the dome. */
-function Curved({ ring, observing }: { ring: Ring, observing: number }) {
+function Curved({ ring, observing, small }: { ring: Ring, observing: number, small: boolean }) {
   // Floors run a little way into the wall, so no light shows between them.
   const geometry = useMemo(() => ringGeometry(ring.part === 'floor' && ring.r1 === OBSERVATORY.inner ? { ...ring, r1: ring.r1 + 0.2 } : ring), [ring])
   useEffect(() => () => geometry.dispose(), [geometry])
   const glass = ring.part === 'glass'
   const material = useMemo(() => {
-    const m = PARTS[ring.part]
+    const m = (small && SMALL_PARTS[ring.part]) || PARTS[ring.part]
+    if (small) return ring.part === 'wall' ? [MAT.tower, MAT.domeInside, MAT.tower, MAT.domeInside] : [m, m, m, m]
     const up = ring.y0 > observing - 0.01
     if (ring.part === 'wall') return [MAT.tower, up ? MAT.domeInside : MAT.lining, MAT.tower, MAT.lining]
     // The slab between the rooms: the control room's ceiling below, the observing floor above.
     if (ring.part === 'floor' && Math.abs(ring.y1 - observing) < 0.01) return [MAT.lining, MAT.lining, MAT.observingFloor, MAT.ceiling]
     return [m, m, m, m]
-  }, [ring, observing])
+  }, [ring, observing, small])
   return <mesh geometry={geometry} material={material} castShadow={!glass} receiveShadow={!glass} renderOrder={glass ? 10 : 0} />
 }
 
@@ -206,6 +208,29 @@ function Facade({ floor }: { floor: number }) {
   )
 }
 
+/** The outside of the small dome: a plinth, the dome's track, and the door's frame in the great one's red. */
+function SmallFacade({ floor }: { floor: number }) {
+  const S = SMALL_DOME
+  const [plinth, track, band] = useMemo(() => [
+    ringGeometry({ part: 'wall', r0: S.outer, r1: S.outer + 0.08, y0: floor - 0.15, y1: floor + 0.35, a0: 0.34, a1: 2 * Math.PI - 0.34 }),
+    ringGeometry({ part: 'wall', r0: S.inner - 0.06, r1: S.outer + 0.09, y0: floor + S.spring - 0.09, y1: floor + S.spring }),
+    ringGeometry({ part: 'wall', r0: S.outer, r1: S.outer + 0.05, y0: floor + S.spring - 0.34, y1: floor + S.spring - 0.16 }),
+  ], [floor, S])
+  // The frame stands where the wall ends, 1.3 m either side of the door's middle.
+  const z = Math.sqrt(S.outer ** 2 - 1.3 ** 2)
+  return (
+    <group>
+      <mesh geometry={plinth} material={MAT.concrete} castShadow receiveShadow />
+      <mesh geometry={track} material={MAT.steel} castShadow receiveShadow />
+      <mesh geometry={band} material={MAT.accent} castShadow receiveShadow />
+      {[-1, 1].map(s => (
+        <mesh key={s} position={[s * 1.38, floor + 1.35, z]} material={MAT.accent} castShadow><boxGeometry args={[0.16, 2.7, 0.36]} /></mesh>
+      ))}
+      <mesh position={[0, floor + 2.78, z + 0.06]} material={MAT.accent} castShadow><boxGeometry args={[2.92, 0.16, 0.5]} /></mesh>
+    </group>
+  )
+}
+
 /** Rotation that turns a fixture's +z towards its facing (horizontal). */
 const yawOf = (f: Fixture) => Math.atan2(f.facing[0], f.facing[2])
 
@@ -213,8 +238,8 @@ const CONSOLE_SCREENS: ScreenKind[][] = [
   ['telescope', 'objectives'], ['image', 'focus'], ['objectives', 'products'], ['focus', 'telescope'], ['products', 'image'],
 ]
 
-function FixtureView({ fixture: f, powered, screens, floor, calling, lit, onFace }: {
-  fixture: Fixture, powered: boolean, screens: Record<string, Screen>, floor: number, calling: boolean, lit: () => boolean,
+function FixtureView({ fixture: f, powered, screens, floor, small, calling, lit, onFace }: {
+  fixture: Fixture, powered: boolean, screens: Record<string, Screen>, floor: number, small: boolean, calling: boolean, lit: () => boolean,
   onFace: (k: 0 | 1, face: THREE.Object3D | null) => void,
 }) {
   if (f.kind === 'console') {
@@ -242,7 +267,7 @@ function FixtureView({ fixture: f, powered, screens, floor, calling, lit, onFace
   }
   if (f.kind === 'breaker') return <Breaker f={f} powered={powered} />
   if (f.kind === 'lamp') return <CeilingLamp f={f} powered={powered} />
-  if (f.kind === 'floodlight') return <Floodlight f={f} lit={lit} />
+  if (f.kind === 'floodlight') return <Floodlight f={f} lit={lit} small={small} />
   if (f.kind === 'antenna') return <Antenna f={f} calling={calling} />
   return null
 }
@@ -328,18 +353,20 @@ function CeilingLamp({ f, powered }: { f: Fixture, powered: boolean }) {
   )
 }
 
-/** A work light under the dome: 9,000 cd at the telescope, some 13 m off (about 50 lux). */
-function Floodlight({ f, lit }: { f: Fixture, lit: () => boolean }) {
+/** A work light under the dome: about 50 lux at the telescope, 9,000 cd from 13 m off, or 800 cd from 4 m in the small dome. */
+function Floodlight({ f, lit, small }: { f: Fixture, lit: () => boolean, small: boolean }) {
+  const far = small ? 4 : 13, scale = small ? 0.4 : 1
   const glass = useRef<THREE.MeshBasicMaterial>(null)
   useFrame(() => { glass.current?.color.setRGB(1, 0.85, 0.62).multiplyScalar(lit() ? nitsToRadiance(6000) : 0.01) })
   return (
     <group>
-      <group position={f.p} rotation={[0, yawOf(f), 0]}>
+      <group position={f.p} rotation={[0, yawOf(f), 0]} scale={scale}>
         <mesh position={[0, 0, -0.15]} material={MAT.steel}><boxGeometry args={[0.9, 0.5, 0.3]} /></mesh>
         <mesh position={[0, 0, 0.02]}><planeGeometry args={[0.8, 0.4]} /><meshBasicMaterial ref={glass} /></mesh>
       </group>
       {/* It reaches to the far side of the dome and no further, so it does not light the ground outside. */}
-      <Spot p={f.p} aim={[f.p[0] + 13 * f.facing[0], f.p[1] + 0.5, f.p[2] + 13 * f.facing[2]]} candela={9000} on={lit} angle={0.75} reach={31} />
+      <Spot p={f.p} aim={[f.p[0] + far * f.facing[0], f.p[1] + (small ? -1 : 0.5), f.p[2] + far * f.facing[2]]} candela={small ? 800 : 9000} on={lit}
+        angle={small ? 1 : 0.75} reach={small ? 9 : 31} />
     </group>
   )
 }
@@ -361,7 +388,7 @@ function Antenna({ f, calling }: { f: Fixture, calling: boolean }) {
 }
 
 /** A lamp over the door, about 60 cd, so the way in shows at night. */
-function DoorLamp({ floor, powered }: { floor: number, powered: boolean }) {
+function DoorLamp({ y, z, size, powered }: { y: number, z: number, size: number, powered: boolean }) {
   const light = useRef<THREE.PointLight>(null)
   const glow = useRef<THREE.MeshBasicMaterial>(null)
   useFrame(() => {
@@ -369,8 +396,8 @@ function DoorLamp({ floor, powered }: { floor: number, powered: boolean }) {
     glow.current?.color.setRGB(1, 0.8, 0.55).multiplyScalar(powered ? nitsToRadiance(3000) : 0.01)
   })
   return (
-    <group position={[0, floor + 5.25, OBSERVATORY.outer + 0.35]}>
-      <mesh><boxGeometry args={[1.6, 0.14, 0.3]} /><meshBasicMaterial ref={glow} /></mesh>
+    <group position={[0, y, z]}>
+      <mesh scale={size}><boxGeometry args={[1.6, 0.14, 0.3]} /><meshBasicMaterial ref={glow} /></mesh>
       <pointLight ref={light} position={[0, -0.3, 0.5]} decay={2} distance={0} color="#ffd6a0" intensity={0} />
     </group>
   )

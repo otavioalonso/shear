@@ -1,18 +1,21 @@
 import { parseStarCatalog, type StarCatalog, type StarCatalogMeta } from '../sim/sky/catalog'
 import type { ConeQuery } from '../sim/sky/model'
+import type { VariableStarFile } from '../sim/sky/variables'
 import { radecToVector } from '../sim/astro/frames'
 import { queryCone } from '../sim/sky/healpix'
 import { covers, parseStarTile, type StarTile, type StarTileIndex, type StarTileSource } from '../sim/sky/tiles'
 
 const BASE = `${import.meta.env.BASE_URL}data/stars/hyg-v41-v8`
 
-/** Fetch the shipped bright-star catalog (public/data/stars). */
+/** Fetch the shipped bright-star catalog (public/data/stars), and the variable stars (public/data/variables). */
 export async function loadStarCatalog(): Promise<StarCatalog> {
-  const [meta, bytes] = await Promise.all([
+  const [meta, bytes, variables] = await Promise.all([
     fetch(`${BASE}.json`).then(r => { if (!r.ok) throw new Error(`star catalog: ${r.status}`); return r.json() as Promise<StarCatalogMeta> }),
     fetch(`${BASE}.bin`).then(r => { if (!r.ok) throw new Error(`star catalog: ${r.status}`); return r.arrayBuffer() }),
+    fetch(`${import.meta.env.BASE_URL}data/variables/cepheids.json`)
+      .then(r => { if (!r.ok) throw new Error(`variable stars: ${r.status}`); return r.json() as Promise<VariableStarFile> }),
   ])
-  return parseStarCatalog(bytes, meta)
+  return { ...parseStarCatalog(bytes, meta), variables: variables.stars }
 }
 
 /**

@@ -2,14 +2,15 @@ import { Vector3 } from 'three'
 import { corotatingVelocity, getBody, ground, toBodyFixed, toInertial, type Body, type BodyParams } from './body'
 import { ASTEROID_PARAMS, UNIVERSE_DEFAULTS } from './asteroid'
 import { radecToVector } from './astro/frames'
-import { sunDirection } from './astro/sun'
 import { DAY, DEG } from './astro/constants'
 import {
   PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
 import type { OpticsState } from './optics/condition'
 import { planSlew, pointingAt, type Pointing, type Slew } from './mount'
-import { FIXTURE_REACH, OBSERVATORY, TELESCOPE_REACH, buildObservatory, roomAt, toFixed, type Building } from './observatory'
+import { placeSmallDome } from './derelict'
+import { FIXTURE_REACH, TELESCOPE_REACH, buildObservatory, outerRadius, roomAt, toFixed, type Building } from './observatory'
+import { MAX_TARGETS, MAX_VISITS, SUN_AVOIDANCE, clearOfSun, gapAfter, nextUp, nextVisit, type Programme, type ProgrammeTarget } from './programme'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -32,6 +33,8 @@ export interface WorldState {
   players: Record<string, PlayerState>
   structures: Record<string, Structure>
   jobs: Record<string, Job>
+  /** Observing programmes under way (programme.ts). */
+  programmes: Record<string, Programme>
   /** Campaign steps each player has completed: player → campaign → step ids. */
   progress: Record<string, Record<string, string[]>>
   /** Knowledge each player holds (ids of the knowledge graph). */
@@ -57,6 +60,8 @@ export interface Structure {
   condition?: TelescopeCondition
   /** A building that goes with it: walls to walk between, a control room (observatory.ts). */
   building?: Building
+  /** Knowledge a player needs before they can claim it. */
+  requires?: string[]
 }
 
 /** The owner of a structure nobody has claimed. */
@@ -89,6 +94,8 @@ export interface Job {
   optics?: OpticsState
   /** The telescope's and dome's turn to the target, just before startTick (telescopes in a dome). */
   slew?: Slew
+  /** The programme it belongs to, if any. */
+  programme?: string
 }
 
 /**
@@ -102,6 +109,8 @@ export interface ObservationRequest {
   ra: number            // deg, ICRS, of the field centre
   dec: number           // deg
   rotation: number      // deg, position angle of the detector's +y axis, east of north
+  /** What the observer calls the field, e.g. a star's name (a label only). */
+  target?: string
 }
 
 /** Discrete, validated changes to the world (unlike per-tick movement input). */
@@ -123,10 +132,17 @@ export type Command =
   | { type: 'focus', player: string, structureId: string, position: number }
   /** Throw the main breaker of your structure's building; at the breaker panel. */
   | { type: 'power', player: string, structureId: string }
+  /** Set your telescope to visit each target `visits` times, `interval` seconds apart on average, on its own. */
+  | {
+    type: 'programme', player: string, id: string, structureId: string,
+    targets: ProgrammeTarget[], visits: number, interval: number,
+  }
+  /** End a programme early; exposures already started are kept. */
+  | { type: 'stop-programme', player: string, id: string }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 4
+export const WORLD_SCHEMA = 5
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -139,6 +155,7 @@ export function createWorld(bodies: BodyParams[], universe: Universe = UNIVERSE_
     players: {},
     structures: {},
     jobs: {},
+    programmes: {},
     progress: {},
     knowledge: {},
   }
@@ -179,6 +196,7 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
     stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId), t, SIM_DT, undefined,
       buildingsOn(world, player.bodyId), b => domeSlit(world, b))
   }
+  runProgrammes(world, world.tick + 1)
   world.tick++
   return results
 }
@@ -223,7 +241,17 @@ export function atTelescope(world: WorldState, s: Structure, playerId: string): 
 export function atSite(world: WorldState, s: Structure, playerId: string): boolean {
   const p = world.players[playerId]
   if (!p || p.bodyId !== s.bodyId) return false
-  return structurePosition(world, s).distanceTo(load(p.pos)) <= (s.building ? OBSERVATORY.outer + 8 : REACH)
+  return structurePosition(world, s).distanceTo(load(p.pos)) <= (s.building ? outerRadius(s.building) + 8 : REACH)
+}
+
+/** m: buildings this near each other share cables: from one's consoles you can drive the other's telescope. */
+const SITE_RADIUS = 300
+
+/** Can this player drive the telescope from where they are: in its building, or in another of theirs on the same site, with power in both? */
+export function canOperate(world: WorldState, s: Structure, playerId: string): boolean {
+  if (!s.building?.powered) return false
+  return Object.values(world.structures).some(o => o.building?.powered && o.owner === playerId && o.bodyId === s.bodyId
+    && load(o.site).distanceTo(load(s.site)) <= SITE_RADIUS && isIndoors(world, o, playerId))
 }
 
 // --- Commands ----------------------------------------------------------------
@@ -231,7 +259,6 @@ export function atSite(world: WorldState, s: Structure, playerId: string): boole
 const ID_RE = /^[\w:.-]{1,80}$/
 /** m: how close you must stand to work on a structure by hand (one without a building). */
 export const REACH = 15
-const SUN_AVOIDANCE = 30 // deg: no telescope points closer to the Sun than this
 
 /** The altitude (deg) of an ICRS direction above the local horizon of a body-fixed site, at time t. */
 export function altitudeAt(body: Body, t: number, site: Readonly<Vec3>, ra: number, dec: number): number {
@@ -265,36 +292,44 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       if (r.frame === 'science') {
         const body = bodyOf(world, s.bodyId)
         if (altitudeAt(body, t, s.site, r.ra, r.dec) < 5) return fail('target below the horizon')
-        if (body.params.orbit) {
-          const sun = sunDirection(body, world.universe.epochJD, t)
-          const target = radecToVector(r.ra * DEG, r.dec * DEG).applyMatrix3(body.icrsToInertial)
-          if (Math.acos(Math.min(1, sun.direction.dot(target))) / DEG < SUN_AVOIDANCE) {
-            return fail(`too close to the Sun (keep ${SUN_AVOIDANCE}° away)`)
-          }
-        }
+        if (!clearOfSun(body, world.universe.epochJD, t, r.ra, r.dec)) return fail(`too close to the Sun (keep ${SUN_AVOIDANCE}° away)`)
       }
       // Only one exposure at a time per telescope.
       for (const j of Object.values(world.jobs)) {
         if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
       }
-      // In a dome, the telescope and dome turn to the target first; the exposure starts when they are there.
-      const slew = r.frame === 'science' && s.building?.dome
-        ? planSlew(bodyOf(world, s.bodyId), s.building, pointingOf(world, s)!.dir, r.ra, r.dec, t) : null
-      const startTick = world.tick + (slew ? Math.ceil(slew.seconds / SIM_DT) : 0)
-      world.jobs[cmd.id] = {
-        id: cmd.id, kind: 'observation', owner: cmd.player, structureId: s.id,
-        request: { frame: r.frame, exposure: r.exposure, ra: r.ra, dec: r.dec, rotation: r.rotation },
-        startTick,
-        endTick: startTick + Math.max(1, Math.ceil(r.exposure / SIM_DT)),
-        ...(slew ? { slew } : {}),
-        ...(s.condition ? {
-          optics: {
-            dust: s.condition.dust,
-            defocus: (s.condition.focuser - s.condition.bestFocus) * 1e-3,
-            focuser: s.condition.focuser,
-          },
-        } : {}),
+      startExposure(world, s, cmd.id, cmd.player, r, world.tick)
+      return { ok: true }
+    }
+    case 'programme': {
+      if (!ID_RE.test(cmd.id) || cmd.id.length > 60 || world.programmes[cmd.id]) return fail('bad or taken id')
+      const s = world.structures[cmd.structureId]
+      if (!s || s.kind !== 'telescope') return fail('no such telescope')
+      if (s.owner !== cmd.player) return fail('not your telescope')
+      if (s.building && !s.building.powered) return fail('no power: throw the main breaker')
+      if (Object.values(world.programmes).some(p => p.structureId === s.id)) return fail('it is already running a programme')
+      const { targets, visits, interval } = cmd
+      if (!Array.isArray(targets) || !targets.length || targets.length > MAX_TARGETS) return fail(`choose 1 to ${MAX_TARGETS} targets`)
+      if (!Number.isInteger(visits) || visits < 1 || visits > MAX_VISITS) return fail(`choose 1 to ${MAX_VISITS} visits`)
+      if (!(interval >= 60 && interval <= MAX_WAIT)) return fail('bad interval')
+      const body = bodyOf(world, s.bodyId)
+      for (const g of targets) {
+        if (typeof g?.name !== 'string' || !g.name || g.name.length > 40 || ![g.ra, g.dec].every(Number.isFinite) || Math.abs(g.dec) > 90
+          || !(g.exposure > 0 && g.exposure <= 3600)) return fail('bad target')
+        if (nextUp(body, s.site, g.ra, g.dec, t, g.exposure) === null) return fail(`${g.name} never rises high enough here`)
+        if (!clearOfSun(body, world.universe.epochJD, t, g.ra, g.dec)) return fail(`${g.name} is too close to the Sun`)
       }
+      world.programmes[cmd.id] = {
+        id: cmd.id, owner: cmd.player, structureId: s.id, visits, interval, wake: world.tick,
+        targets: targets.map(g => ({ name: g.name, ra: g.ra, dec: g.dec, exposure: g.exposure, done: 0, next: world.tick })),
+      }
+      return { ok: true }
+    }
+    case 'stop-programme': {
+      const p = world.programmes[cmd.id]
+      if (!p) return fail('no such programme')
+      if (p.owner !== cmd.player) return fail('not yours')
+      delete world.programmes[cmd.id]
       return { ok: true }
     }
     case 'power': {
@@ -316,10 +351,12 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       // Claiming takes the whole site: standing in the building, or at its door, will do.
       const near = cmd.type === 'claim' ? atSite(world, s, cmd.player) : atTelescope(world, s, cmd.player)
       // The focuser is motorised: its control room can drive it too, once it has power.
-      const remote = cmd.type === 'focus' && !!s.building?.powered && isIndoors(world, s, cmd.player)
+      const remote = cmd.type === 'focus' && canOperate(world, s, cmd.player)
       if (!near && !remote) return fail('too far away')
       if (cmd.type === 'claim') {
         if (s.owner !== NOBODY) return fail('already claimed')
+        const known = world.knowledge[cmd.player] ?? []
+        if (!(s.requires ?? []).every(k => known.includes(k))) return fail('it is locked')
         s.owner = cmd.player
         return { ok: true }
       }
@@ -354,6 +391,64 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
     case 'wait': {
       if (!(cmd.seconds > 0 && cmd.seconds <= MAX_WAIT)) return fail(`wait between a moment and ${MAX_WAIT / DAY} days`)
       return skipAhead(world, Math.max(1, Math.round(cmd.seconds / SIM_DT)))
+    }
+  }
+}
+
+/**
+ * Begin an exposure at `tick`. In a dome, the telescope and dome turn to the
+ * target first; the exposure starts when they are there. The optics are
+ * recorded as they are now.
+ */
+function startExposure(world: WorldState, s: Structure, id: string, owner: string, r: ObservationRequest, tick: number, programme?: string): void {
+  const t = tick * SIM_DT
+  const slew = r.frame === 'science' && s.building?.dome
+    ? planSlew(bodyOf(world, s.bodyId), s.building, pointingOf(world, s, t)!.dir, r.ra, r.dec, t) : null
+  const startTick = tick + (slew ? Math.ceil(slew.seconds / SIM_DT) : 0)
+  world.jobs[id] = {
+    id, kind: 'observation', owner, structureId: s.id,
+    request: {
+      frame: r.frame, exposure: r.exposure, ra: r.ra, dec: r.dec, rotation: r.rotation,
+      ...(typeof r.target === 'string' && r.target ? { target: r.target.slice(0, 40) } : {}),
+    },
+    startTick,
+    endTick: startTick + Math.max(1, Math.ceil(r.exposure / SIM_DT)),
+    ...(slew ? { slew } : {}),
+    ...(programme ? { programme } : {}),
+    ...(s.condition ? {
+      optics: {
+        dust: s.condition.dust,
+        defocus: (s.condition.focuser - s.condition.bestFocus) * 1e-3,
+        focuser: s.condition.focuser,
+      },
+    } : {}),
+  }
+}
+
+/**
+ * Start every programme's exposures that begin before tick `until`, from
+ * now on. The same whether called every tick or once for a long jump: each
+ * visit starts at the first tick its target is due and up and the telescope
+ * free, which depends only on the visits before it.
+ */
+function runProgrammes(world: WorldState, until: number): void {
+  for (const id of Object.keys(world.programmes).sort()) {
+    const p = world.programmes[id]
+    const s = world.structures[p.structureId]
+    if (!s || s.owner !== p.owner) { delete world.programmes[id]; continue }
+    const body = bodyOf(world, s.bodyId)
+    while (p.wake < until) {
+      let free = world.tick
+      for (const j of Object.values(world.jobs)) if (j.structureId === s.id) free = Math.max(free, j.endTick)
+      const next = nextVisit(body, s.site, world.universe.epochJD, p, free)
+      if (!next) { delete world.programmes[id]; break }
+      p.wake = next.tick
+      if (next.tick >= until) break
+      const g = p.targets[next.target]
+      g.done++
+      g.next = next.tick + Math.round(gapAfter(p.interval, g.done) / SIM_DT)
+      startExposure(world, s, `${p.id}.${next.target}.${g.done}`, p.owner,
+        { frame: 'science', exposure: g.exposure, ra: g.ra, dec: g.dec, rotation: 0, target: g.name }, next.tick, p.id)
     }
   }
 }
@@ -393,7 +488,8 @@ export function cannotSkip(world: WorldState): string | null {
  * player's inertial position, velocity (keeping any tiny residual velocity
  * relative to the ground, also carried round) and heading from their
  * body-fixed values at the new time. Structures are body-fixed already;
- * jobs finish when the clock passes their end tick, and every
+ * programmes start the exposures that fall in the interval, each at its own
+ * tick; jobs finish when the clock passes their end tick, and every
  * observation depends only on its own start tick, so they come out the same;
  * the orbit and the Sun are functions of time. Refused (nothing changes)
  * unless every player is at rest on the ground (cannotSkip).
@@ -406,6 +502,7 @@ export function skipAhead(world: WorldState, ticks: number): CommandResult {
   const why = cannotSkip(world)
   if (why) return { ok: false, error: `cannot skip ahead: ${why}` }
   const t0 = worldTime(world)
+  runProgrammes(world, world.tick + ticks)
   world.tick += ticks
   const t1 = worldTime(world)
   const pos = new Vector3(), rel = new Vector3(), heading = new Vector3(), spin = new Vector3()
@@ -440,6 +537,20 @@ export function surfaceBelow(world: WorldState, bodyId: string, fixedDir: Vector
 
 // --- Serialisation -----------------------------------------------------------
 
+/** Anyone standing where a new building's walls now are goes in front of its door. */
+function putOutside(players: PlayerState[], body: Body, t: number, b: Building): void {
+  const clear = outerRadius(b) + 10
+  for (const p of players) {
+    if (p.bodyId !== body.params.id) continue
+    if (toBodyFixed(body, t, load(p.pos)).distanceTo(load(b.origin)) > clear + 10) continue
+    const out = toFixed(b, [0, 0, clear])
+    const pos = toInertial(body, t, body.terrain.surfacePoint(out.x, out.y, out.z).addScaledVector(out.normalize(), PLAYER_PARAMS.radius))
+    store(pos, p.pos)
+    store(corotatingVelocity(body, pos), p.vel)
+    p.grounded = true
+  }
+}
+
 /** Upgrades from schema n to n + 1, applied in order when loading old saves. */
 const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, unknown>> = {
   // 1 → 2: bodies gain spin and orbit; the universe, structures, jobs,
@@ -472,17 +583,7 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
       const site = load(s.site)
       s.building = buildObservatory(body, site, site.clone().addScaledVector(load(old.z), 1000))
       s.building.powered = old.powered
-      const clear = OBSERVATORY.outer + 10
-      for (const p of players) {
-        if (p.bodyId !== s.bodyId) continue
-        const at = toBodyFixed(body, t, load(p.pos))
-        if (at.distanceTo(site) > clear + 10) continue
-        const out = toFixed(s.building, [0, 0, clear])
-        const pos = toInertial(body, t, body.terrain.surfacePoint(out.x, out.y, out.z).addScaledVector(out.normalize(), PLAYER_PARAMS.radius))
-        store(pos, p.pos)
-        store(corotatingVelocity(body, pos), p.vel)
-        p.grounded = true
-      }
+      putOutside(players, body, t, s.building)
     }
     return { ...w, schema: 3 }
   },
@@ -510,6 +611,14 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
       if (mine.parallax && !mine.parallax.includes('fit')) delete mine.parallax
     }
     return { ...w, schema: 4, structures, jobs: {}, progress }
+  },
+  // 4 → 5: observing programmes, and the small dome with its 0.9-metre
+  // telescope beside every abandoned observatory (derelict.ts).
+  4: (w) => {
+    const world = { ...w, schema: 5, programmes: {} } as unknown as WorldState
+    const small = placeSmallDome(world)
+    if (small) putOutside(Object.values(world.players), bodyOf(world, small.bodyId), worldTime(world), small.building!)
+    return world as unknown as Record<string, unknown>
   },
 }
 
@@ -548,7 +657,7 @@ function validateWorld(w: Record<string, unknown>): void {
     if (p?.id !== id || !bodies![p.bodyId] || !isFiniteVec3(p.pos) || !isFiniteVec3(p.vel)
       || !isFiniteVec3(p.heading) || typeof p.grounded !== 'boolean') fail(`player ${id}`)
   }
-  for (const key of ['structures', 'jobs', 'progress', 'knowledge']) {
+  for (const key of ['structures', 'jobs', 'programmes', 'progress', 'knowledge']) {
     if (!isObj(w[key])) fail(key)
   }
   for (const [id, s] of Object.entries(w.structures as Record<string, Structure>)) {

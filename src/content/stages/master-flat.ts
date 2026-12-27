@@ -1,7 +1,7 @@
 import type { Stage } from '../../sim/pipeline/stage'
 import { gaussianSmooth, robustStats, stackMean, stackMedian } from '../../sim/pipeline/imageops'
 import type { Image } from '../../sim/pipeline/image'
-import { KIND, imageOf, isFrame } from '../products'
+import { KIND, imageOf, isFrame, telescopeOf } from '../products'
 
 /**
  * Master flat: frames of uniform light record how much each pixel responds
@@ -16,8 +16,8 @@ export const stage: Stage = {
     'Combine flat-field frames (uniform illumination), bias-subtracted and normalised, into a map of each pixel\'s '
     + 'sensitivity, including the vignetting of the optics.',
   inputs: [
-    { name: 'frames', label: 'Flat frames', kind: KIND.IMAGE, min: 3, max: 50, accepts: isFrame('flat') },
-    { name: 'bias', label: 'Master bias', kind: KIND.IMAGE, accepts: isFrame('master-bias') },
+    { name: 'frames', label: 'Flat frames', kind: KIND.IMAGE, min: 3, max: 50, accepts: isFrame('flat'), group: telescopeOf },
+    { name: 'bias', label: 'Master bias', kind: KIND.IMAGE, accepts: isFrame('master-bias'), group: telescopeOf },
   ],
   params: {
     method: { type: 'select', label: 'Combine', default: 'median', options: ['median', 'mean'] },

@@ -1,4 +1,7 @@
-import { describe, shortId } from './describe'
+import { KIND, type CalibratedCatalog } from '../content/products'
+import type { ReactNode } from 'react'
+import type { DataProduct, Diagnostic } from '../sim/products'
+import { describe, isAutomatic, shortId, telescopeName } from './describe'
 import ImageView from './ImageView'
 import Plot from './Plot'
 import { MIN_PAIRS } from '../content/stages/plate-solve'
@@ -9,12 +12,18 @@ import { candidates, useWorkbench, type WorkbenchState } from './workbenchState'
 /** Your data products, newest first, and where the selected one came from. */
 export function ProductsPanel({ wb }: { wb: WorkbenchState }) {
   const { products, viewing, setViewing, viewed } = wb
+  const nights = programmeFrames(products)
   return (
     <section className="products">
       <h3>Data products</h3>
       {products.length === 0 && <p className="note">Nothing yet. Take some frames with your camera (<kbd>O</kbd>).</p>}
       <ul>
-        {products.slice().reverse().map(p => (
+        {nights.map(n => (
+          <li key={n.key} className={n.newest.id === viewing ? 'on' : ''} onClick={() => setViewing(n.newest.id)}>
+            <span>{n.label}</span><span className="meta">{n.count} frame{n.count === 1 ? '' : 's'}</span>
+          </li>
+        ))}
+        {products.filter(p => !isAutomatic(p)).reverse().map(p => (
           <li key={p.id} className={p.id === viewing ? 'on' : ''} onClick={() => setViewing(p.id)}>
             <span>{describe(p)}</span>
             <span className="meta">
@@ -28,21 +37,48 @@ export function ProductsPanel({ wb }: { wb: WorkbenchState }) {
         <div className="provenance">
           <h4>Provenance</h4>
           <p>{viewed.stage.name} v{viewed.stage.version}</p>
-          <p className="meta">from {viewed.inputs.length ? viewed.inputs.map(shortId).join(', ') : 'the telescope'}</p>
+          <p className="meta">from {viewed.inputs.length ? `${viewed.inputs.slice(0, 12).map(shortId).join(', ')}${viewed.inputs.length > 12 ? ` and ${viewed.inputs.length - 12} more` : ''}` : 'the telescope'}</p>
         </div>
       )}
     </section>
   )
 }
 
-/** The selected product, as an image (catalogs drawn over theirs). */
+/** The catalogs of programmes' frames, one line for each star or field a telescope follows. */
+function programmeFrames(products: DataProduct[]) {
+  const out = new Map<string, { key: string, label: string, count: number, newest: DataProduct }>()
+  for (const p of products) {
+    if (!isAutomatic(p)) continue
+    const h = (p.data as CalibratedCatalog).header
+    const key = `${h.structureId}/${h.target}`
+    const old = out.get(key)
+    out.set(key, { key, label: `${h.target} (${telescopeName(h.structureId)})`, count: (old?.count ?? 0) + 1, newest: p })
+  }
+  return [...out.values()].reverse()
+}
+
+/** What an image cannot show (light curves, a relation): the stage's own plots. */
+function Findings({ product }: { product: DataProduct }) {
+  const d = product.qa?.diagnostics ?? []
+  return (
+    <div className="findings">
+      <h3>{describe(product)}</h3>
+      <Numbers diagnostics={d} />
+      <div className="plots">{d.map(c => c.type === 'curve' && <Plot key={c.label} curve={c} />)}</div>
+    </div>
+  )
+}
+
+const PLOTTED: string[] = [KIND.LIGHT_CURVES, KIND.VARIABLE_CATALOG, KIND.PERIOD_LUMINOSITY, KIND.GALAXY_DISTANCE]
+
+/** The selected product: an image (catalogs drawn over theirs), or its plots. */
 export function ViewerPanel({ wb }: { wb: WorkbenchState }) {
   const { viewed, plate } = wb
   // Plate solving: the viewer becomes the chart.
   if (plate) return <section className="viewer plate"><PlateChart plate={plate} /></section>
   return (
     <section className="viewer">
-      {viewed ? <ImageView product={viewed} /> : <p className="note">Select a product to see it.</p>}
+      {viewed ? (PLOTTED.includes(viewed.kind) || isAutomatic(viewed) ? <Findings product={viewed} /> : <ImageView product={viewed} />) : <p className="note">Select a product to see it.</p>}
     </section>
   )
 }
@@ -89,10 +125,29 @@ function PlatePanel({ plate }: { plate: NonNullable<WorkbenchState['plate']> }) 
   )
 }
 
+/** A stage's numbers, in a table. */
+function Numbers({ diagnostics }: { diagnostics: Diagnostic[] }) {
+  return (
+    <table className="kv"><tbody>
+      {diagnostics.map(d => d.type === 'value' && (
+        <tr key={d.label} title={d.help}>
+          <td>{d.label}</td>
+          <td className={d.pass === undefined ? '' : d.pass ? 'good' : 'bad'}>{d.value}{d.unit ? ` ${d.unit}` : ''}</td>
+        </tr>
+      ))}
+    </tbody></table>
+  )
+}
+
+/** A long list, folded away behind its summary. */
+function Folded({ when, summary, children }: { when: boolean, summary: string, children: ReactNode }) {
+  return when ? <details><summary>{summary}</summary>{children}</details> : <>{children}</>
+}
+
 /** Choose a stage, its inputs and parameters, run it, and read its diagnostics. */
 export function StagePanel({ wb }: { wb: WorkbenchState }) {
   const { products, stageList, stageId, stage, chooseStage, selection, setSelection, params, setParams,
-    running, result, run, problems, isLocked, plate } = wb
+    running, result, run, problems, isLocked, plate, groups, group, chooseGroup } = wb
   return (
     <section className="runner">
       <h3>Run a stage</h3>
@@ -102,15 +157,22 @@ export function StagePanel({ wb }: { wb: WorkbenchState }) {
         ))}
       </select>
       <p className="note">{stage.description}</p>
+      {groups.length > 1 && (
+        <label className="param"><span>Telescope</span>
+          <select value={group} onChange={e => chooseGroup(e.target.value)}>
+            {groups.map(g => <option key={g} value={g}>{telescopeName(g)}</option>)}
+          </select>
+        </label>
+      )}
       {stage.inputs.map(spec => {
-        const list = candidates(stage, spec.name, products)
+        const list = candidates(stage, spec.name, products).filter(p => !spec.group || spec.group(p) === group)
         const chosen = new Set(selection[spec.name] ?? [])
         const many = (spec.max ?? 1) > 1
         return (
           <fieldset key={spec.name}>
             <legend>{spec.label}{many ? ` (${spec.min ?? 1}–${spec.max})` : ''}</legend>
             {list.length === 0 && <p className="note bad">None available yet.</p>}
-            {list.map(p => (
+            <Folded when={list.length > 12} summary={`${chosen.size} of ${list.length} chosen`}>{list.map(p => (
               <label key={p.id} className="choice">
                 <input type={many ? 'checkbox' : 'radio'} name={spec.name} checked={chosen.has(p.id)}
                   onChange={e => setSelection(sel => ({
@@ -121,7 +183,7 @@ export function StagePanel({ wb }: { wb: WorkbenchState }) {
                   }))} />
                 {describe(p)} <span className="meta">{shortId(p.id)}</span>
               </label>
-            ))}
+            ))}</Folded>
           </fieldset>
         )
       })}
@@ -156,14 +218,7 @@ export function StagePanel({ wb }: { wb: WorkbenchState }) {
       {result && result.stage === stage.id && (
         <div className="diagnostics">
           <h4 className={result.qa.passed ? 'good' : 'bad'}>{result.qa.passed ? 'Checks passed' : 'Checks not passed'}</h4>
-          <table className="kv"><tbody>
-            {result.qa.diagnostics.filter(d => d.type === 'value').map(d => d.type === 'value' && (
-              <tr key={d.label} title={d.help}>
-                <td>{d.label}</td>
-                <td className={d.pass === undefined ? '' : d.pass ? 'good' : 'bad'}>{d.value}{d.unit ? ` ${d.unit}` : ''}</td>
-              </tr>
-            ))}
-          </tbody></table>
+          <Numbers diagnostics={result.qa.diagnostics} />
           {result.qa.diagnostics.map(d => d.type === 'curve' && <Plot key={d.label} curve={d} />)}
         </div>
       )}

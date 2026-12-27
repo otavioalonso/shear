@@ -102,7 +102,7 @@ describe('First Light, end to end', () => {
         const d = Math.hypot(cat.x[k] - s.x, cat.y[k] - s.y)
         if (d < bd) { bd = d; best = k }
       }
-      if (best >= 0 && Number.isFinite(cat.mag[best])) errs.push(cat.mag[best] - s.vmag)
+      if (best >= 0 && cat.mag[best] < 90) errs.push(cat.mag[best] - s.vmag)
     }
     expect(errs.length).toBeGreaterThan(50)
     errs.sort((a, b) => a - b)

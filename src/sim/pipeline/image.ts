@@ -12,7 +12,7 @@ export interface Image {
   header: ImageHeader
 }
 
-export const MASK = { SATURATED: 1, COSMIC: 2, HOT: 4, EDGE: 8 } as const
+export const MASK = { SATURATED: 1, COSMIC: 2, HOT: 4, EDGE: 8, BLENDED: 16 } as const
 
 export interface ImageHeader {
   frame: 'science' | 'bias' | 'dark' | 'flat' | 'master-bias' | 'master-dark' | 'master-flat'
@@ -20,6 +20,8 @@ export interface ImageHeader {
   instrumentId: string
   structureId: string
   jobId: string
+  /** What the observer called the field, if anything. */
+  target?: string
   startJD: number
   filter: string
   /** Where the mount says it pointed (deg); not exactly where it did. */

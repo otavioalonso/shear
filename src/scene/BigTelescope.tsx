@@ -6,6 +6,7 @@ import type { Pointing } from '../sim/mount'
 import { MOUNT, type Building } from '../sim/observatory'
 import { Bars } from './Bars'
 import { MAT } from './buildingMaterials'
+import { polarFrame, usePolarAngles } from './equatorial'
 import { barMatrix } from './shapes'
 
 /**
@@ -30,32 +31,14 @@ const HALF = 2.55              // half width of the tube's centre section, m
 export default function BigTelescope({ mount, pointing, dusty }: {
   mount: NonNullable<Building['mount']>, pointing: RefObject<Pointing | null>, dusty: boolean,
 }) {
-  // The polar frame: z to the pole, y as near up as can be, x = y × z.
-  const frame = useMemo(() => {
-    const z = new THREE.Vector3(...mount.pole)
-    const y = new THREE.Vector3(0, 1, 0).addScaledVector(z, -z.y)
-    if (y.lengthSq() < 1e-6) y.set(0, 0, 1)
-    y.normalize()
-    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(y.clone().cross(z), y, z))
-  }, [mount])
-
+  const frame = useMemo(() => polarFrame(mount.pole), [mount])
   const yoke = useRef<THREE.Group>(null)
   const tube = useRef<THREE.Group>(null)
-  const angles = useRef<{ hour: number, dec: number } | null>(null)
-  useFrame((_, delta) => {
-    if (!pointing.current || !yoke.current || !tube.current) return
-    const d = new THREE.Vector3(...pointing.current.dir).applyQuaternion(frame.clone().invert())
-    // The yoke's turn that puts the tube's plane through d, and the tube's angle from the pole. Past six
-    // hours from the meridian, the tube reaches it the other way, beyond the pole, and the yoke stays upright.
-    let hour = Math.atan2(-d.x, d.y), dec = Math.acos(Math.max(-1, Math.min(1, d.z)))
-    if (Math.abs(hour) > Math.PI / 2) { hour -= Math.sign(hour) * Math.PI; dec = -dec }
-    const a = (angles.current ??= { hour, dec })
-    // Follow exactly, but ease through that change of sides rather than jump (about a second).
-    const k = Math.min(1, delta * 3)
-    a.hour += Math.abs(hour - a.hour) < 0.02 ? hour - a.hour : (hour - a.hour) * k
-    a.dec += Math.abs(dec - a.dec) < 0.02 ? dec - a.dec : (dec - a.dec) * k
-    yoke.current.rotation.z = a.hour
-    tube.current.rotation.x = -a.dec
+  const angles = usePolarAngles(frame, pointing)
+  useFrame(() => {
+    if (!yoke.current || !tube.current) return
+    yoke.current.rotation.z = angles.current.hour
+    tube.current.rotation.x = -angles.current.dec
   })
 
   const horseshoe = useMemo(() => {

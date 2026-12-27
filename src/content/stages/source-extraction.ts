@@ -1,18 +1,19 @@
 import type { Stage } from '../../sim/pipeline/stage'
 import { MASK } from '../../sim/pipeline/image'
 import {
-  apertureSum, backgroundMap, centroid, findComponents, gaussianSmooth, robustStats,
+  apertureSum, backgroundMap, centroid, deblend, findComponents, gaussianSmooth, robustStats,
 } from '../../sim/pipeline/imageops'
 import { addPsf, buildPsf } from '../../sim/optics/psf'
 import { gaussian } from '../../sim/random'
 import { KIND, imageOf, isCalibratedImage, type SourceCatalog } from '../products'
 
-interface Detection { x: number, y: number, peak: number, area: number }
+interface Detection { x: number, y: number, peak: number, area: number, blended: boolean }
 
 /**
  * Find sources: subtract a smooth background, smooth with a kernel about the
  * size of a star (a matched filter), and keep groups of pixels above a
- * threshold in units of the background noise.
+ * threshold in units of the background noise. Groups with several peaks are
+ * split into their stars.
  */
 function detect(
   img: Float32Array, w: number, h: number, mesh: number, threshold: number, minArea: number, smooth: boolean,
@@ -25,16 +26,19 @@ function detect(
   // Noise of the filtered image, measured the same way.
   const fNoise = smooth ? robustStats(filtered).sigma : stats.sigma
   const comps = findComponents(filtered, w, h, threshold * fNoise, minArea, mask)
-  const sources = comps.map(c => {
-    const { x, y, peak } = centroid(sub, w, c)
-    return { x, y, peak, area: c.length }
+  // Noise of a filtered pixel of value v: background and photon noise, averaged down by the filter.
+  const averaged = fNoise / stats.sigma
+  const sigmaAt = (v: number) => averaged * Math.sqrt(Math.max(0, v) + stats.sigma ** 2)
+  const sources = comps.flatMap(c => {
+    const parts = deblend(filtered, w, h, c, sigmaAt, mask).filter(p => p.length >= minArea)
+    return parts.map(p => ({ ...centroid(sub, w, p), area: p.length, blended: parts.length > 1 }))
   })
   return { sources, sub, noise: stats.sigma, background: robustStats(bg).median }
 }
 
 export const stage: Stage = {
   id: 'source-extraction',
-  version: '1',
+  version: '2',
   name: 'Source extraction',
   description:
     'Find the stars in a calibrated frame and measure their positions and fluxes. Fake stars are planted to '
@@ -76,7 +80,7 @@ export const stage: Stage = {
       cat.fluxErr.push(+Math.sqrt(Math.max(0, ap.sum) + ap.n * found.noise ** 2).toFixed(2))
       cat.peak.push(+s.peak.toFixed(2))
       cat.area.push(s.area)
-      cat.flags.push(ap.flagged | (edge ? MASK.EDGE : 0))
+      cat.flags.push(ap.flagged | (edge ? MASK.EDGE : 0) | (s.blended ? MASK.BLENDED : 0))
     }
 
     // False detections: the same search on the negated image finds only noise.

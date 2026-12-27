@@ -71,6 +71,10 @@ export const PARTS: Record<Part, THREE.Material> = {
   foundation: MAT.concrete, floor: MAT.floor, wall: MAT.lining, glass: MAT.glass, step: MAT.stair, desk: MAT.desk, rack: MAT.rack,
   pier: MAT.pier, pedestal: MAT.mount, catwalk: MAT.grating, rail: MAT.rail,
 }
+/** In the small dome everything stands under the dome, and takes its light from there. */
+export const SMALL_PARTS: Partial<Record<Part, THREE.Material>> = {
+  floor: MAT.observingFloor, desk: MAT.domeInside, pier: MAT.domeInside,
+}
 export const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1)
 
 /**
@@ -91,7 +95,7 @@ const FILL: [THREE.MeshStandardMaterial, number][] = [
 const DOME_FILL = 6
 const DOME = [MAT.domeInside, MAT.observingFloor, MAT.mount, MAT.tube, MAT.cage]
 
-/** Set the bounce light of the control room and of the dome (call once a frame). */
+/** Set the bounce light of the control room and of the dome (call once a frame, for the building nearest the player). */
 export function setInteriorLight(control: boolean, dome: boolean): void {
   const k = luxToIntensity() / Math.PI
   for (const [m, lux] of FILL) m.emissive.copy(m.color).multiplyScalar(control ? lux * k : 0)

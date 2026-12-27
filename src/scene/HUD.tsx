@@ -27,7 +27,7 @@ const COMPASS_WIDTH = 420
 const KEYS: [string, string][] = [
   ['W A S D', 'walk; steer in flight'], ['Space', 'jetpack up'], ['Shift', 'jetpack down'], ['Mouse', 'look'], ['E', 'use'], ['F', 'claim'], ['C', 'clean the mirror'],
   ['O', 'observe'], ['B', 'field laptop'], ['Z', 'wait'], ['M', 'map'], ['L', 'headlamp'],
-  ['[ ]', 'time warp'], ['J', 'all objectives'], ['H', 'this list'],
+  ['[ ]', 'time warp'], ['J', 'all steps'], ['K', 'next campaign'], ['H', 'this list'],
 ]
 
 /**

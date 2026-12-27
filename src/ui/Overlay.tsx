@@ -4,7 +4,7 @@ import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
 import { claimNearby, cleanNearby, interact, interactPrompt } from './actions'
-import { processFinishedJobs, readoutStatus } from './jobs'
+import { processFinishedJobs, readoutStatus, reduceProgrammes } from './jobs'
 import ConsoleSeat from './ConsoleSeat'
 import Menus from './Menus'
 import Objectives from './Objectives'
@@ -49,7 +49,7 @@ export default function Overlay() {
   }, [])
 
   useEffect(() => {
-    const id = window.setInterval(processFinishedJobs, 250)
+    const id = window.setInterval(() => { processFinishedJobs(); reduceProgrammes() }, 250)
     return () => window.clearInterval(id)
   }, [])
 

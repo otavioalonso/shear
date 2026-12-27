@@ -29,3 +29,7 @@ export const instruments: ReadonlyMap<string, Instrument> = collect<Instrument>(
 
 export const campaigns: ReadonlyMap<string, Campaign> = collect<Campaign>(
   import.meta.glob(['./campaigns/*.ts', '!./campaigns/*.test.ts'], { eager: true }), 'campaign')
+
+/** The campaigns open to someone who knows this and not yet finished; several can run side by side. */
+export const activeCampaigns = (known: ReadonlySet<string>): Campaign[] =>
+  [...campaigns.values()].filter(c => c.requires.every(r => known.has(r)) && !c.grants.every(g => known.has(g)))

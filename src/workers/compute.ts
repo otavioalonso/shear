@@ -1,4 +1,5 @@
 import { instruments, stages } from '../content/registry'
+import { reduceObservation } from '../content/reduce'
 import { getBody } from '../sim/body'
 import { observationProduct } from '../sim/pipeline/observe'
 import { runStage } from '../sim/pipeline/stage'
@@ -58,6 +59,13 @@ export function createComputer(): Computer {
         if (!instrument) throw new Error(`unknown instrument ${req.instrumentId}`)
         const product = observationProduct(req.universe, getBody(req.body), req.job, instrument, skyFor(req.universe.seed))
         return { products: [product] }
+      }
+      if (req.type === 'reduce') {
+        const instrument = instruments.get(req.instrumentId)
+        if (!instrument) throw new Error(`unknown instrument ${req.instrumentId}`)
+        const ctx = { sky: skyFor(req.universe.seed), instrument: (id: string) => instruments.get(id), seedRandom }
+        const product = reduceObservation(req.universe, getBody(req.body), req.job, instrument, { bias: req.bias, flat: req.flat }, ctx, req.meta)
+        return { products: product ? [product] : [] }
       }
       const stage = stages.get(req.stageId)
       if (!stage) throw new Error(`unknown stage ${req.stageId}`)

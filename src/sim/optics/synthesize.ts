@@ -11,8 +11,10 @@ import { gaussian, poisson, seedRandom } from '../random'
 import { apparentDirection } from '../sky/apparent'
 import { photonRate } from '../sky/photometry'
 import type { SkyModel } from '../sky/model'
-import { standardToPixel, tangentPlane, toStandard } from '../sky/projection'
+import { fromStandard, pixelToStandard, standardToPixel, tangentPlane, toStandard } from '../sky/projection'
 import { DEEP_DEPTH } from '../sky/synthetic'
+import { lightFainterThan, offsetFrom, profile } from '../sky/resolved'
+import { magnitudeAt } from '../sky/variables'
 import type { Job, Universe } from '../world'
 import { addGalaxy, blurVariance } from './galaxy'
 import { collectingArea, pixelScale, pixelScaleArcsec, type Instrument } from './instrument'
@@ -26,7 +28,8 @@ import { addPsf, buildPsf } from './psf'
  *
  * The chain, per pixel:
  *   photons: stars (proper motion and parallax applied for the observer's
- *     position on its orbit), galaxies and the zodiacal background, through the
+ *     position on its orbit; variable stars as bright as they are at
+ *     mid-exposure), galaxies and the zodiacal background, through the
  *     collecting area and throughput, spread by the PSF (optics/psf.ts);
  *   flat field: vignetting and pixel response non-uniformity;
  *   dark current (with hot pixels), cosmic-ray tracks;
@@ -155,6 +158,24 @@ export function synthesize(input: ObservationInput): ObservationResult {
     const tp = tangentPlane(truePointing.ra, truePointing.dec)
     const psf = buildPsf(inst)
     const dir = new Vector3()
+    const at: [number, number, number] = [observer.x, observer.y, observer.z]
+    // A nearby galaxy's stars too faint to draw one by one, as smooth light. It changes over
+    // arcminutes, so it is worked out on a grid of 16 pixels and drawn in between.
+    for (const g of sky.resolved(cone)) {
+      const share = lightFainterThan(g, magLimit)
+      const rate = photonRate(g.centralV, inst.filter) * share * pixArea * perStar
+      const step = 16, gx = Math.ceil(nx / step) + 1, gy = Math.ceil(ny / step) + 1
+      const grid = new Float64Array(gx * gy)
+      for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) {
+        const [xi, eta] = pixelToStandard(i * step, j * step, scale, truePointing.rotation, nx, ny)
+        const off = offsetFrom(g, fromStandard(tp, xi, eta, dir))
+        grid[j * gx + i] = off ? rate * profile(g, off[0], off[1]) : 0
+      }
+      for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+        const i = Math.floor(x / step), j = Math.floor(y / step), u = x / step - i, v = y / step - j, k = j * gx + i
+        electrons[y * nx + x] += (1 - v) * ((1 - u) * grid[k] + u * grid[k + 1]) + v * ((1 - u) * grid[k + gx] + u * grid[k + gx + 1])
+      }
+    }
     for (const s of stars) {
       apparentDirection(s.ra, s.dec, s.pmra, s.pmdec, s.parallax, midJD, observer, dir)
       const std = toStandard(tp, dir)
@@ -162,10 +183,11 @@ export function synthesize(input: ObservationInput): ObservationResult {
       const [x, y] = standardToPixel(std[0], std[1], scale, truePointing.rotation, nx, ny)
       const R = psf.radius
       if (x < -R || y < -R || x > nx - 1 + R || y > ny - 1 + R) continue
-      const e = photonRate(s.vmag, inst.filter) * perStar
+      const vmag = s.variable ? magnitudeAt(s.variable, midJD, at) : s.vmag
+      const e = photonRate(vmag, inst.filter) * perStar
       addPsf(psf, electrons, nx, ny, x, y, e)
       if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
-        truthStars.push({ id: s.id, x, y, vmag: s.vmag, electrons: e, source: s.source })
+        truthStars.push({ id: s.id, x, y, vmag, electrons: e, source: s.source })
       }
     }
     // Galaxies do not move.
@@ -273,6 +295,7 @@ export function synthesize(input: ObservationInput): ObservationResult {
         instrumentId: inst.id,
         structureId,
         jobId: job.id,
+        ...(req.target ? { target: req.target } : {}),
         startJD,
         filter: inst.filter.name,
         pointing: { ra: req.ra, dec: req.dec, rotation: req.rotation },

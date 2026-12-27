@@ -1,12 +1,12 @@
 import * as THREE from 'three'
-import { campaigns } from '../content/registry'
+import { activeCampaigns } from '../content/registry'
 import { KIND, imageOf, type FocusCurve } from '../content/products'
 import { robustStats } from '../sim/pipeline/imageops'
 import { stepsDone } from '../sim/progress/campaign'
 import type { DataProduct } from '../sim/products'
 import { pointingOf, type Structure } from '../sim/world'
 import { SIM_DT } from '../sim/player'
-import { describe } from '../ui/describe'
+import { describe, telescopeName } from '../ui/describe'
 import { game, ui } from './game'
 
 /**
@@ -50,7 +50,7 @@ export class Screen {
     if (!powered) return
     if (this.kind === 'image') drawImage(g, w, h)
     else if (this.kind === 'telescope') drawTelescope(g, w, h, structure)
-    else if (this.kind === 'focus') drawFocus(g, w, h)
+    else if (this.kind === 'focus') drawFocus(g, w, h, structure)
     else if (this.kind === 'objectives') drawObjectives(g, w, h)
     else drawProducts(g, w, h)
     // Scan lines, faintly: an old monitor.
@@ -69,12 +69,16 @@ function contentKey(kind: ScreenKind, s: Structure): string {
     const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
     const left = job && world ? Math.ceil((job.endTick - world.tick) * SIM_DT) : 0
     const at = world && pointingOf(world, s)
-    return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}|${at?.dir[1].toFixed(2)}|${at?.slit.toFixed(2)}`
+    return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}|${at?.dir[1].toFixed(2)}|${at?.slit.toFixed(2)}|${programmeOf(s)?.targets.reduce((n, g) => n + g.done, 0)}`
   }
-  if (kind === 'objectives') return `${n}|${JSON.stringify(world?.progress[game.localId] ?? {})}`
+  if (kind === 'objectives') return `${n}|${ui.campaign}|${JSON.stringify(world?.progress[game.localId] ?? {})}`
   if (kind === 'image') return `${n}|${ui.viewing}`
   return `${n}`
 }
+
+/** The programme this telescope is running, if any. */
+const programmeOf = (s: Structure) =>
+  Object.values(game.runner?.world.programmes ?? {}).find(p => p.structureId === s.id)
 
 function title(g: CanvasRenderingContext2D, text: string, w: number) {
   g.fillStyle = INK
@@ -145,7 +149,8 @@ function drawImage(g: CanvasRenderingContext2D, w: number, h: number) {
 }
 
 function drawTelescope(g: CanvasRenderingContext2D, w: number, _h: number, s: Structure) {
-  title(g, 'TELESCOPE', w)
+  title(g, `TELESCOPE ${telescopeName(s.id)}`, w)
+  const programme = programmeOf(s)
   const world = game.runner?.world
   const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
   const c = s.condition
@@ -158,13 +163,14 @@ function drawTelescope(g: CanvasRenderingContext2D, w: number, _h: number, s: St
     ['Status', !job || !world ? 'idle'
       : world.tick < job.startTick ? `turning, ${Math.ceil((job.startTick - world.tick) * SIM_DT)} s to target`
         : `exposing ${job.request.frame}, ${Math.ceil((job.endTick - world.tick) * SIM_DT)} s`],
+    ...(programme ? [['Programme', `${programme.targets.reduce((n, g) => n + g.done, 0)} of ${programme.targets.length * programme.visits} frames`]] as [string, string][] : []),
     ...(at ? [['Pointing', `alt ${deg(Math.asin(at.dir[1]))}°`], ['Dome', `slit at ${((deg(at.slit) % 360) + 360) % 360}°`]] as [string, string][] : []),
   ], 84)
 }
 
-function drawFocus(g: CanvasRenderingContext2D, w: number, h: number) {
+function drawFocus(g: CanvasRenderingContext2D, w: number, h: number, s: Structure) {
   title(g, 'FOCUS', w)
-  const curve = game.products.list(KIND.FOCUS_CURVE).at(-1)?.data as FocusCurve | undefined
+  const curve = game.products.list(KIND.FOCUS_CURVE).map(p => p.data as FocusCurve).filter(c => c.structureId === s.id).at(-1)
   if (!curve) {
     lines(g, [['No focus curve yet.'], ['Frames at several settings,'], ['then Focus curve.']], 90)
     return
@@ -190,7 +196,8 @@ function drawFocus(g: CanvasRenderingContext2D, w: number, h: number) {
 function drawObjectives(g: CanvasRenderingContext2D, w: number, _h: number) {
   const world = game.runner?.world
   const known = new Set(world?.knowledge[game.localId] ?? [])
-  const campaign = [...campaigns.values()].find(c => c.requires.every(r => known.has(r)) && !c.grants.every(k => known.has(k)))
+  const active = activeCampaigns(known)
+  const campaign = active[ui.campaign % (active.length || 1)]
   title(g, campaign ? campaign.title.toUpperCase() : 'NOTHING PENDING', w)
   if (!campaign || !world) return
   const done = new Set(stepsDone(campaign, { world, playerId: game.localId, products: game.products }))

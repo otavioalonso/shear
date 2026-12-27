@@ -1,10 +1,13 @@
+import { DEG } from '../astro/constants'
 import { radecToVector } from '../astro/frames'
 import type { StarCatalog } from './catalog'
 import { vCompleteness } from './gaia'
 import { galaxiesInCone, type SkyGalaxy } from './galaxies'
 import { maxPixelRadius, pixToVec, queryCone, vecToPix } from './healpix'
-import { SYNTHETIC_BRIGHT, deepStarsInCone, syntheticStarsInCone } from './synthetic'
+import { resolvedNear, resolvedStars, type ResolvedGalaxy } from './resolved'
+import { DEEP_DEPTH, SYNTHETIC_BRIGHT, deepStarsInCone, syntheticStarsInCone } from './synthetic'
 import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './tiles'
+import { asSkyStar, type VariableStar } from './variables'
 
 /**
  * The sky: what stars exist (`stars`) and what the player can look up
@@ -14,7 +17,9 @@ import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './t
  * The bright catalog (HYG, V < 8, and a few nearby faint stars) everywhere;
  * real Gaia DR3 stars to G = 15 where star tiles are loaded (sky/tiles.ts);
  * simulated stars (sky/synthetic.ts) everywhere else, and deeper than the
- * tiles reach; simulated galaxies (sky/galaxies.ts).
+ * tiles reach; simulated galaxies (sky/galaxies.ts). Cepheids are real, with
+ * their real light curves (sky/variables.ts), and so is the nearby galaxy
+ * they reach out to, though its other stars are simulated (sky/resolved.ts).
  *
  * The reference catalog is the observatory's guide-star catalog: every star
  * to V = 20, as an all-sky survey like Gaia would have left it. Left out:
@@ -32,8 +37,10 @@ export interface SkyStar {
   pmra: number      // mas/yr, includes cos dec
   pmdec: number     // mas/yr
   parallax: number  // mas, 0 if unknown
-  /** catalog: the bright catalog; gaia: a Gaia DR3 tile; simulated: the generator. */
-  source: 'catalog' | 'gaia' | 'simulated'
+  /** catalog: the bright catalog; gaia: a Gaia DR3 tile; variable: the variable-star list; simulated: the generator. */
+  source: 'catalog' | 'gaia' | 'variable' | 'simulated'
+  /** For a star whose light changes: how (vmag is then its mean). */
+  variable?: VariableStar
 }
 
 export interface ConeQuery {
@@ -51,6 +58,10 @@ export interface SkyModel {
   galaxies(q: ConeQuery): SkyGalaxy[]
   /** The known stars within 10 pc: whose distances you can hope to measure. */
   nearby(): SkyStar[]
+  /** The known variable stars, brightest first. */
+  variables(): readonly VariableStar[]
+  /** Galaxies near enough to come apart into stars that reach into this cone; their stars are in `stars`. */
+  resolved(q: ConeQuery): ResolvedGalaxy[]
   /**
    * Star tiles that cover part of this cone but are not loaded yet (empty
    * without tiles). While any are pending, `stars(q)` fills them with
@@ -73,11 +84,20 @@ export interface SkyModel {
 export const CROSS_MATCH_RADIUS = 3 / 206264.806 // rad
 
 /**
+ * Is `s` the listed star itself? Whatever real list has it there, yes; of
+ * the simulated stars only one as bright (within a magnitude), so that a
+ * Cepheid in another galaxy does not clear its neighbours away.
+ */
+const takes = (variable: SkyStar, s: SkyStar) => s.source !== 'simulated' || Math.abs(s.vmag - variable.vmag) < 1
+
+/**
  * The sky. `catalog`: the bright catalog; `seed`: the universe seed for the
  * simulated stars; `tiles`: real stars (optional; without it the faint sky
  * is all simulated, as before).
  */
 export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarTileSource): SkyModel {
+  const variables = [...(catalog.variables ?? [])].sort((a, b) => a.vmag - b.vmag)
+  const variableStars = variables.map(v => ({ unit: radecToVector(v.ra * DEG, v.dec * DEG), star: asSkyStar(v) }))
   const catalogStar = (i: number): SkyStar => ({
     id: catalog.meta.ids?.[i] ?? (catalog.hip[i] > 0 ? `HIP ${catalog.hip[i]}` : `cat:${i}`),
     ra: catalog.ra[i], dec: catalog.dec[i], vmag: catalog.vmag[i], bv: catalog.bv[i],
@@ -144,6 +164,8 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
       for (let i = 0; i < catalog.count; i++) if (catalog.parallax[i] >= 100) out.push(catalogStar(i))
       return out
     },
+    variables: () => variables,
+    resolved: q => resolvedNear(radecToVector(q.ra, q.dec), q.radius),
     pending: q => tilesIn(q).pending,
     stars(q) {
       const out = fromCatalog(q)
@@ -177,8 +199,16 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
             pmra: s.pmra, pmdec: s.pmdec, parallax: s.parallax, source: 'simulated',
           })
         }
+        out.push(...resolvedStars(seed, c, q.radius, q.magLimit, DEEP_DEPTH))
       }
-      return out
+      // A variable star takes the place of whatever the lists above have at its position.
+      const mine = variableStars.filter(({ unit }) => unit.dot(c) >= cosR)
+      if (!mine.length) return out
+      return [
+        ...out.filter(s => !mine.some(v => Math.abs(s.dec - v.star.dec) < CROSS_MATCH_RADIUS
+          && radecToVector(s.ra, s.dec).distanceTo(v.unit) < CROSS_MATCH_RADIUS && takes(v.star, s))),
+        ...mine.map(v => v.star).filter(s => s.vmag < q.magLimit),
+      ]
     },
   }
   return model

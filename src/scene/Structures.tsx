@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { Structure } from '../sim/world'
+import { useFrame } from '@react-three/fiber'
+import { toBodyFixed } from '../sim/body'
+import { load } from '../sim/vec'
+import { bodyOf, type Structure } from '../sim/world'
+import { domeLit, setInteriorLight } from './buildingMaterials'
 import Building from './Building'
 import { game } from './game'
 
@@ -23,6 +27,19 @@ export default function Structures({ bodyId }: { bodyId: string }) {
     const id = window.setInterval(refresh, 300)
     return () => window.clearInterval(id)
   }, [bodyId])
+  // Rooms share materials, so their bounce light is that of the building you are in or nearest to.
+  useFrame(() => {
+    const world = game.runner?.world
+    if (!world) return
+    const here = toBodyFixed(bodyOf(world, bodyId), game.renderTime, game.renderPos)
+    let near: Structure | null = null, best = Infinity
+    for (const s of Object.values(world.structures)) {
+      if (s.bodyId !== bodyId || !s.building) continue
+      const d = here.distanceTo(load(s.site))
+      if (d < best) { best = d; near = s }
+    }
+    setInteriorLight(!!near?.building?.powered, !!near && domeLit(world, near.id))
+  })
   return (
     <>
       {list.map(s => s.building && <Building key={s.id} structure={s} />)}

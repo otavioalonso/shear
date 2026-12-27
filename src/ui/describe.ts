@@ -1,5 +1,9 @@
-import type { AstrometricCatalog, CalibratedCatalog, FocusCurve, ParallaxSolution, SourceCatalog } from '../content/products'
+import type {
+  AstrometricCatalog, CalibratedCatalog, FocusCurve, GalaxyDistance, LightCurves, ParallaxSolution, PeriodLuminosity, SourceCatalog, VariableCatalog,
+} from '../content/products'
 import { KIND, imageOf } from '../content/products'
+import { instruments } from '../content/registry'
+import { game } from '../scene/game'
 import type { DataProduct } from '../sim/products'
 
 /** A short human label for a data product. */
@@ -7,18 +11,19 @@ export function describe(p: DataProduct): string {
   if (p.kind === KIND.IMAGE) {
     const img = imageOf(p)
     const h = img.header
+    const scope = telescopeCount() > 1 ? ` (${telescopeName(h.structureId)})` : ''
     const what = img.unit === 'e-' ? 'calibrated science' : h.frame.replace('-', ' ')
-    return `${what}${h.exposure ? ` ${h.exposure} s` : ''}${h.focuser !== undefined && h.frame === 'science' ? ` @ ${h.focuser.toFixed(3)} mm` : ''}`
+    return `${what}${h.exposure ? ` ${h.exposure} s` : ''}${h.focuser !== undefined && h.frame === 'science' ? ` @ ${h.focuser.toFixed(3)} mm` : ''}${scope}`
   }
   if (p.kind === KIND.SOURCE_CATALOG) return `${(p.data as SourceCatalog).x.length} sources`
   if (p.kind === KIND.CALIBRATED_CATALOG) {
     const c = p.data as CalibratedCatalog
-    return `calibrated catalog, ${c.match.filter(Boolean).length} known stars`
+    return c.header?.target ? `${c.header.target}, ${dateOf(c.epochJD)}`
+      : `calibrated catalog, ${c.match.filter(Boolean).length} known stars`
   }
   if (p.kind === KIND.ASTROMETRIC_CATALOG) {
     const c = p.data as AstrometricCatalog
-    const date = new Date((c.epochJD - 2440587.5) * 86400e3).toISOString().slice(0, 10)
-    return `astrometry ${date}, ${c.known.filter(Boolean).join(', ') || `${c.x.length} stars`}`
+    return `astrometry ${dateOf(c.epochJD)}, ${c.known.filter(Boolean).join(', ') || `${c.x.length} stars`}`
   }
   if (p.kind === KIND.PARALLAX_SOLUTION) {
     const s = (p.data as ParallaxSolution).stars[0]
@@ -28,7 +33,36 @@ export function describe(p: DataProduct): string {
     const c = p.data as FocusCurve
     return Number.isFinite(c.best) ? `focus curve: best ${c.best.toFixed(3)} ± ${c.bestErr.toFixed(3)} mm` : 'focus curve: no minimum'
   }
+  if (p.kind === KIND.LIGHT_CURVES) {
+    const c = p.data as LightCurves
+    return `light curves: ${c.variables.length} variable star${c.variables.length === 1 ? '' : 's'} (${telescopeName(c.structureId)})`
+  }
+  if (p.kind === KIND.VARIABLE_CATALOG) {
+    const c = p.data as VariableCatalog
+    return `${c.stars.length} period${c.stars.length === 1 ? '' : 's'}: ${c.stars.slice(0, 3).map(s => s.name).join(', ')}${c.stars.length > 3 ? '…' : ''}`
+  }
+  if (p.kind === KIND.PERIOD_LUMINOSITY) {
+    const r = p.data as PeriodLuminosity
+    return `period–luminosity: M_V = ${r.slope.toFixed(2)} (log P − 1) ${r.zero < 0 ? '−' : '+'} ${Math.abs(r.zero).toFixed(2)}`
+  }
+  if (p.kind === KIND.GALAXY_DISTANCE) {
+    const d = p.data as GalaxyDistance
+    return `distance of ${d.field}: ${Math.round(d.parsecs / 1000)} ± ${Math.round(d.parsecs / 1000 * d.modulusErr * 0.2 * Math.LN10)} kpc`
+  }
   return p.kind
 }
+
+const dateOf = (jd: number) => new Date((jd - 2440587.5) * 86400e3).toISOString().slice(0, 10)
+
+/** Your telescopes by the size of their mirrors: '4 m', '0.9 m'. */
+export function telescopeName(structureId: string): string {
+  const inst = instruments.get(game.runner?.world.structures[structureId]?.instrumentId ?? '')
+  return inst ? `${+inst.aperture.toFixed(1)} m` : 'telescope'
+}
+const telescopeCount = () => Object.values(game.runner?.world.structures ?? {}).filter(s => s.owner === game.localId).length
+
+/** A catalog the reduction made by itself from a programme's frame: its images were not kept. */
+export const isAutomatic = (p: DataProduct) =>
+  p.kind === KIND.CALIBRATED_CATALOG && !!(p.data as CalibratedCatalog).header?.target && !game.products.get((p.data as CalibratedCatalog).sources)
 
 export const shortId = (id: string) => id.slice(0, 6)

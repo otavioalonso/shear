@@ -7,7 +7,9 @@ import { DEG } from '../sim/astro/constants'
 import { submit } from '../sim/runner'
 import { FOCUSER_RANGE, altitudeAt, bodyOf, worldTime, type ObservationRequest } from '../sim/world'
 import { game, toast } from '../scene/game'
-import { nearestTelescope } from './actions'
+import { telescopesHere } from './actions'
+import { telescopeName } from './describe'
+import ProgrammePanel from './ProgrammePanel'
 import { fillTime, pixelScaleArcsec } from '../sim/optics/instrument'
 import { MIN_EXPOSURE, nearbyStars } from './targets'
 
@@ -18,8 +20,34 @@ const DEFAULT_EXPOSURE: Record<ObservationRequest['frame'], number> = { science:
  * looking when you opened the dialog.
  */
 export default function ObserveDialog({ onClose }: { onClose: () => void }) {
+  const [scopes] = useState(telescopesHere)
+  const [scope, setScope] = useState(scopes[0])
+  if (!scope) {
+    return (
+      <div className="panel dialog">
+        <h2>Observe</h2>
+        <p>Stand next to your telescope to use it. Follow the beacon to find one, and press <kbd>F</kbd> to claim it.</p>
+        <button onClick={onClose}>Close</button>
+      </div>
+    )
+  }
+  return (
+    <div className="panel dialog">
+      <h2>Observe</h2>
+      {scopes.length > 1 && (
+        <div className="row scopes">
+          {scopes.map(id => <button key={id} className={id === scope ? 'on' : ''} onClick={() => setScope(id)}>{telescopeName(id)}</button>)}
+        </div>
+      )}
+      <Controls key={scope} scope={scope} onClose={onClose} />
+    </div>
+  )
+}
+
+/** The controls of one telescope. */
+function Controls({ scope, onClose }: { scope: string, onClose: () => void }) {
   const runner = game.runner!
-  const scope = nearestTelescope()
+  const [programme, setProgramme] = useState(() => Object.values(runner.world.programmes).some(p => p.structureId === scope))
   const [frame, setFrame] = useState<ObservationRequest['frame']>('science')
   const [exposure, setExposure] = useState(DEFAULT_EXPOSURE.science)
   // Point where you look, or at a named star (for coming back to the same field).
@@ -54,16 +82,8 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
   const condition = scope ? runner.world.structures[scope]?.condition : undefined
   const [focuser, setFocuser] = useState(condition?.focuser ?? 0)
 
-  if (!scope) {
-    return (
-      <div className="panel dialog">
-        <h2>Observe</h2>
-        <p>Stand next to your telescope to use it. Follow the beacon to find one, and press <kbd>F</kbd> to claim it.</p>
-        <button onClick={onClose}>Close</button>
-      </div>
-    )
-  }
-
+  // Programmes come with First Light: before, there is nothing to reduce their frames with.
+  const known = (runner.world.knowledge[game.localId] ?? []).includes('calibrated-imaging')
   const go = () => {
     const id = `${game.localId}:${scope}:${runner.world.tick}`
     // Turn the focuser first: commands apply in order, so the exposure sees the new setting.
@@ -79,17 +99,19 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="panel dialog">
-      <h2>Observe{instrument ? `: ${instrument.name}` : ''}</h2>
+    <>
+      {instrument && <p className="note">{instrument.name}</p>}
       <div className="row">
         {(['science', 'bias', 'flat', 'dark'] as const).map(f => (
-          <button key={f} className={f === frame ? 'on' : ''} onClick={() => { setFrame(f); setExposure(DEFAULT_EXPOSURE[f]) }}>
+          <button key={f} className={f === frame && !programme ? 'on' : ''} onClick={() => { setProgramme(false); setFrame(f); setExposure(DEFAULT_EXPOSURE[f]) }}>
             {f}
           </button>
         ))}
+        {known && <button className={programme ? 'on' : ''} onClick={() => setProgramme(true)}>programme</button>}
       </div>
+      {programme ? <ProgrammePanel scope={scope} onClose={onClose} /> : <>
       <p className="note">
-        {frame === 'science' && (aim === 'look' ? `Photograph the sky where you are looking: ${instrument ? ((instrument.detector.nx * pixelScaleArcsec(instrument)) / 60).toFixed(0) : 7}′ across, a quarter of the Moon's width as seen from Earth.` : 'Photograph the field around this star.')}
+        {frame === 'science' && (aim === 'look' ? `Photograph the sky where you are looking: ${instrument ? ((instrument.detector.nx * pixelScaleArcsec(instrument)) / 60).toFixed(0) : 7}′ across, ${instrument && instrument.aperture < 2 ? 'two fifths of' : 'a quarter of'} the Moon's width as seen from Earth.` : 'Photograph the field around this star.')}
         {frame === 'bias' && 'Shutter closed, zero seconds: the detector\'s offset and read noise.'}
         {frame === 'flat' && 'The calibration lamp lights the detector evenly: how each pixel responds.'}
         {frame === 'dark' && 'Shutter closed: the dark current that builds up during an exposure.'}
@@ -125,7 +147,8 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
         <button className="primary" onClick={go}>Expose</button>
         <button onClick={onClose}>Cancel</button>
       </div>
-    </div>
+      </>}
+    </>
   )
 }
 

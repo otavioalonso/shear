@@ -1,8 +1,8 @@
 import { Vector3 } from 'three'
 import type { Body } from './body'
-import { buildObservatory } from './observatory'
+import { buildObservatory, buildSmallDome, floorOf, outerRadius, toFixed, toLocal } from './observatory'
 import { seedRandom } from './random'
-import { NOBODY, type Structure, type WorldState } from './world'
+import { NOBODY, bodyOf, type Structure, type WorldState } from './world'
 
 /**
  * The abandoned observatory the player finds instead of being handed a
@@ -71,7 +71,54 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
   // The observatory round it, the door facing the way the player comes.
   structure.building = buildObservatory(body, site, up.clone().multiplyScalar(body.radius))
   world.structures[structure.id] = structure
+  placeSmallDome(world)
   return structure
+}
+
+/** The small dome beside it, and its camera. */
+export const SMALL_DOME_ID = 'small-dome'
+export const SMALL_DOME_INSTRUMENT = 'cassegrain-09'
+/** What an observer must have shown they can do before its door opens to them: First Light. */
+export const SMALL_DOME_REQUIRES = ['calibrated-imaging']
+/** m between the middles of the two domes: a minute's walk, and clear of the big one's sky (it hides what is below 25°). */
+const SMALL_DOME_DISTANCE = 62
+
+/**
+ * The 0.9-metre telescope in its own small dome beside the abandoned
+ * observatory, like those that stand by the 4-metres at Kitt Peak and Cerro
+ * Tololo, on the most level ground at that distance, its door towards the
+ * big one's. It was shut up properly: its mirror is clean and its focuser
+ * where it should be. Returns null if there is no observatory (or it is there already).
+ */
+export function placeSmallDome(world: WorldState): Structure | null {
+  const big = world.structures[DERELICT_ID]
+  if (!big?.building || world.structures[SMALL_DOME_ID]) return null
+  const body = bodyOf(world, big.bodyId)
+  const rng = seedRandom(`${world.universe.seed}:small-dome`)
+  const floor = floorOf(big.building)
+  const point = (x: number, z: number) => {
+    const p = toFixed(big.building!, [x, 0, z])
+    return body.terrain.surfacePoint(p.x, p.y, p.z)
+  }
+  const height = (x: number, z: number) => toLocal(big.building!, point(x, z)).y
+  // To either side and behind, not in front of the big one's door. Level, and not much below it.
+  let best = { cost: Infinity, x: 0, z: 0 }
+  for (let deg = 60; deg <= 300; deg += 10) {
+    const x = SMALL_DOME_DISTANCE * Math.sin((deg * Math.PI) / 180), z = SMALL_DOME_DISTANCE * Math.cos((deg * Math.PI) / 180)
+    const around = [0, 1, 2, 3, 4, 5].map(k => height(x + 5 * Math.sin(k * Math.PI / 3), z + 5 * Math.cos(k * Math.PI / 3)))
+    const cost = Math.max(...around) - Math.min(...around) + 0.1 * Math.abs(floor - height(x, z))
+    if (cost < best.cost) best = { cost, x, z }
+  }
+  const site = point(best.x, best.z)
+  const bestFocus = 11.5 + rng()
+  const s: Structure = {
+    id: SMALL_DOME_ID, kind: 'telescope', owner: NOBODY, bodyId: big.bodyId,
+    site: [site.x, site.y, site.z], instrumentId: SMALL_DOME_INSTRUMENT, requires: [...SMALL_DOME_REQUIRES],
+    condition: { dust: 0, focuser: +bestFocus.toFixed(3), bestFocus },
+    building: buildSmallDome(body, site, toFixed(big.building, [0, 0, outerRadius(big.building) + 25])),
+  }
+  world.structures[s.id] = s
+  return s
 }
 
 // --- The beacon ----------------------------------------------------------------

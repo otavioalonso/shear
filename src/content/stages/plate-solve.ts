@@ -9,7 +9,7 @@ import { vectorToRadec } from '../../sim/astro/frames'
 import { apparentDirection } from '../../sim/sky/apparent'
 import type { SkyModel } from '../../sim/sky/model'
 import { fromStandard, tangentPlane, toStandard } from '../../sim/sky/projection'
-import { KIND, type CalibratedCatalog, type SourceCatalog } from '../products'
+import { KIND, NO_MAG, type CalibratedCatalog, type SourceCatalog } from '../products'
 
 /**
  * Plate solving by hand. You pair detections in your frame with stars you
@@ -38,7 +38,7 @@ export type PlateModel = 'linear' | 'quadratic'
 const TERMS: Record<PlateModel, number> = { linear: 3, quadratic: 6 }
 
 /** A known star on the chart: standard coordinates (rad) on the tangent plane at the reported pointing. */
-export interface PlateRef { id: string, vmag: number, xi: number, eta: number }
+export interface PlateRef { id: string, vmag: number, /** Its brightness does not change. */ steady: boolean, xi: number, eta: number }
 
 /** The known stars around a frame, where they were on its date, seen from where it was taken. */
 export function plateReferences(sky: SkyModel, header: ImageHeader, w: number, h: number): PlateRef[] {
@@ -53,7 +53,7 @@ export function plateReferences(sky: SkyModel, header: ImageHeader, w: number, h
   for (const s of sky.reference({ ra: ra * DEG, dec: dec * DEG, radius, magLimit: 99 })) {
     apparentDirection(s.ra, s.dec, s.pmra, s.pmdec, s.parallax, midJD, observer, dir)
     const st = toStandard(tp, dir)
-    if (st) out.push({ id: s.id, vmag: s.vmag, xi: st[0], eta: st[1] })
+    if (st) out.push({ id: s.id, vmag: s.vmag, steady: !s.variable, xi: st[0], eta: st[1] })
   }
   return out.sort((a, b) => a.vmag - b.vmag)
 }
@@ -175,7 +175,7 @@ export const MIN_PAIRS = 6
 
 export const stage: Stage = {
   id: 'plate-solve',
-  version: '2',
+  version: '3',
   name: 'Plate solve (by hand)',
   description:
     'Lay the chart of stars you know over your frame, pair stars with detections, and fit where each pixel '
@@ -241,9 +241,9 @@ export const stage: Stage = {
       }
     }
 
-    // Photometric zero point from every matched star with good signal.
+    // Photometric zero point from every matched star with good signal, but the known variables.
     const t = header.exposure
-    const zps = [...matched].filter(([i]) => cat.flux[i] > 20 * cat.fluxErr[i] && !(cat.flags[i] & MASK.SATURATED))
+    const zps = [...matched].filter(([i, r]) => refs[r].steady && cat.flux[i] > 20 * cat.fluxErr[i] && !(cat.flags[i] & MASK.SATURATED))
       .map(([i, r]) => refs[r].vmag + 2.5 * Math.log10(cat.flux[i] / t))
     const zp = zps.length ? median(zps) : NaN
     const zpScatter = zps.length > 2 ? 1.4826 * median(zps.map(z => Math.abs(z - zp))) : NaN
@@ -259,7 +259,7 @@ export const stage: Stage = {
         ...(fit && model === 'quadratic' ? { distortion: { norm: NORM, xi: fit.cxi.slice(3), eta: fit.ceta.slice(3) } } : {}),
       },
       zeroPoint: zp, zeroPointScatter: zpScatter,
-      astrometricRms: score.rms * header.pixelScale, epochJD: midJD,
+      astrometricRms: score.rms * header.pixelScale, epochJD: midJD, header, flags: [...cat.flags],
     }
     const v = new Vector3()
     for (let i = 0; i < cat.x.length; i++) {
@@ -270,8 +270,8 @@ export const stage: Stage = {
         out.dec.push(+(dec / DEG).toFixed(7))
       } else { out.ra.push(NaN); out.dec.push(NaN) }
       const f = cat.flux[i]
-      out.mag.push(f > 0 ? +(zp - 2.5 * Math.log10(f / t)).toFixed(4) : NaN)
-      out.magErr.push(f > 0 ? +((1.0857 * cat.fluxErr[i]) / f).toFixed(4) : NaN)
+      out.mag.push(f > 0 ? +(zp - 2.5 * Math.log10(f / t)).toFixed(4) : NO_MAG)
+      out.magErr.push(f > 0 ? +((1.0857 * cat.fluxErr[i]) / f).toFixed(4) : NO_MAG)
       const r = matched.get(i)
       out.match.push(r === undefined ? '' : refs[r].id)
     }

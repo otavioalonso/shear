@@ -7,7 +7,7 @@ import { ARCSEC, DEG } from '../../sim/astro/constants'
 import { vectorToRadec } from '../../sim/astro/frames'
 import { apparentDirection } from '../../sim/sky/apparent'
 import { fromStandard, tangentPlane, toStandard } from '../../sim/sky/projection'
-import { KIND, type CalibratedCatalog, type SourceCatalog } from '../products'
+import { KIND, NO_MAG, type CalibratedCatalog, type SourceCatalog } from '../products'
 
 /**
  * Tie a catalog to the sky. The mount reports roughly where it pointed;
@@ -20,7 +20,7 @@ import { KIND, type CalibratedCatalog, type SourceCatalog } from '../products'
 
 export const stage: Stage = {
   id: 'calibrate',
-  version: '2',
+  version: '3',
   name: 'Plate solve (automatic)',
   description:
     'Match your detections to known stars to find exactly where the telescope pointed, turn pixel positions into '
@@ -53,7 +53,7 @@ export const stage: Stage = {
     const refs = known.flatMap(s => {
       apparentDirection(s.ra, s.dec, s.pmra, s.pmdec, s.parallax, midJD, observer, dir)
       const st = toStandard(tp, dir)
-      return st ? [{ id: s.id, vmag: s.vmag, xi: st[0], eta: st[1] }] : []
+      return st ? [{ id: s.id, vmag: s.vmag, xi: st[0], eta: st[1], steady: !s.variable }] : []
     })
 
     // Usable detections: not saturated, not on an edge, brightest first.
@@ -71,10 +71,10 @@ export const stage: Stage = {
     const toStd = (x: number, y: number): [number, number] =>
       [a[0] * (x - cx) + a[1] * (y - cy) + a[2], a[3] * (x - cx) + a[4] * (y - cy) + a[5]]
 
-    // Photometric zero point from matched stars with good signal.
+    // Photometric zero point from matched stars with good signal (not the known variables).
     const t = header.exposure
     const zps = matches
-      .filter(p => cat.flux[p.d] > 20 * cat.fluxErr[p.d])
+      .filter(p => refs[p.r].steady && cat.flux[p.d] > 20 * cat.fluxErr[p.d])
       .map(p => refs[p.r].vmag + 2.5 * Math.log10(cat.flux[p.d] / t))
     const zp = zps.length ? median(zps) : NaN
     const zpScatter = zps.length > 2 ? 1.4826 * median(zps.map(z => Math.abs(z - zp))) : NaN
@@ -83,7 +83,7 @@ export const stage: Stage = {
     const out: CalibratedCatalog = {
       sources: product.id, ra: [], dec: [], mag: [], magErr: [], x: [...cat.x], y: [...cat.y], match: [],
       wcs: { crval: [ra0, dec0], crpix: [cx, cy], a }, zeroPoint: zp, zeroPointScatter: zpScatter,
-      astrometricRms: rms, epochJD: midJD,
+      astrometricRms: rms, epochJD: midJD, header, flags: [...cat.flags],
     }
     const matchOf = new Map(matches.map(p => [p.d, refs[p.r].id]))
     const v = new Vector3()
@@ -93,8 +93,8 @@ export const stage: Stage = {
       out.ra.push(+(ra / DEG).toFixed(7))
       out.dec.push(+(dec / DEG).toFixed(7))
       const f = cat.flux[i]
-      out.mag.push(f > 0 ? +(zp - 2.5 * Math.log10(f / t)).toFixed(4) : NaN)
-      out.magErr.push(f > 0 ? +((1.0857 * cat.fluxErr[i]) / f).toFixed(4) : NaN)
+      out.mag.push(f > 0 ? +(zp - 2.5 * Math.log10(f / t)).toFixed(4) : NO_MAG)
+      out.magErr.push(f > 0 ? +((1.0857 * cat.fluxErr[i]) / f).toFixed(4) : NO_MAG)
       out.match.push(matchOf.get(i) ?? '')
     }
 
@@ -104,19 +104,22 @@ export const stage: Stage = {
     const n = matches.length
     const pixRms = (rms * ARCSEC) / scale
     const minMatches = params.minMatches as number
-    const passed = n >= minMatches && pixRms < 0.5 && zpScatter < 0.15
+    // Without a solution or photometry there is nothing worth keeping.
+    const usable = n >= 3 && Number.isFinite(rms) && Number.isFinite(zp) && Number.isFinite(zpScatter)
+    const passed = usable && n >= minMatches && pixRms < 0.5 && zpScatter < 0.15
+    const shown = (v: number) => (Number.isFinite(v) ? +v.toFixed(3) : '—')
     return {
-      outputs: [{ kind: KIND.CALIBRATED_CATALOG, data: out }],
+      outputs: usable ? [{ kind: KIND.CALIBRATED_CATALOG, data: out }] : [],
       passed,
       diagnostics: [
         { type: 'value', label: 'Known stars matched', value: n, pass: n >= minMatches },
-        { type: 'value', label: 'Astrometric scatter', value: +rms.toFixed(3), unit: '″', pass: pixRms < 0.5,
+        { type: 'value', label: 'Astrometric scatter', value: shown(rms), unit: '″', pass: pixRms < 0.5,
           help: `The distance between where the solution puts each matched star and where it is: ${pixRms.toFixed(2)} pixels.` },
-        { type: 'value', label: 'Mount pointing error', value: +offset.toFixed(3), unit: '°',
+        { type: 'value', label: 'Mount pointing error', value: shown(offset), unit: '°',
           help: 'How far the field really was from where the mount said it pointed.' },
-        { type: 'value', label: 'Photometric zero point', value: +zp.toFixed(3), unit: 'mag',
+        { type: 'value', label: 'Photometric zero point', value: shown(zp), unit: 'mag',
           help: 'The magnitude of a source giving 1 e⁻ per second.' },
-        { type: 'value', label: 'Zero-point scatter', value: +zpScatter.toFixed(3), unit: 'mag', pass: zpScatter < 0.15 },
+        { type: 'value', label: 'Zero-point scatter', value: shown(zpScatter), unit: 'mag', pass: zpScatter < 0.15 },
       ],
     }
   },

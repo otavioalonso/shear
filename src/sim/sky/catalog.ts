@@ -5,6 +5,8 @@
  * so this module stays free of I/O.
  */
 
+import type { VariableStar } from './variables'
+
 export interface StarCatalogMeta {
   source: string
   magLimit: number
@@ -29,6 +31,8 @@ export interface StarCatalog {
   hip: Float32Array
   /** Unit vectors (x, y, z per star), for fast cone searches. */
   unit: Float32Array
+  /** Stars whose light changes (public/data/variables); they stand in for their entries above. */
+  variables?: readonly VariableStar[]
 }
 
 export function parseStarCatalog(bytes: ArrayBuffer, meta: StarCatalogMeta): StarCatalog {

@@ -48,7 +48,7 @@ function createProductStore(): ProductStore {
   let warned = false
   // Everything saved before was made with the small cameras that are gone (world schema 4).
   window.indexedDB?.deleteDatabase('shear-products')
-  return createPersistentStore({
+  const store = createPersistentStore({
     name: 'shear-products-4m',
     clear: new URLSearchParams(window.location.search).has('fresh'),
     keep: p => p.stage.name !== 'observe',
@@ -58,7 +58,12 @@ function createProductStore(): ProductStore {
       warned = true
     },
   })
+  void store.loaded.then(() => { productsLoaded = true })
+  return store
 }
+
+/** True once the products saved in earlier sessions are back (or could not be read). */
+export let productsLoaded = typeof window === 'undefined'
 
 export function localPlayer() {
   return game.runner?.world.players[game.localId] ?? null
@@ -81,6 +86,8 @@ export const ui = {
   menu: (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('play') ? null : 'title') as
     null | 'title' | 'pause',
   observe: false,
+  /** Which of the campaigns under way the objectives show (counted round). */
+  campaign: 0,
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */

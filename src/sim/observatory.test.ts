@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
 import { DEG } from './astro/constants'
 import { corotatingVelocity, toBodyFixed, toInertial } from './body'
-import { DERELICT_ID } from './derelict'
+import { DERELICT_ID, SMALL_DOME_ID } from './derelict'
 import { HOME, newHomeWorld } from './home'
 import { SLEW_RATE, localDirection } from './mount'
 import { OBSERVATORY as O, azimuth, toFixed, toLocal, type Building, type Ring } from './observatory'
@@ -300,7 +300,7 @@ describe('saves from when there were small cameras', () => {
     old.knowledge = { done: ['first-light'] }
     const m = deserializeWorld(JSON.stringify(old))
     expect(m.schema).toBe(WORLD_SCHEMA)
-    expect(Object.keys(m.structures)).toEqual([DERELICT_ID])
+    expect(Object.keys(m.structures)).toEqual([DERELICT_ID, SMALL_DOME_ID]) // the small dome comes later (schema 5)
     expect(m.structures[DERELICT_ID].instrumentId).toBe('prime-focus')
     expect(m.structures[DERELICT_ID].condition!.focuser - best).toBeCloseTo(0.36, 2)
     expect(m.jobs).toEqual({})

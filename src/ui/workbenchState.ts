@@ -24,12 +24,18 @@ export function candidates(stage: Stage, inputName: string, products: DataProduc
   return products.filter(p => p.kind === spec.kind && (!spec.accepts || spec.accepts(p))).reverse()
 }
 
-/** Default choice: the newest candidates, as many as the input takes. */
-function defaultSelection(stage: Stage, products: DataProduct[]): Record<string, string[]> {
+/** The groups (telescopes) that products for this stage come from, newest first; empty if it does not group them. */
+export function groupsOf(stage: Stage, products: DataProduct[]): string[] {
+  const spec = stage.inputs.find(i => i.group)
+  return spec ? [...new Set(candidates(stage, spec.name, products).map(spec.group!))] : []
+}
+
+/** Default choice: the newest candidates of one group, as many as the input takes. */
+export function defaultSelection(stage: Stage, products: DataProduct[], group = groupsOf(stage, products)[0]): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const spec of stage.inputs) {
     const max = spec.max ?? Math.max(1, spec.min ?? 1)
-    out[spec.name] = candidates(stage, spec.name, products).slice(0, max).map(p => p.id)
+    out[spec.name] = candidates(stage, spec.name, products).filter(p => !spec.group || spec.group(p) === group).slice(0, max).map(p => p.id)
   }
   return out
 }
@@ -62,15 +68,28 @@ export function useWorkbench() {
     setSelection(defaultSelection(next, products))
     setResult(null)
   }
+  // The telescope whose products are chosen, among those there are.
+  const groups = groupsOf(stage, products)
+  const group = (() => {
+    for (const spec of stage.inputs) {
+      const p = spec.group && game.products.get(selection[spec.name]?.[0] ?? '')
+      if (p) return spec.group!(p)
+    }
+    return groups[0]
+  })()
+  const chooseGroup = (g: string) => setSelection(sel => {
+    const fresh = defaultSelection(stage, products, g)
+    return Object.fromEntries(stage.inputs.map(spec => [spec.name, spec.group ? fresh[spec.name] : sel[spec.name] ?? []]))
+  })
   // Fill empty inputs as new products appear.
   useEffect(() => {
     setSelection(sel => {
-      const fresh = defaultSelection(stage, products)
+      const fresh = defaultSelection(stage, products, group)
       const out = { ...sel }
       for (const k of Object.keys(fresh)) if (!out[k]?.length) out[k] = fresh[k]
       return out
     })
-  }, [products, stage])
+  }, [products, stage, group])
 
   const inputs = Object.fromEntries(stage.inputs.map(spec => [
     spec.name, (selection[spec.name] ?? []).map(id => game.products.get(id)).filter((p): p is DataProduct => !!p),
@@ -107,7 +126,7 @@ export function useWorkbench() {
 
   return {
     products, stageList, stageId, stage, chooseStage, selection, setSelection, params, setParams,
-    viewing, setViewing, viewed, running, result, run, inputs, problems, isLocked, plate,
+    viewing, setViewing, viewed, running, result, run, inputs, problems, isLocked, plate, groups, group, chooseGroup,
   }
 }
 

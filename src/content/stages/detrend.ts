@@ -1,7 +1,7 @@
 import type { Stage } from '../../sim/pipeline/stage'
 import { MASK, type Image } from '../../sim/pipeline/image'
 import { robustStats } from '../../sim/pipeline/imageops'
-import { KIND, imageOf, isFrame } from '../products'
+import { KIND, imageOf, isFrame, telescopeOf } from '../products'
 
 /**
  * Detrending (instrument signature removal): subtract the bias, convert to
@@ -17,9 +17,9 @@ export const stage: Stage = {
     'Remove the instrument from a science frame: subtract the master bias, convert to electrons, divide by the '
     + 'master flat, and mask saturated pixels and cosmic-ray hits.',
   inputs: [
-    { name: 'science', label: 'Science frame', kind: KIND.IMAGE, accepts: isFrame('science') },
-    { name: 'bias', label: 'Master bias', kind: KIND.IMAGE, accepts: isFrame('master-bias') },
-    { name: 'flat', label: 'Master flat', kind: KIND.IMAGE, accepts: isFrame('master-flat') },
+    { name: 'science', label: 'Science frame', kind: KIND.IMAGE, accepts: isFrame('science'), group: telescopeOf },
+    { name: 'bias', label: 'Master bias', kind: KIND.IMAGE, accepts: isFrame('master-bias'), group: telescopeOf },
+    { name: 'flat', label: 'Master flat', kind: KIND.IMAGE, accepts: isFrame('master-flat'), group: telescopeOf },
   ],
   params: {
     maskCosmics: { type: 'boolean', label: 'Find cosmic rays', default: true },

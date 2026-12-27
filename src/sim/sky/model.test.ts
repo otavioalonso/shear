@@ -15,7 +15,7 @@ const seed = 'gaia-test'
 const unitOf = (s: SkyStar) => radecToVector(s.ra, s.dec)
 const pixOf = (s: SkyStar) => { const u = unitOf(s); return vecToPix(index.order, u.x, u.y, u.z) }
 const bySource = (stars: SkyStar[]) => {
-  const n = { catalog: 0, gaia: 0, simulated: 0 }
+  const n = { catalog: 0, gaia: 0, variable: 0, simulated: 0 }
   for (const s of stars) n[s.source]++
   return n
 }
