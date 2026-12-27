@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { toBodyFixed, toInertial, type Body } from '../sim/body'
 
 /**
  * Sitting at a control-room console: where its two monitors are, and the
@@ -91,4 +92,33 @@ export function seatView(k: 0 | 1, t: number, eye: THREE.Vector3, look: THREE.Ve
   const normal = new THREE.Vector3(0, 0, 1).transformDirection(face.matrixWorld)
   eye.copy(look).addScaledVector(normal, VIEW_DISTANCE)
   return true
+}
+
+/** How fast the eyes close on the seat, 1/s: about a third of a second to get there. */
+const GLIDE = 8
+
+/**
+ * The glide from where you stood to the seat's view, and from one monitor to
+ * the other. It is worked out in the body-fixed frame, in which the room
+ * stands still: in the inertial one the room moves at some 200 m/s, and
+ * eyes closing on it by a share of the distance each frame would trail
+ * v / GLIDE = 25 m behind for as long as you sat.
+ */
+export class Glide {
+  private eye = new THREE.Vector3()
+  private look = new THREE.Vector3()
+  private to = new THREE.Vector3()
+
+  /** Begin from this view (inertial, at world time t). */
+  start(body: Body, t: number, eye: THREE.Vector3, look: THREE.Vector3) {
+    toBodyFixed(body, t, eye, this.eye)
+    toBodyFixed(body, t, look, this.look)
+  }
+
+  /** `dt` s later, at world time t: `eye` and `look` hold the seat's view (inertial) and are given the view on the way to it. */
+  step(body: Body, t: number, dt: number, eye: THREE.Vector3, look: THREE.Vector3) {
+    const k = 1 - Math.exp(-GLIDE * dt)
+    toInertial(body, t, this.eye.lerp(toBodyFixed(body, t, eye, this.to), k), eye)
+    toInertial(body, t, this.look.lerp(toBodyFixed(body, t, look, this.to), k), look)
+  }
 }

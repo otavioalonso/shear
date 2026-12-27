@@ -12,7 +12,7 @@ import { NOBODY, bodyOf, worldTime } from '../sim/world'
 import { DERELICT_ID, beaconSignal } from '../sim/derelict'
 import { load, store, type Vec3 } from '../sim/vec'
 import { setDepthRange } from './depthRange'
-import { seatView } from './seat'
+import { Glide, seatView } from './seat'
 import { settings } from './settings'
 import { game, toast, ui } from './game'
 import { saveWorld } from './save'
@@ -94,8 +94,8 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
   const pitch = useRef(0)
   const heading = useRef<THREE.Vector3 | null>(null) // body-fixed
   const beacon = useRef({ time: -Infinity, dbm: -Infinity })
-  /** Seated: -1 when standing, so the first seated frame starts the glide from the standing view. */
-  const seatBlend = useRef(-1)
+  /** The glide to a console's view, while seated. */
+  const glide = useRef<Glide | null>(null)
   if (heading.current === null) {
     const me = runner.world.players[localId]
     heading.current = toBodyFixed(bodyOf(runner.world, me.bodyId), worldTime(runner.world), load(me.heading))
@@ -167,7 +167,6 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     north: new THREE.Vector3(),
     east: new THREE.Vector3(),
     seatLook: new THREE.Vector3(),
-    seatLookNow: new THREE.Vector3(),
   }), [])
 
   const input = useMemo<PlayerInput>(() => ({ forward: 0, right: 0, jet: false, heading: [0, 0, 0] }), [])
@@ -234,16 +233,19 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     if (surfaceView) {
       const seated = ui.seat !== null && seatView(ui.seat.focus, game.renderTime, t.seatEye, t.seatLook)
       if (seated) {
-        // Glide over about a third of a second from wherever the eyes were.
-        const k = seatBlend.current < 0 ? 1 : Math.min(1, delta * 8)
-        if (seatBlend.current < 0) { seatBlend.current = 0; t.seatLookNow.copy(camera.position).add(game.lookDir) }
-        camera.position.lerp(t.seatEye, k)
-        t.seatLookNow.lerp(t.seatLook, k)
+        // Glide over about a third of a second from where the eyes are when you stand.
+        if (!glide.current) {
+          glide.current = new Glide()
+          t.pos.copy(renderPos).addScaledVector(t.up, params.eyeOffset)
+          glide.current.start(body, game.renderTime, t.pos, t.target.copy(t.pos).add(game.lookDir))
+        }
+        glide.current.step(body, game.renderTime, delta, t.seatEye, t.seatLook)
+        camera.position.copy(t.seatEye)
         camera.up.copy(t.up)
-        camera.lookAt(t.seatLookNow)
+        camera.lookAt(t.seatLook)
         setDepthRange(camera, 0.05, 4e5)
       } else {
-        seatBlend.current = -1
+        glide.current = null
         camera.position.copy(renderPos).addScaledVector(t.up, params.eyeOffset)
         t.lookDir.copy(h).multiplyScalar(Math.cos(pitch.current)).addScaledVector(t.up, Math.sin(pitch.current))
         camera.up.copy(t.up)

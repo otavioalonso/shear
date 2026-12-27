@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { quadTransform } from './seat'
+import { Vector3 } from 'three'
+import { toBodyFixed, toInertial } from '../sim/body'
+import { newHomeWorld } from '../sim/home'
+import { bodyOf } from '../sim/world'
+import { Glide, quadTransform } from './seat'
 
 /** Apply a CSS matrix3d (column-major) to a 2D point, with the perspective divide. */
 function apply(css: string, x: number, y: number) {
@@ -31,5 +35,30 @@ describe('drawing a panel onto a monitor', () => {
     const p = apply(t, 338, 208)
     expect(p.x).toBeCloseTo(269, 9)
     expect(p.y).toBeCloseTo(154, 9)
+  })
+})
+
+describe('sitting down', () => {
+  it('ends at the monitor, and never leaves the room on the way, at any frame rate, though the ground moves', () => {
+    const body = bodyOf(newHomeWorld('me'), 'home')
+    const seat = body.terrain.surfacePoint(0.9, 0.1, 0.3), look = seat.clone().add(new Vector3(0, 0.8, 0))
+    const stood = seat.clone().add(new Vector3(0, 1.5, 1))
+    const speed = toInertial(body, 1, seat).distanceTo(toInertial(body, 0, seat))
+    expect(speed).toBeGreaterThan(100) // m/s: what the glide has to go along with
+    for (const fps of [10, 60, 144]) {
+      const glide = new Glide()
+      glide.start(body, 0, stood.clone(), look.clone())
+      const eye = new Vector3(), at = new Vector3()
+      let before = Infinity
+      for (let i = 1; i <= 2 * fps; i++) {
+        toInertial(body, i / fps, seat, eye)
+        toInertial(body, i / fps, look, at)
+        glide.step(body, i / fps, 1 / fps, eye, at)
+        const off = toBodyFixed(body, i / fps, eye).distanceTo(seat)
+        expect(off).toBeLessThanOrEqual(before + 1e-6)
+        before = off
+      }
+      expect(before).toBeLessThan(1e-3)
+    }
   })
 })
