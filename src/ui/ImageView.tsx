@@ -1,13 +1,12 @@
 import { useEffect, useRef } from 'react'
-import { KIND, imageOf, type CalibratedCatalog, type SourceCatalog } from '../content/products'
-import { robustStats } from '../sim/pipeline/imageops'
+import { KIND, type CalibratedCatalog, type SourceCatalog } from '../content/products'
 import type { DataProduct } from '../sim/products'
 import { game } from '../scene/game'
+import { pictureOf } from './picture'
 
 /**
  * Show an image product (or the image under a catalog, with its sources
- * circled). Pixels are stretched with an inverse hyperbolic sine from just
- * below the background to far above it: faint and bright stars both visible.
+ * circled). How pixels become brightness: picture.ts.
  */
 export default function ImageView({ product }: { product: DataProduct | null }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -27,30 +26,24 @@ export default function ImageView({ product }: { product: DataProduct | null }) 
       imageProduct = sources ? game.products.get(sources.image) : undefined
     }
     const ctx = c.getContext('2d')!
-    if (!imageProduct || imageProduct.kind !== KIND.IMAGE) {
+    const picture = imageProduct ? pictureOf(imageProduct) : null
+    if (!picture) {
       c.width = 512; c.height = 64
       ctx.fillStyle = '#888'
       ctx.fillText('No image for this product in this session.', 10, 30)
       return
     }
-    const img = imageOf(imageProduct)
-    const { width: w, height: h, pixels } = img
+    const { width: w, height: h } = picture
     c.width = w
     c.height = h
-    const { median, sigma } = robustStats(pixels, 50000)
-    const lo = median - 2 * sigma
-    const soft = Math.max(1e-6, 3 * sigma)
-    const hi = median + 400 * sigma
-    const norm = Math.asinh((hi - lo) / soft)
     const data = ctx.createImageData(w, h)
+    const rgb: [number, number, number] = [0, 0, 0]
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         // Flip vertically so +y (north at rotation 0) is up.
-        const v = pixels[(h - 1 - y) * w + x]
-        const s = Math.max(0, Math.min(1, Math.asinh(Math.max(0, v - lo) / soft) / norm))
-        const g = Math.round(255 * s)
+        picture.paint((h - 1 - y) * w + x, rgb)
         const k = 4 * (y * w + x)
-        data.data[k] = g; data.data[k + 1] = g; data.data[k + 2] = g; data.data[k + 3] = 255
+        data.data[k] = rgb[0]; data.data[k + 1] = rgb[1]; data.data[k + 2] = rgb[2]; data.data[k + 3] = 255
       }
     }
     ctx.putImageData(data, 0, 0)

@@ -86,7 +86,16 @@ describe('parallax of DX Cancri, end to end', () => {
         instrument: data.instrument, sky,
       }).truth
       const c = catalogs[k]
+      // North, from the stars: to 0.01°, where the mount's own error is 0.3°.
+      expect(Math.abs(c.rotation! - t.rotation)).toBeLessThan(0.01)
+      const { nx } = data.instrument.detector
       for (const s of t.stars) {
+        // A cosmic ray right under a star shifts it and cannot be told from it in one frame.
+        let hit = false
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+          if ((t.mask[(Math.round(s.y) + dy) * nx + Math.round(s.x) + dx] ?? 0) & MASK.COSMIC) hit = true
+        }
+        if (hit) continue
         if ([...t.stars, ...t.galaxies].some(o => o !== s && o.electrons > 0.003 * s.electrons && Math.hypot(o.x - s.x, o.y - s.y) < 12)) continue
         let best = -1, bd = 1
         for (let i = 0; i < c.x.length; i++) {

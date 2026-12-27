@@ -1,8 +1,11 @@
 import { instruments, stages } from '../content/registry'
+import { calibrateMosaic, reduceMosaic } from '../content/mosaic'
+import type { MosaicCalibration } from '../content/products'
 import { reduceObservation } from '../content/reduce'
 import { getBody } from '../sim/body'
 import { observationProduct } from '../sim/pipeline/observe'
 import { runStage } from '../sim/pipeline/stage'
+import type { DataProduct } from '../sim/products'
 import { seedRandom } from '../sim/random'
 import type { StarCatalog } from '../sim/sky/catalog'
 import { createSkyModel, type SkyModel } from '../sim/sky/model'
@@ -66,6 +69,16 @@ export function createComputer(): Computer {
         const ctx = { sky: skyFor(req.universe.seed), instrument: (id: string) => instruments.get(id), seedRandom }
         const product = reduceObservation(req.universe, getBody(req.body), req.job, instrument, { bias: req.bias, flat: req.flat }, ctx, req.meta)
         return { products: product ? [product] : [] }
+      }
+      if (req.type === 'mosaic') {
+        const instrument = instruments.get(req.instrumentId)
+        if (!instrument) throw new Error(`unknown instrument ${req.instrumentId}`)
+        const sky = skyFor(req.universe.seed)
+        const site = { universe: req.universe, body: getBody(req.body), job: req.job, instrument, sky }
+        if (req.job.request.frame === 'calibration') return { products: [calibrateMosaic(site, req.meta)] }
+        if (!req.calibration) throw new Error('no master frames in this filter')
+        const ctx = { sky, instrument: (id: string) => instruments.get(id), seedRandom }
+        return { products: [reduceMosaic(site, req.calibration as DataProduct<MosaicCalibration>, ctx, req.meta)] }
       }
       const stage = stages.get(req.stageId)
       if (!stage) throw new Error(`unknown stage ${req.stageId}`)

@@ -9,11 +9,12 @@ import { FOCUSER_RANGE, altitudeAt, bodyOf, worldTime, type ObservationRequest }
 import { game, toast } from '../scene/game'
 import { telescopesHere } from './actions'
 import { telescopeName } from './describe'
+import MosaicPanel from './MosaicPanel'
 import ProgrammePanel from './ProgrammePanel'
 import { fillTime, pixelScaleArcsec } from '../sim/optics/instrument'
 import { MIN_EXPOSURE, nearbyStars } from './targets'
 
-const DEFAULT_EXPOSURE: Record<ObservationRequest['frame'], number> = { science: 30, bias: 0, flat: 5, dark: 30 }
+const DEFAULT_EXPOSURE: Record<Exclude<ObservationRequest['frame'], 'calibration'>, number> = { science: 30, bias: 0, flat: 5, dark: 30 }
 
 /**
  * Choose a frame type and an exposure. Science frames point where you were
@@ -31,6 +32,7 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
       </div>
     )
   }
+  const instrument = instruments.get(game.runner?.world.structures[scope]?.instrumentId ?? '')
   return (
     <div className="panel dialog">
       <h2>Observe</h2>
@@ -39,7 +41,8 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
           {scopes.map(id => <button key={id} className={id === scope ? 'on' : ''} onClick={() => setScope(id)}>{telescopeName(id)}</button>)}
         </div>
       )}
-      <Controls key={scope} scope={scope} onClose={onClose} />
+      {instrument?.chips ? <MosaicPanel key={scope} scope={scope} instrument={instrument} onClose={onClose} />
+        : <Controls key={scope} scope={scope} onClose={onClose} />}
     </div>
   )
 }
@@ -48,7 +51,7 @@ export default function ObserveDialog({ onClose }: { onClose: () => void }) {
 function Controls({ scope, onClose }: { scope: string, onClose: () => void }) {
   const runner = game.runner!
   const [programme, setProgramme] = useState(() => Object.values(runner.world.programmes).some(p => p.structureId === scope))
-  const [frame, setFrame] = useState<ObservationRequest['frame']>('science')
+  const [frame, setFrame] = useState<keyof typeof DEFAULT_EXPOSURE>('science')
   const [exposure, setExposure] = useState(DEFAULT_EXPOSURE.science)
   // Point where you look, or at a named star (for coming back to the same field).
   const [aim, setAim] = useState('look')

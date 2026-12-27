@@ -17,6 +17,11 @@ export const KIND = {
   VARIABLE_CATALOG: 'variable-catalog',
   PERIOD_LUMINOSITY: 'period-luminosity',
   GALAXY_DISTANCE: 'galaxy-distance',
+  MOSAIC_CALIBRATION: 'mosaic-calibration',
+  MOSAIC_EXPOSURE: 'mosaic-exposure',
+  COLOUR_IMAGE: 'colour-image',
+  COLOUR_CATALOG: 'colour-catalog',
+  PHOTOMETRIC_REDSHIFTS: 'photometric-redshifts',
 } as const
 
 /** Detections on one image, in pixel coordinates (instrumental). */
@@ -42,7 +47,7 @@ export interface CalibratedCatalog {
   sources: string               // id of the source catalog
   ra: number[]                  // deg, ICRS
   dec: number[]                 // deg
-  mag: number[]                 // V; NO_MAG where the flux came out negative
+  mag: number[]                 // in the frame's filter; NO_MAG where the flux came out negative
   magErr: number[]
   x: number[]
   y: number[]
@@ -97,6 +102,8 @@ export interface AstrometricCatalog {
   flags: number[]               // Image MASK bits (saturated, cosmic ray, hot, edge) near the star
   /** Reference-catalog id of each source if it is a known nearby star ('Wolf 359'), else '' */
   known: string[]
+  /** Which way is north, deg (as header.pointing.rotation, but measured from the known stars; absent if too few matched). */
+  rotation?: number
   fwhm: number                  // arcsec, measured from bright unsaturated stars
   /** How much wider than a star each source is (SExtractor's SPREAD_MODEL): 0 for a star, positive for a galaxy. */
   spread: number[]
@@ -249,6 +256,134 @@ export interface GalaxyDistance {
   scatter: number               // mag, of single stars about the relation
   stars: { name: string, period: number, meanV: number, modulus: number, used: boolean }[]
 }
+
+/** What the frames of a mosaic camera have in common with each other. */
+export interface MosaicHeader {
+  structureId: string
+  instrumentId: string
+  jobId: string
+  filter: string
+  exposure: number              // s
+  startJD: number
+  target?: string
+  /** Where the mount said the middle of the field was, deg. */
+  pointing: { ra: number, dec: number, rotation: number }
+  focuser?: number              // mm
+}
+
+/** A mosaic camera's master frames in one filter, chip by chip. */
+export interface MosaicCalibration {
+  header: MosaicHeader
+  width: number                 // of each chip, pixels
+  height: number
+  chips: {
+    /** Bias of each column, ADU. */
+    bias: Float32Array
+    /** Response of each pixel, in units of FLAT_STEP; 1 is the chip's median. */
+    flat: Uint16Array
+  }[]
+}
+/** Fine enough: a thirtieth of the flat's own photon noise. */
+export const FLAT_STEP = 1 / 32768
+
+/** One chip of a reduced mosaic exposure. */
+export interface MosaicChip {
+  /** Its centre, in pixels from the optical axis. */
+  at: { x: number, y: number }
+  width: number
+  height: number
+  wcs: Wcs
+  matched: number               // known stars
+  astrometricRms: number        // arcsec
+  zeroPoint: number             // mag for 1 e⁻/s in the source aperture
+  zeroPointScatter: number
+  background: number            // e⁻ per pixel
+  noise: number                 // e⁻ per pixel
+  fwhm: number                  // arcsec
+  /** Magnitude of a star 5σ above the sky in the source aperture. */
+  depth: number
+  /** The chip's picture, sky subtracted, in blocks of `binning` × `binning` pixels: electrons = lo + step × value. */
+  preview: { width: number, height: number, binning: number, lo: number, step: number, pixels: Uint16Array }
+}
+
+/** One exposure of a mosaic camera, reduced: every chip on the sky, and every source on them. */
+export interface MosaicExposure {
+  header: MosaicHeader
+  pixelScale: number            // arcsec
+  apertureRadius: number        // pixels
+  chips: MosaicChip[]
+  sources: {
+    chip: Uint8Array
+    x: Float32Array             // pixels on the chip
+    y: Float32Array
+    ra: Float64Array            // deg
+    dec: Float64Array
+    /** nJy (AB 31.4 is 1 nJy), in the aperture, scaled to a star's total. */
+    flux: Float32Array
+    fluxErr: Float32Array
+    spread: Float32Array        // SPREAD_MODEL (astrometry.ts): 0 for a star
+    spreadErr: Float32Array
+    flags: Uint8Array           // Image MASK bits
+  }
+}
+
+/** Three filters laid over each other. */
+export interface ColourImage {
+  field: string
+  /** Shown as red, green and blue. */
+  filters: [string, string, string]
+  ra: number                    // deg, centre
+  dec: number
+  pixelScale: number            // arcsec; north up, east left
+  width: number
+  height: number
+  /** R, G, B, row by row from the bottom (south). */
+  rgb: Uint8Array
+}
+
+/** Sources found in i, with their light in every filter. */
+export interface ColourCatalog {
+  field: string
+  structureId: string
+  ra0: number                   // deg, the field's centre
+  dec0: number
+  filters: string[]
+  ra: Float64Array
+  dec: Float64Array
+  /** By filter, nJy; a source not detected there has flux 0 and an error of half the detection limit. */
+  flux: Float32Array[]
+  fluxErr: Float32Array[]
+  /** 1: a point, as far as the frames can tell. */
+  star: Uint8Array
+  flags: Uint8Array
+}
+
+/** Distances from colours: a redshift for every galaxy bright enough. */
+export interface PhotometricRedshifts {
+  catalog: string               // id
+  field: string
+  index: Uint32Array            // rows of the catalog
+  redshift: Float32Array        // the most probable
+  low: Float32Array             // the middle 68 % of the probability lies between
+  high: Float32Array
+  type: Float32Array            // spectral type at the best fit, 0 elliptical to 5 starburst
+  /** How likely the true redshift is within 0.06 (1 + z) of it. */
+  odds: Float32Array
+  /** Galaxies per redshift interval of `dz`, each spread over its probability. */
+  nz: number[]
+  dz: number
+}
+
+/** nJy ↔ AB magnitude (Oke & Gunn 1983: 3631 Jy is magnitude 0). */
+export const AB_NJY = 31.4
+export const abMagnitude = (nJy: number) => (nJy > 0 ? AB_NJY - 2.5 * Math.log10(nJy) : NO_MAG)
+
+/** Which field a mosaic exposure is of (and which telescope took it): by the name it was given, or its coordinates. */
+export const fieldOf = (p: DataProduct) => {
+  const h = (p.data as MosaicExposure).header
+  return `${h.structureId}|${fieldName(h)}`
+}
+export const fieldName = (h: MosaicHeader) => h.target ?? `${h.pointing.ra.toFixed(2)} ${h.pointing.dec >= 0 ? '+' : ''}${h.pointing.dec.toFixed(2)}`
 
 /** Which telescope an image comes from: frames of two telescopes do not mix. */
 export const telescopeOf = (p: DataProduct) => (p.data as Image).header.structureId

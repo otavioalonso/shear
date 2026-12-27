@@ -163,6 +163,11 @@ You can see: bright stars, the Sun, planets, the Milky Way, zodiacal light.
   follows Cepheids by itself while you use the 4 m for something else, and
   the 4 m then finds those of the galaxy IC 1613.
 
+- **Colours**: the mosaic camera and its four filters. A deep field in
+  colour, and the distances of thousands of galaxies from their colours
+  alone (photometric redshifts), tested on an old spectroscopic survey.
+  Playable as True Colours; it opens the way to Acts II and III.
+
 Landmark: *the distance ladder*. Unlocks larger apertures, filters, a
 cooled CCD, tracking mounts.
 

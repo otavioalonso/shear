@@ -2,6 +2,7 @@ import { Vector3 } from 'three'
 import { contentHash } from '../hash'
 import { gaussian, poisson, seedRandom } from '../random'
 import { cellsInCone, type DeepCell } from './cells'
+import { galaxyColour } from './photometry'
 
 /**
  * Simulated galaxies: how many there are, how far, how large and what
@@ -46,6 +47,8 @@ export interface SkyGalaxy {
   imag: number
   vmag: number
   redshift: number
+  /** Spectral type, 0 (elliptical) to 5 (starburst): see galaxyColour in photometry.ts. */
+  type: number
   /** Exponential disc: scale length along its major axis, arcsec. */
   discScale: number
   /** Share of the light in the bulge (de Vaucouleurs profile), 0..1. */
@@ -58,23 +61,15 @@ export interface SkyGalaxy {
 }
 
 /**
- * f_ν of a galaxy at rest wavelength λ (nm), up to a constant: a rough
- * two-type spectrum, a power law on each side of the 4000 Å break. Early
- * types: slope 3, a break of a factor 2; late types: slope 1.7, a factor 1.3,
- * and flat in f_ν below it, as young stars are. The slopes give V − i = 1.1
- * and 0.6 (AB) at z = 0, as local ellipticals and spirals have (Fukugita,
- * Shimasaku & Ichikawa 1995). It gives colours that change with redshift the
- * way real ones do, to a few tenths of a magnitude.
+ * The mixture of types, from the Hubble Deep Field (Benítez 2000, ApJ 536,
+ * 571, table 1): at i = 20 half of all galaxies are spirals and 15 %
+ * irregular; the share of spirals falls as exp(−0.45 (i − 20)) and that of
+ * ellipticals, 35 % there, as exp(−0.147 (i − 20)). This is the chance that a
+ * galaxy which is not all bulge is a spiral. Brighter than 20, as at 20.
  */
-function fNu(lambda: number, early: boolean): number {
-  const x = lambda / 400
-  if (early) return x >= 1 ? x ** 3 : 0.5 * x ** 3
-  return x >= 1 ? x ** 1.7 : (1 / 1.3) * x ** 0.5
-}
-
-/** V (Vega) − i (AB): bands at 551 and 775 nm, and V_AB − V_Vega = 0.02 (Blanton & Roweis 2007). */
-export function vMinusI(z: number, early: boolean): number {
-  return -2.5 * Math.log10(fNu(551 / (1 + z), early) / fNu(775 / (1 + z), early)) - 0.02
+export function spiralShare(imag: number): number {
+  const m = Math.max(0, imag - 20)
+  return (0.5 * Math.exp(-0.45 * m)) / (1 - 0.35 * Math.exp(-0.147 * m))
 }
 
 /**
@@ -93,6 +88,10 @@ const peakOf = (f: (e: number) => number) => {
 }
 const PEAK_DISC = peakOf(discEllipticity), PEAK_BULGE = peakOf(bulgeEllipticity)
 
+/** A galaxy's total magnitude in a filter. */
+export const galaxyMagnitude = (g: SkyGalaxy, filter: string) =>
+  (filter === 'V' ? g.vmag : g.imag + galaxyColour(g.type, g.redshift, filter))
+
 const cache = new Map<string, SkyGalaxy[]>()
 const CACHE_LIMIT = 200
 
@@ -100,7 +99,7 @@ function cellGalaxies(seed: string, cell: DeepCell): SkyGalaxy[] {
   const cacheKey = `${seed}|${cell.key}`
   const hit = cache.get(cacheKey)
   if (hit) return hit
-  const rng = seedRandom(contentHash({ seed, galaxies: cell.key, v: 1 }))
+  const rng = seedRandom(contentHash({ seed, galaxies: cell.key, v: 2 }))
   const n0 = galaxiesBrighterThan(GALAXY_BRIGHT), n1 = galaxiesBrighterThan(GALAXY_DEPTH)
   const count = poisson(rng, ((n1 - n0) * cell.solidAngle) / ARCMIN2)
   const out: SkyGalaxy[] = []
@@ -130,9 +129,13 @@ function cellGalaxies(seed: string, cell: DeepCell): SkyGalaxy[] {
     let e = 0
     do { e = DISC_E.max * rng() } while (rng() * peak > f(e))
     const twoPhi = 2 * Math.PI * rng()
+    // Spectrum: each class spread evenly over the types nearest its own.
+    const t = rng()
+    const spiral = rng() < spiralShare(imag)
+    const type = early ? 0.5 * t : spiral ? 0.5 + 2 * t : 2.5 + 2.5 * t
     out.push({
       id: `gal:${cell.key}:${k}`, ra: Math.atan2(u.y, u.x), dec: Math.asin(u.z),
-      imag, vmag: imag + vMinusI(redshift, early), redshift, discScale, bulge,
+      imag, vmag: imag + galaxyColour(type, redshift, 'V'), redshift, type, discScale, bulge,
       // Bulges are smaller than the discs they sit in: half-light radius 0.6 of the disc's scale length (same paper).
       bulgeRadius: early ? discScale : 0.6 * discScale,
       e1: e * Math.cos(twoPhi), e2: e * Math.sin(twoPhi),
@@ -143,14 +146,14 @@ function cellGalaxies(seed: string, cell: DeepCell): SkyGalaxy[] {
   return out
 }
 
-/** Simulated galaxies within `radius` (rad) of the ICRS unit vector `centre`, brighter than V = magLimit. */
-export function galaxiesInCone(seed: string, centre: Vector3, radius: number, magLimit: number): SkyGalaxy[] {
+/** Simulated galaxies within `radius` (rad) of the ICRS unit vector `centre`, brighter than magLimit in the filter. */
+export function galaxiesInCone(seed: string, centre: Vector3, radius: number, magLimit: number, filter = 'V'): SkyGalaxy[] {
   const out: SkyGalaxy[] = []
   const cosR = Math.cos(radius)
   for (const cell of cellsInCone(centre, radius)) {
     for (const g of cellGalaxies(seed, cell)) {
       const c = Math.cos(g.dec)
-      if (g.vmag < magLimit && c * Math.cos(g.ra) * centre.x + c * Math.sin(g.ra) * centre.y + Math.sin(g.dec) * centre.z >= cosR) out.push(g)
+      if (galaxyMagnitude(g, filter) < magLimit && c * Math.cos(g.ra) * centre.x + c * Math.sin(g.ra) * centre.y + Math.sin(g.dec) * centre.z >= cosR) out.push(g)
     }
   }
   return out

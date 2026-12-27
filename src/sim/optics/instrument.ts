@@ -1,5 +1,7 @@
-import { ARCSEC } from '../astro/constants'
+import { ARCSEC, DEG } from '../astro/constants'
+import { vectorToRadec } from '../astro/frames'
 import { photonRate, type Filter } from '../sky/photometry'
+import { fromStandard, pixelToStandard, tangentPlane, toStandard } from '../sky/projection'
 
 /**
  * A camera on a telescope, by its physical parameters. Everything the image
@@ -17,9 +19,60 @@ export interface Instrument {
   pointingJitter: number  // arcsec, Gaussian σ of mount jitter during an exposure
   pointingError: number   // deg, σ of the error in where the mount reports it points
   rotationError: number   // deg, σ of the error in the reported field rotation
-  detector: Detector
+  detector: Detector      // each chip, for a mosaic
   flatLampRate: number    // e⁻ s⁻¹ per pixel from the flat-field lamp
+  /**
+   * For a camera of several CCDs: where the middle of each lies on the focal
+   * plane, in pixels from the optical axis (along the detectors' x and y).
+   */
+  chips?: { x: number, y: number }[]
+  /** For a camera with a filter wheel: its filters, and the throughput with each. `filter` and `throughput` above are the first's. */
+  filters?: { filter: Filter, throughput: number }[]
 }
+
+/** The camera with one of its filters in the beam (by name); as it is, dust and all, if that one is in already. */
+export function withFilter(inst: Instrument, name: string | undefined): Instrument {
+  if (name === undefined || name === inst.filter.name) return inst
+  const f = inst.filters?.find(x => x.filter.name === name)
+  if (!f) throw new Error(`${inst.id} has no ${name} filter`)
+  return { ...inst, ...f }
+}
+
+/** Half the diagonal of everything the camera images, pixels from the optical axis. */
+export function fieldReach(inst: Instrument): number {
+  const { nx, ny } = inst.detector
+  return Math.max(...(inst.chips ?? [{ x: 0, y: 0 }]).map(c => Math.hypot(Math.abs(c.x) + nx / 2, Math.abs(c.y) + ny / 2)))
+}
+
+/** The field across, arcmin (gaps included). */
+export function fieldWidth(inst: Instrument): number {
+  const span = 2 * Math.max(...(inst.chips ?? [{ x: 0, y: 0 }]).map(c => Math.abs(c.x) + inst.detector.nx / 2))
+  return (span * pixelScaleArcsec(inst)) / 60
+}
+
+/**
+ * Where a chip's middle points (deg), for a camera whose optical axis points
+ * at `p`: so that each chip can be treated as a camera of its own. The
+ * position angle changes too, because north is not parallel across the
+ * field. A chip's own tangent plane and the whole camera's differ in scale by
+ * the square of the angle between them: 1 part in 10⁵ at 10′, 0.02 pixels
+ * across a chip.
+ */
+export function chipPointing(inst: Instrument, p: Pointing, chip: number | undefined): Pointing {
+  const c = chip === undefined ? undefined : inst.chips?.[chip]
+  if (!c) return p
+  const scale = pixelScale(inst)
+  const tp = tangentPlane(p.ra, p.dec)
+  const at = (x: number, y: number) => fromStandard(tp, ...pixelToStandard(x, y, scale, p.rotation, 1, 1))
+  const { ra, dec } = vectorToRadec(at(c.x, c.y))
+  // The direction of +y there, a pixel further on.
+  const local = tangentPlane(ra / DEG, dec / DEG)
+  const [xi, eta] = toStandard(local, at(c.x, c.y + 100))!
+  return { ra: ra / DEG, dec: dec / DEG, rotation: Math.atan2(xi, eta) / DEG }
+}
+
+/** Where a camera points: field centre and position angle of +y, east of north, deg. */
+export interface Pointing { ra: number, dec: number, rotation: number }
 
 export interface Detector {
   nx: number

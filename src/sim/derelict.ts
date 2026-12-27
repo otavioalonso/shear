@@ -16,6 +16,11 @@ import { NOBODY, bodyOf, type Structure, type WorldState } from './world'
 export const DERELICT_ID = 'derelict'
 /** Its camera, at the prime focus (src/content/instruments). */
 export const DERELICT_INSTRUMENT = 'prime-focus'
+/** The camera that came for it and was never fitted: still in its crate on the observing floor. */
+export const MOSAIC_INSTRUMENT = 'mosaic'
+export const DERELICT_CAMERAS = [DERELICT_INSTRUMENT, MOSAIC_INSTRUMENT]
+/** Knowledge it takes to use it: having calibrated the simple camera by hand. */
+export const MOSAIC_REQUIRES = ['calibrated-imaging']
 
 /** How far from the given spot it lies, m: a walk of a few minutes. */
 const DISTANCE = [1200, 2000] as const
@@ -60,7 +65,7 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
   const slip = (rng() < 0.5 ? -1 : 1) * (0.25 + 0.25 * rng())
   const structure: Structure = {
     id: DERELICT_ID, kind: 'telescope', owner: NOBODY, bodyId: body.id,
-    site: [site.x, site.y, site.z], instrumentId: DERELICT_INSTRUMENT,
+    site: [site.x, site.y, site.z], instrumentId: DERELICT_INSTRUMENT, cameras: [...DERELICT_CAMERAS],
     condition: {
       dust: +dust.toFixed(3),
       // Readings to the micrometre, as a digital focuser shows them.

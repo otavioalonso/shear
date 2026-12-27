@@ -1,9 +1,13 @@
+import { GALAXY_COLOURS, SDSS_BANDS, STAR_COLOURS } from './colours.data'
+
 /**
- * Photometry: magnitudes to photons, and star colours.
+ * Photometry: magnitudes to photons, and the colours of stars and galaxies.
  *
  * A filter is described by its effective wavelength, width and the photon
- * flux of a magnitude-0 source (Vega system). Johnson V: 551 nm, 88 nm wide,
+ * flux of a magnitude-0 source. Johnson V (Vega system): 551 nm, 88 nm wide,
  * 3.63e-11 W m⁻² nm⁻¹ at V = 0, i.e. about 1.0e8 photons s⁻¹ m⁻² nm⁻¹.
+ * g, r, i, z are the SDSS's, in AB magnitudes: magnitude 0 is 3631 Jy at
+ * every wavelength (Oke & Gunn 1983).
  */
 
 export interface Filter {
@@ -28,6 +32,67 @@ export const FILTER_V: Filter = {
   lambdaEff: 551,
   width: 88,
   zeroPoint: photonsPerEnergy(3.63e-11, 551),
+}
+
+/**
+ * Photons s⁻¹ m⁻² nm⁻¹ of an AB magnitude 0 source at λ (nm):
+ * f_ν / (h λ), with f_ν = 3631 Jy = 3.631e-23 W m⁻² Hz⁻¹.
+ */
+export const abPhotons = (lambdaNm: number) => 3.631e-23 / (H * lambdaNm)
+
+const sdss = (name: keyof typeof SDSS_BANDS): Filter => {
+  const { lambdaEff, width } = SDSS_BANDS[name]
+  return { name, lambdaEff, width, zeroPoint: abPhotons(lambdaEff) }
+}
+/** The survey filters, blue to near-infrared. */
+export const BANDS = ['g', 'r', 'i', 'z'] as const
+export type Band = typeof BANDS[number]
+export const FILTERS: Record<Band | 'V', Filter> = {
+  g: sdss('g'), r: sdss('r'), i: sdss('i'), z: sdss('z'), V: FILTER_V,
+}
+
+/** Linear interpolation in a table of rising xs, held flat beyond its ends. */
+function lookUp(xs: readonly number[], ys: readonly number[], x: number): number {
+  let k = 1
+  while (k < xs.length - 1 && xs[k] < x) k++
+  const f = Math.max(0, Math.min(1, (x - xs[k - 1]) / (xs[k] - xs[k - 1])))
+  return ys[k - 1] + f * (ys[k] - ys[k - 1])
+}
+
+const isBand = (name: string): name is Band => name in SDSS_BANDS
+
+/**
+ * A star's magnitude in a filter minus its V, from its B − V: the colours of
+ * real dwarf stars' spectra (colours.data.ts). Left out: giants redder than
+ * B − V = 1.4 are up to a magnitude bluer in r − i than dwarfs of the same
+ * B − V; dust (which moves a star almost along the same line); and a
+ * pulsating star's change of colour.
+ */
+export function starColour(bv: number, filter: string): number {
+  if (filter === 'V') return 0
+  if (!isBand(filter)) throw new Error(`no star colours for filter ${filter}`)
+  return lookUp(STAR_COLOURS.bv, STAR_COLOURS[filter], bv)
+}
+/** The most a star can be brighter in this filter than in V, magnitudes. */
+export const reddest = (filter: string) => (isBand(filter) ? Math.max(0, -Math.min(...STAR_COLOURS[filter])) : 0)
+
+/** Galaxy types run from 0 (elliptical) to this (a starburst). */
+export const GALAXY_TYPES = GALAXY_COLOURS.types.length
+
+/**
+ * A galaxy's magnitude in a filter minus its i, by type (0 elliptical, 1 Sbc,
+ * 2 Scd, 3 irregular, 4 and 5 starbursts; in between, a mixture) and
+ * redshift: measured spectra, stretched by 1 + z (colours.data.ts).
+ */
+export function galaxyColour(type: number, z: number, filter: string): number {
+  if (filter === 'i') return 0
+  const table = GALAXY_COLOURS[filter as 'g' | 'r' | 'z' | 'V'] as number[][] | undefined
+  if (!table) throw new Error(`no galaxy colours for filter ${filter}`)
+  const t = Math.max(0, Math.min(table.length - 1.000001, type)), k = Math.floor(t)
+  const n = table[0].length
+  const x = Math.max(0, Math.min(n - 1.000001, z / GALAXY_COLOURS.dz)), j = Math.floor(x), f = x - j
+  const at = (row: number[]) => row[j] + f * (row[j + 1] - row[j])
+  return at(table[k]) + (t - k) * (at(table[k + 1]) - at(table[k]))
 }
 
 /** Photons per second per m² of collecting area in the filter, from a star of magnitude m. */

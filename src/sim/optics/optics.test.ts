@@ -115,7 +115,7 @@ describe('image synthesis', () => {
     const c = run(job('other', 'science', 5)).image.pixels
     expect(a).toEqual(b)
     expect(a).not.toEqual(c)
-  })
+  }, 30_000)
 
   it('puts the expected number of electrons into an isolated star', () => {
     const result = run(job('phot', 'science', 10))

@@ -9,15 +9,16 @@ import { MASK, type Image } from '../pipeline/image'
 import { SIM_DT } from '../player'
 import { gaussian, poisson, seedRandom } from '../random'
 import { apparentDirection } from '../sky/apparent'
-import { photonRate } from '../sky/photometry'
+import { galaxyMagnitude } from '../sky/galaxies'
+import { photonRate, reddest, starColour } from '../sky/photometry'
 import type { SkyModel } from '../sky/model'
 import { fromStandard, pixelToStandard, standardToPixel, tangentPlane, toStandard } from '../sky/projection'
 import { DEEP_DEPTH } from '../sky/synthetic'
 import { lightFainterThan, offsetFrom, profile } from '../sky/resolved'
 import { magnitudeAt } from '../sky/variables'
-import type { Job, Universe } from '../world'
+import { READOUT, type Job, type Universe } from '../world'
 import { addGalaxy, blurVariance } from './galaxy'
-import { collectingArea, pixelScale, pixelScaleArcsec, type Instrument } from './instrument'
+import { chipPointing, collectingArea, fieldReach, pixelScale, pixelScaleArcsec, withFilter, type Instrument } from './instrument'
 import { addPsf, buildPsf } from './psf'
 
 /**
@@ -43,6 +44,10 @@ import { addPsf, buildPsf } from './psf'
 
 /** Zodiacal light far from the ecliptic, V mag per arcsec² (fainter in the main belt than at 1 AU). */
 export const ZODIACAL_V = 23.0
+/** It is sunlight on dust: the Sun's B − V (Ramírez et al. 2012), its slight reddening left out. */
+const SUN_BV = 0.653
+/** A resolved galaxy's light too faint to come apart, B − V: two fifths of it at 0, the rest at 1.2, as its stars are drawn (sky/resolved.ts). */
+const GALAXY_BV = -2.5 * Math.log10(0.4 + 0.6 * 10 ** (-0.4 * 1.2))
 /** Galactic cosmic rays outside a magnetosphere, hits per cm² per second. */
 export const COSMIC_RATE = 4
 const SILICON_DEPTH = 15e-6        // m, depletion depth
@@ -56,6 +61,10 @@ export interface ObservationInput {
   job: Job
   instrument: Instrument
   sky: SkyModel
+  /** Which chip of a mosaic camera (instrument.chips). */
+  chip?: number
+  /** Which of several frames taken in one job, and as what: those of a calibration set, or the parts of a split exposure (`of` how many). */
+  repeat?: { frame: 'bias' | 'flat', index: number } | { frame: 'science', index: number, of: number }
 }
 
 export interface ObservationTruth {
@@ -82,65 +91,85 @@ interface FixedPattern {
 }
 
 const patterns = new Map<string, FixedPattern>()
+/** Patterns kept: a 2048 × 2048 chip's take 32 MB. */
+const PATTERN_LIMIT = 4
 
 /**
  * The detector's fixed patterns: the same for every frame of one camera (so
- * calibration frames can remove them), different between cameras.
+ * calibration frames can remove them), different between cameras, and
+ * between the chips of a mosaic. In a camera with several filters each has
+ * its own flat field: how evenly pixels respond depends on how deep in the
+ * silicon the light is absorbed, and so on its colour. (Taken as unrelated
+ * from filter to filter; in real chips neighbouring bands look alike.)
  */
-function fixedPattern(universe: Universe, structureId: string, inst: Instrument): FixedPattern {
-  const key = `${universe.seed}|${structureId}|${inst.id}`
+function fixedPattern(universe: Universe, structureId: string, inst: Instrument, chip?: number): FixedPattern {
+  const key = `${universe.seed}|${structureId}|${inst.id}|${chip ?? ''}|${inst.filters ? inst.filter.name : ''}`
   const hit = patterns.get(key)
   if (hit) return hit
   const { nx, ny, prnu, vignetting, hotPixelFraction } = inst.detector
-  const rng = seedRandom(contentHash({ seed: universe.seed, structureId, instrument: inst.id, fixed: 1 }))
+  const own = chip === undefined ? {} : { chip }
+  const rng = seedRandom(contentHash({ seed: universe.seed, structureId, instrument: inst.id, fixed: 1, ...own }))
+  const flatRng = inst.filters
+    ? seedRandom(contentHash({ seed: universe.seed, structureId, instrument: inst.id, flat: inst.filter.name, ...own })) : rng
   const flat = new Float32Array(nx * ny)
   const hot = new Float32Array(nx * ny)
-  const cx = (nx - 1) / 2, cy = (ny - 1) / 2
-  const r2max = cx * cx + cy * cy
+  const at = (chip !== undefined && inst.chips?.[chip]) || { x: 0, y: 0 }
+  const cx = (nx - 1) / 2 - at.x, cy = (ny - 1) / 2 - at.y // the optical axis, in this chip's pixels
+  const r2max = inst.chips ? fieldReach(inst) ** 2 : cx * cx + cy * cy
   for (let y = 0; y < ny; y++) {
     for (let x = 0; x < nx; x++) {
       const i = y * nx + x
       const r2 = ((x - cx) ** 2 + (y - cy) ** 2) / r2max
-      flat[i] = (1 - vignetting * r2) * (1 + prnu * gaussian(rng))
+      flat[i] = (1 - vignetting * r2) * (1 + prnu * gaussian(flatRng))
       hot[i] = rng() < hotPixelFraction ? 50 + 950 * rng() : 1
     }
   }
   const columnBias = Float32Array.from({ length: nx }, () => 2 * gaussian(rng))
   const pattern = { flat, hot, columnBias }
+  if (patterns.size >= PATTERN_LIMIT) patterns.delete(patterns.keys().next().value!)
   patterns.set(key, pattern)
   return pattern
 }
 
 export function synthesize(input: ObservationInput): ObservationResult {
-  const { universe, body, structureId, job, instrument: inst, sky } = input
+  const { universe, body, structureId, job, sky, chip, repeat } = input
+  const inst = withFilter(input.instrument, job.request.filter)
+  const band = inst.filter.name
   const { nx, ny } = inst.detector
   const req = job.request
-  const t = req.exposure
-  const rng = seedRandom(contentHash({ seed: universe.seed, job: job.id, structureId }))
-  const fixed = fixedPattern(universe, structureId, inst)
+  const frame = repeat?.frame ?? (req.frame === 'calibration' ? 'flat' : req.frame)
+  const parts = repeat?.frame === 'science' ? repeat.of : 1
+  const t = frame === 'bias' ? 0 : req.exposure / parts
+  // Exposures in several filters, one after another, share one slew: the telescope tracks on while the wheel turns.
+  const slew = req.filter && job.id.endsWith(`.${req.filter}`) ? job.id.slice(0, -req.filter.length - 1) : job.id
+  const mount = seedRandom(contentHash({ seed: universe.seed, job: slew, structureId }))
+  const fixed = fixedPattern(universe, structureId, inst, chip)
 
-  const startJD = julianDate(universe.epochJD, job.startTick * SIM_DT)
+  const startJD = julianDate(universe.epochJD, job.startTick * SIM_DT) + (parts > 1 ? (repeat!.index * (t + READOUT)) / 86400 : 0)
   const midJD = startJD + t / 2 / 86400
   const observer = body.params.orbit
     ? helioPosition(body.params.orbit, midJD).divideScalar(AU)
     : new Vector3()
 
-  // Where the mount really points.
-  const truePointing = {
-    ra: req.ra + (inst.pointingError * gaussian(rng)) / Math.max(0.05, Math.cos(req.dec * DEG)),
-    dec: Math.max(-90, Math.min(90, req.dec + inst.pointingError * gaussian(rng))),
-    rotation: req.rotation + inst.rotationError * gaussian(rng),
-  }
+  // Where the mount really points; and this chip, if the camera has several.
+  const truePointing = chipPointing(inst, {
+    ra: req.ra + (inst.pointingError * gaussian(mount)) / Math.max(0.05, Math.cos(req.dec * DEG)),
+    dec: Math.max(-90, Math.min(90, req.dec + inst.pointingError * gaussian(mount))),
+    rotation: req.rotation + inst.rotationError * gaussian(mount),
+  }, chip)
+  // All chips share the mount's error; each has noise of its own.
+  const rng = chip === undefined && !repeat ? mount
+    : seedRandom(contentHash({ seed: universe.seed, job: job.id, structureId, chip: chip ?? 0, ...(repeat ?? {}) }))
 
   const electrons = new Float64Array(nx * ny)
   const truthStars: ObservationTruth['stars'] = []
   const truthGalaxies: ObservationTruth['galaxies'] = []
   const area = collectingArea(inst)
 
-  if (req.frame === 'science') {
+  if (frame === 'science') {
     // Zodiacal background.
     const pixArea = pixelScaleArcsec(inst) ** 2
-    const bg = photonRate(ZODIACAL_V, inst.filter) * pixArea * area * inst.throughput * t
+    const bg = photonRate(ZODIACAL_V + starColour(SUN_BV, band), inst.filter) * pixArea * area * inst.throughput * t
     electrons.fill(bg)
 
     // Stars.
@@ -150,7 +179,8 @@ export function synthesize(input: ObservationInput): ObservationResult {
     // Everything that gives a third of an electron or more. The cone reaches
     // 2′ past the corners: room for parallax and proper motion since J2000
     // (at most 1′ for the stars we have), and for the edges of large galaxies.
-    const magLimit = Math.min(DEEP_DEPTH, -2.5 * Math.log10(0.3 / (photonRate(0, inst.filter) * perStar)))
+    const depth = -2.5 * Math.log10(0.3 / (photonRate(0, inst.filter) * perStar)) // in this filter
+    const magLimit = Math.min(DEEP_DEPTH, depth + reddest(band)) // V of a star that could be that bright in it
     const cone = {
       ra: truePointing.ra * DEG, dec: truePointing.dec * DEG, radius: halfDiagonal * 1.05 + 120 * ARCSEC, magLimit,
     }
@@ -163,7 +193,7 @@ export function synthesize(input: ObservationInput): ObservationResult {
     // arcminutes, so it is worked out on a grid of 16 pixels and drawn in between.
     for (const g of sky.resolved(cone)) {
       const share = lightFainterThan(g, magLimit)
-      const rate = photonRate(g.centralV, inst.filter) * share * pixArea * perStar
+      const rate = photonRate(g.centralV + starColour(GALAXY_BV, band), inst.filter) * share * pixArea * perStar
       const step = 16, gx = Math.ceil(nx / step) + 1, gy = Math.ceil(ny / step) + 1
       const grid = new Float64Array(gx * gy)
       for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) {
@@ -184,7 +214,7 @@ export function synthesize(input: ObservationInput): ObservationResult {
       const R = psf.radius
       if (x < -R || y < -R || x > nx - 1 + R || y > ny - 1 + R) continue
       const vmag = s.variable ? magnitudeAt(s.variable, midJD, at) : s.vmag
-      const e = photonRate(vmag, inst.filter) * perStar
+      const e = photonRate(vmag + starColour(s.bv, band), inst.filter) * perStar
       addPsf(psf, electrons, nx, ny, x, y, e)
       if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
         truthStars.push({ id: s.id, x, y, vmag, electrons: e, source: s.source })
@@ -192,17 +222,17 @@ export function synthesize(input: ObservationInput): ObservationResult {
     }
     // Galaxies do not move.
     const blur = blurVariance(inst)
-    for (const g of sky.galaxies(cone)) {
+    for (const g of sky.galaxies({ ...cone, magLimit: depth, filter: band })) {
       const std = toStandard(tp, radecToVector(g.ra, g.dec))
       if (!std) continue
       const [x, y] = standardToPixel(std[0], std[1], scale, truePointing.rotation, nx, ny)
-      const e = photonRate(g.vmag, inst.filter) * perStar
+      const e = photonRate(galaxyMagnitude(g, band), inst.filter) * perStar
       addGalaxy(electrons, nx, ny, g, x, y, e, pixelScaleArcsec(inst), truePointing.rotation, blur)
       if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
         truthGalaxies.push({ id: g.id, x, y, vmag: g.vmag, electrons: e, redshift: g.redshift, e1: g.e1, e2: g.e2, discScale: g.discScale })
       }
     }
-  } else if (req.frame === 'flat') {
+  } else if (frame === 'flat') {
     electrons.fill(inst.flatLampRate * t)
   }
 
@@ -210,7 +240,7 @@ export function synthesize(input: ObservationInput): ObservationResult {
   for (let i = 0; i < electrons.length; i++) electrons[i] *= fixed.flat[i]
 
   // Dark current, with hot pixels (not in a zero-length bias frame).
-  if (req.frame !== 'bias') {
+  if (frame !== 'bias') {
     const d = inst.detector.darkCurrent * t
     for (let i = 0; i < electrons.length; i++) electrons[i] += d * fixed.hot[i]
   }
@@ -221,7 +251,7 @@ export function synthesize(input: ObservationInput): ObservationResult {
 
   // Cosmic rays during the exposure (and during readout, ignored).
   const mask = new Uint8Array(nx * ny)
-  if (req.frame !== 'bias' && t > 0) {
+  if (frame !== 'bias' && t > 0) {
     const pix = inst.detector.pixelSize
     const areaCm2 = nx * ny * pix * pix * 1e4
     const hits = poisson(rng, COSMIC_RATE * areaCm2 * t)
@@ -248,6 +278,13 @@ export function synthesize(input: ObservationInput): ObservationResult {
   // Full well: excess charge bleeds up and down the column.
   const full = inst.detector.fullWell
   for (let x = 0; x < nx; x++) {
+    // A column with more charge than it can hold fills up, and the rest is lost off its ends.
+    let total = 0
+    for (let y = 0; y < ny; y++) total += counts[y * nx + x]
+    if (total >= full * ny) {
+      for (let y = 0; y < ny; y++) { counts[y * nx + x] = full; mask[y * nx + x] |= MASK.SATURATED }
+      continue
+    }
     for (let y = 0; y < ny; y++) {
       const i = y * nx + x
       let excess = counts[i] - full
@@ -290,15 +327,16 @@ export function synthesize(input: ObservationInput): ObservationResult {
       pixels,
       // The raw frame carries only what the camera itself knows: nothing.
       header: {
-        frame: req.frame,
+        frame,
         exposure: t,
         instrumentId: inst.id,
         structureId,
         jobId: job.id,
         ...(req.target ? { target: req.target } : {}),
         startJD,
-        filter: inst.filter.name,
-        pointing: { ra: req.ra, dec: req.dec, rotation: req.rotation },
+        filter: band,
+        ...(chip === undefined ? {} : { chip }),
+        pointing: chipPointing(inst, { ra: req.ra, dec: req.dec, rotation: req.rotation }, chip),
         pixelScale: pixelScaleArcsec(inst),
         gain,
         readNoise,

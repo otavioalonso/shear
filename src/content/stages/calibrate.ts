@@ -6,6 +6,7 @@ import { solveField } from '../../sim/pipeline/match'
 import { ARCSEC, DEG } from '../../sim/astro/constants'
 import { vectorToRadec } from '../../sim/astro/frames'
 import { apparentDirection } from '../../sim/sky/apparent'
+import { starColour } from '../../sim/sky/photometry'
 import { fromStandard, tangentPlane, toStandard } from '../../sim/sky/projection'
 import { KIND, NO_MAG, type CalibratedCatalog, type SourceCatalog } from '../products'
 
@@ -15,12 +16,13 @@ import { KIND, NO_MAG, type CalibratedCatalog, type SourceCatalog } from '../pro
  * of detections is matched to them by voting on the offset (over a range of
  * small rotations), and a linear astrometric solution is fitted to the
  * matches. The same matches give the photometric zero point: the magnitude
- * of a source that gives 1 e⁻ per second.
+ * of a source that gives 1 e⁻ per second. Magnitudes are in the frame's own
+ * filter: the known stars' are worked out from their V and B − V.
  */
 
 export const stage: Stage = {
   id: 'calibrate',
-  version: '3',
+  version: '4',
   name: 'Plate solve (automatic)',
   description:
     'Match your detections to known stars to find exactly where the telescope pointed, turn pixel positions into '
@@ -53,7 +55,7 @@ export const stage: Stage = {
     const refs = known.flatMap(s => {
       apparentDirection(s.ra, s.dec, s.pmra, s.pmdec, s.parallax, midJD, observer, dir)
       const st = toStandard(tp, dir)
-      return st ? [{ id: s.id, vmag: s.vmag, xi: st[0], eta: st[1], steady: !s.variable }] : []
+      return st ? [{ id: s.id, vmag: s.vmag, mag: s.vmag + starColour(s.bv, header.filter), xi: st[0], eta: st[1], steady: !s.variable }] : []
     })
 
     // Usable detections: not saturated, not on an edge, brightest first.
@@ -75,7 +77,7 @@ export const stage: Stage = {
     const t = header.exposure
     const zps = matches
       .filter(p => refs[p.r].steady && cat.flux[p.d] > 20 * cat.fluxErr[p.d])
-      .map(p => refs[p.r].vmag + 2.5 * Math.log10(cat.flux[p.d] / t))
+      .map(p => refs[p.r].mag + 2.5 * Math.log10(cat.flux[p.d] / t))
     const zp = zps.length ? median(zps) : NaN
     const zpScatter = zps.length > 2 ? 1.4826 * median(zps.map(z => Math.abs(z - zp))) : NaN
 

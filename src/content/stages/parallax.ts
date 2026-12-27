@@ -16,7 +16,9 @@ import {
  * Schlesinger (1910) and CCD programmes since Monet et al. (1992, AJ 103, 638).
  *
  * 1. Every frame's positions are put on the standard coordinates (ξ east,
- *    η north) its header nominally implies (pixel scale, field rotation),
+ *    η north) implied by its pixel scale and by where north is: from the
+ *    known stars in it (the astrometry stage), since the mount's word is good
+ *    to 0.3° only, which would turn 1″ a year of motion by 5 mas a year;
  *    then aligned to a master frame by voting on offsets of bright stars.
  * 2. Reference stars: faint, unnamed, point-like sources seen in most
  *    frames (galaxies are left out: their centres are measured worse than
@@ -130,7 +132,7 @@ interface Frame {
 
 export const stage: Stage = {
   id: 'parallax',
-  version: '2',
+  version: '3',
   name: 'Parallax and proper motion',
   description:
     'Tie repeated frames of one field to its faint background stars, then fit the bend in each nearby star\'s path '
@@ -182,7 +184,7 @@ export const stage: Stage = {
       const scale = cat.header.pixelScale * ARCSEC
       const u: number[] = [], v: number[] = [], s2: number[] = [], good: boolean[] = []
       for (let i = 0; i < cat.x.length; i++) {
-        const [xi, eta] = pixelToStandard(cat.x[i], cat.y[i], scale, cat.header.pointing.rotation, cat.width, cat.height)
+        const [xi, eta] = pixelToStandard(cat.x[i], cat.y[i], scale, cat.rotation ?? cat.header.pointing.rotation, cat.width, cat.height)
         u.push(xi / ARCSEC); v.push(eta / ARCSEC)
         s2.push(((cat.xErr[i] ** 2 + cat.yErr[i] ** 2) / 2) * cat.header.pixelScale ** 2)
         good.push(!(cat.flags[i] & (MASK.SATURATED | MASK.COSMIC | MASK.EDGE | MASK.BLENDED)) && Number.isFinite(cat.xErr[i]))

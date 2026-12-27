@@ -3,8 +3,8 @@ import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
-import { claimNearby, cleanNearby, interact, interactPrompt } from './actions'
-import { processFinishedJobs, readoutStatus, reduceProgrammes } from './jobs'
+import { claimNearby, cleanNearby, swapCamera, interact, interactPrompt } from './actions'
+import { processFinishedJobs, readoutStatus, reduceMosaics, reduceProgrammes } from './jobs'
 import ConsoleSeat from './ConsoleSeat'
 import Menus from './Menus'
 import Objectives from './Objectives'
@@ -49,7 +49,7 @@ export default function Overlay() {
   }, [])
 
   useEffect(() => {
-    const id = window.setInterval(() => { processFinishedJobs(); reduceProgrammes() }, 250)
+    const id = window.setInterval(() => { processFinishedJobs(); reduceMosaics(); reduceProgrammes() }, 250)
     return () => window.clearInterval(id)
   }, [])
 
@@ -80,6 +80,7 @@ export default function Overlay() {
       else if (e.code === 'KeyE') { const seat = interact(); if (seat) sit(seat) }
       else if (e.code === 'KeyF') claimNearby()
       else if (e.code === 'KeyC') cleanNearby()
+      else if (e.code === 'KeyX') swapCamera()
       else if (e.code === 'KeyZ') setOverlay('wait')
     }
     window.addEventListener('keydown', onKey)

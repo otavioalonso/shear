@@ -2,6 +2,7 @@ import { DEG } from '../astro/constants'
 import { radecToVector } from '../astro/frames'
 import type { StarCatalog } from './catalog'
 import { vCompleteness } from './gaia'
+import { surveyRedshifts, type SurveyRedshift } from './fields'
 import { galaxiesInCone, type SkyGalaxy } from './galaxies'
 import { maxPixelRadius, pixToVec, queryCone, vecToPix } from './healpix'
 import { resolvedNear, resolvedStars, type ResolvedGalaxy } from './resolved'
@@ -48,6 +49,8 @@ export interface ConeQuery {
   dec: number       // rad
   radius: number    // rad
   magLimit: number
+  /** The filter magLimit is meant in, for galaxies (default V; stars are always listed by V). */
+  filter?: string
 }
 
 export interface SkyModel {
@@ -60,6 +63,8 @@ export interface SkyModel {
   nearby(): SkyStar[]
   /** The known variable stars, brightest first. */
   variables(): readonly VariableStar[]
+  /** Redshifts measured long ago with spectrographs, in the deep fields only (sky/fields.ts). */
+  redshifts?(q: Pick<ConeQuery, 'ra' | 'dec' | 'radius'>): SurveyRedshift[]
   /** Galaxies near enough to come apart into stars that reach into this cone; their stars are in `stars`. */
   resolved(q: ConeQuery): ResolvedGalaxy[]
   /**
@@ -158,13 +163,14 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
 
   const model: SkyModel = {
     reference: q => model.stars({ ...q, magLimit: Math.min(q.magLimit, REFERENCE_DEPTH) }),
-    galaxies: q => galaxiesInCone(seed, radecToVector(q.ra, q.dec), q.radius, q.magLimit),
+    galaxies: q => galaxiesInCone(seed, radecToVector(q.ra, q.dec), q.radius, q.magLimit, q.filter),
     nearby: () => {
       const out: SkyStar[] = []
       for (let i = 0; i < catalog.count; i++) if (catalog.parallax[i] >= 100) out.push(catalogStar(i))
       return out
     },
     variables: () => variables,
+    redshifts: q => surveyRedshifts(seed, q.ra, q.dec, q.radius),
     resolved: q => resolvedNear(radecToVector(q.ra, q.dec), q.radius),
     pending: q => tilesIn(q).pending,
     stars(q) {

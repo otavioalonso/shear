@@ -3,7 +3,8 @@ import { DEG } from '../astro/constants'
 import { radecToVector } from '../astro/frames'
 import { addGalaxy, HALF_LIGHT } from '../optics/galaxy'
 import { cellsInCone } from './cells'
-import { discEllipticity, galaxiesBrighterThan, galaxiesInCone, vMinusI, type SkyGalaxy } from './galaxies'
+import { discEllipticity, galaxiesBrighterThan, galaxiesInCone, type SkyGalaxy } from './galaxies'
+import { galaxyColour } from './photometry'
 import { countsBrighterThan, DEEP_DEPTH, deepLatitudeFactor, deepStarsInCone } from './synthetic'
 
 const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]
@@ -66,13 +67,14 @@ describe('simulated galaxies', () => {
   })
 
   it('redden with redshift, ellipticals most', () => {
-    expect(vMinusI(0, true)).toBeGreaterThan(vMinusI(0, false))
-    expect(vMinusI(0.5, true)).toBeGreaterThan(vMinusI(0, true) + 0.5)
+    const colour = (type: number, redshift: number) => galaxyColour(type, redshift, 'V')
+    expect(colour(0, 0)).toBeGreaterThan(colour(3, 0))
+    expect(colour(0, 0.5)).toBeGreaterThan(colour(0, 0) + 0.5)
   })
 })
 
 describe('a galaxy on the detector', () => {
-  const g: SkyGalaxy = { id: 'g', ra: 0, dec: 0, imag: 20, vmag: 20, redshift: 0, discScale: 5, bulge: 0, bulgeRadius: 1, e1: 0.3, e2: 0 }
+  const g: SkyGalaxy = { id: 'g', ra: 0, dec: 0, imag: 20, vmag: 20, redshift: 0, type: 2, discScale: 5, bulge: 0, bulgeRadius: 1, e1: 0.3, e2: 0 }
   const n = 401, c = 200
   const draw = (over: Partial<SkyGalaxy>, rotation = 0, blur = 0.1) => {
     const img = new Float64Array(n * n)

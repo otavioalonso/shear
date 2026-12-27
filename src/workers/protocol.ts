@@ -46,7 +46,19 @@ export interface ReduceRequest {
   meta: { createdBy: string, createdTick: number }
 }
 
-export type ComputeRequest = ObserveRequest | StageRequest | ReduceRequest
+/** Read out and reduce a job of a mosaic camera (content/mosaic.ts): a calibration set, or with one, an exposure. */
+export interface MosaicRequest {
+  type: 'mosaic'
+  universe: Universe
+  body: BodyParams
+  job: Job
+  instrumentId: string
+  /** The master frames in the job's filter; not for calibration sets. */
+  calibration?: DataProduct
+  meta: { createdBy: string, createdTick: number }
+}
+
+export type ComputeRequest = ObserveRequest | StageRequest | ReduceRequest | MosaicRequest
 
 export interface ComputeResult {
   products: DataProduct[]

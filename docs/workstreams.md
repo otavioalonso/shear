@@ -37,7 +37,10 @@ playable end to end. Everything below builds on it.
 - **Done:** galaxies to i = 25.5 with published counts, redshifts, sizes and
   ellipticities (LSST Science Book; Miller et al. 2013), bulge and disc drawn
   through the telescope's blur (`src/sim/optics/galaxy.ts`), and simulated
-  stars to V = 25. Not yet: clustering, shear, spiral arms, and the bright
+  stars to V = 25. Their colours in g, r, i, z come from measured spectra of
+  six types, redshifted (`colours.data.ts`, built by
+  `tools/data/build_colours.py`). Eight deep fields hold an old redshift
+  survey (`fields.ts`). Not yet: clustering, shear, spiral arms, and the bright
   named galaxies from a real catalog (OpenNGC).
 - **Plan:** luminosity function and n(z); Sérsic profiles with size–magnitude
   relations; intrinsic ellipticities; a lognormal convergence field with the
@@ -61,15 +64,19 @@ playable end to end. Everything below builds on it.
 ### I1. Optics and detector realism
 - **Owns:** `src/sim/optics/` (except the `Instrument` contract), new
   filters in `src/sim/sky/photometry.ts`.
+- **Done:** g, r, i, z as the SDSS camera measured them, and star and galaxy
+  colours in them; several chips and several filters to an instrument
+  (`Instrument.chips`, `filters`).
 - **Plan:** polychromatic PSF integrated over the filter; field-dependent
-  aberrations; colour terms (stars of different temperatures through real
-  filter curves); dark frames used by the pipeline (a master-dark stage);
+  aberrations; star colours that vary at a given B − V (giants, metals: now
+  every star is a dwarf on one line); dark frames used by the pipeline (a master-dark stage);
   charge-transfer and brighter-fatter effects later.
 - **Done when:** each effect has a test against its formula, and the First
   Light test still passes.
 
 ### I2. More instruments and upgrades
 - **Owns:** `src/content/instruments/` (new files only).
+- **Done:** the 4 m's old camera, the 0.9 m's, and the 4 m's mosaic.
 - **Plan:** a sequence from the seed camera to a survey camera (apertures,
   detectors, cooled sensors, filter wheels), each like real hardware.
 - **Done when:** contract tests pass; each instrument's limiting magnitude
@@ -129,6 +136,17 @@ playable end to end. Everything below builds on it.
   for long baselines), a parallax fit. Uses the real parallaxes and proper motions in the catalog.
 - **Done when:** the campaign completes in a test using simulated epochs, and
   the measured parallaxes match the catalog within their errors.
+
+### A3. Colours and photometric redshifts
+- **Done:** the True Colours campaign (`true-colours.ts`): `colour-image`
+  (Lupton et al. 2004), `colours` (matched catalog, checked on the stellar
+  locus) and `photo-z` (template fitting with a magnitude prior: Benítez
+  2000), tested against the true redshifts: scatter about 0.06 (1 + z) at
+  i < 23, with 14 % failures.
+- **Next:** more templates than nature's (the sky's galaxies are made of the
+  same six spectra that the fit uses, so its errors are only noise and
+  confusion; real surveys are limited by templates that do not match);
+  self-calibrating the zero points on the locus; stacked exposures.
 
 ### A2. Weak-lensing stages
 - **Depends on:** S2.
@@ -241,8 +259,16 @@ playable end to end. Everything below builds on it.
   Tololo: a Cassegrain camera (`cassegrain-09.ts`: f/7.5, 0.73″ pixels, 12.5′
   field) for the stars too bright for the big mirror. Locked until First
   Light is done (`Structure.requires`).
-- **Next:** a mosaic camera with a wide field and filters, as the Mayall and
-  the Blanco got (Mosaic, DECam): the upgrade that makes a survey possible.
+- **Done (the mosaic camera):** in a crate on the observing floor (schema 6,
+  `Structure.cameras`), swapped with the old camera by hand (X). Four 2048²
+  CCDs behind g, r, i, z filters, 29′ across, like the Big Throughput Camera
+  that Bernstein and Tyson built for the Blanco. One command exposes in
+  several filters, one job each; each exposure is split in three to reject
+  cosmic rays, which are many here. Its own data system
+  (`src/content/mosaic.ts`, in the workers) reduces every frame with the
+  First Light stages; raw frames, 17 million pixels each, are not kept. An
+  exposure takes about a minute of one core, a calibration set half that.
+- **Next:** programmes for the mosaic (a survey: many fields, many visits).
   Reflections in the mirror. Closing the dome; a lift; the data centre (racks that need power and
   cooling, where heavy stages run); more building plans, from content files.
 

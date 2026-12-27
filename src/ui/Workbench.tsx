@@ -69,7 +69,8 @@ function Findings({ product }: { product: DataProduct }) {
   )
 }
 
-const PLOTTED: string[] = [KIND.LIGHT_CURVES, KIND.VARIABLE_CATALOG, KIND.PERIOD_LUMINOSITY, KIND.GALAXY_DISTANCE]
+const PLOTTED: string[] = [KIND.LIGHT_CURVES, KIND.VARIABLE_CATALOG, KIND.PERIOD_LUMINOSITY, KIND.GALAXY_DISTANCE,
+  KIND.MOSAIC_CALIBRATION, KIND.COLOUR_CATALOG, KIND.PHOTOMETRIC_REDSHIFTS]
 
 /** The selected product: an image (catalogs drawn over theirs), or its plots. */
 export function ViewerPanel({ wb }: { wb: WorkbenchState }) {
@@ -158,9 +159,9 @@ export function StagePanel({ wb }: { wb: WorkbenchState }) {
       </select>
       <p className="note">{stage.description}</p>
       {groups.length > 1 && (
-        <label className="param"><span>Telescope</span>
+        <label className="param"><span>{groups.some(g => g.includes('|')) ? 'Field' : 'Telescope'}</span>
           <select value={group} onChange={e => chooseGroup(e.target.value)}>
-            {groups.map(g => <option key={g} value={g}>{telescopeName(g)}</option>)}
+            {groups.map(g => <option key={g} value={g}>{g.split('|')[1] ?? telescopeName(g)}</option>)}
           </select>
         </label>
       )}

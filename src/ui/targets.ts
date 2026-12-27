@@ -4,6 +4,7 @@ import { vectorToRadec } from '../sim/astro/frames'
 import { fillTime, type Instrument } from '../sim/optics/instrument'
 import { apparentDirection } from '../sim/sky/apparent'
 import { clearOfSun, nextUp, type ProgrammeTarget } from '../sim/programme'
+import { DEEP_FIELDS, type DeepField } from '../sim/sky/fields'
 import { RESOLVED } from '../sim/sky/resolved'
 import { brightest } from '../sim/sky/variables'
 import { bodyOf, worldTime, type WorldState } from '../sim/world'
@@ -52,6 +53,18 @@ export function programmeChoices(world: WorldState, structureId: string, sky: Sk
   }))
   return [...galaxies, ...stars].filter(visible)
 }
+
+/** The deep fields, those up now first, then in the order they rise; those too close to the Sun or never up are left out. */
+export function deepFields(world: WorldState, structureId: string): (DeepField & { rises: number })[] {
+  const s = world.structures[structureId]
+  const body = bodyOf(world, s.bodyId), t = worldTime(world)
+  return DEEP_FIELDS.filter(f => clearOfSun(body, world.universe.epochJD, t, f.ra, f.dec)).flatMap(f => {
+    const up = nextUp(body, s.site, f.ra, f.dec, t, DEEP_FIELD_TIME)
+    return up === null ? [] : [{ ...f, rises: Math.max(0, up - t) }]
+  }).sort((a, b) => a.rises - b.rises)
+}
+/** Seconds a field should stay up: four filters of two minutes. */
+const DEEP_FIELD_TIME = 700
 
 /** Shortest exposure the shutter makes, s. */
 export const MIN_EXPOSURE = 0.1

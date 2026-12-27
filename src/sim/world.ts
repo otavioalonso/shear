@@ -8,8 +8,8 @@ import {
 } from './player'
 import type { OpticsState } from './optics/condition'
 import { planSlew, pointingAt, type Pointing, type Slew } from './mount'
-import { placeSmallDome } from './derelict'
-import { FIXTURE_REACH, TELESCOPE_REACH, buildObservatory, outerRadius, roomAt, toFixed, type Building } from './observatory'
+import { DERELICT_CAMERAS, DERELICT_ID, MOSAIC_INSTRUMENT, MOSAIC_REQUIRES, placeSmallDome } from './derelict'
+import { FIXTURE_REACH, TELESCOPE_REACH, buildObservatory, cameraCrate, outerRadius, roomAt, toFixed, type Building } from './observatory'
 import { MAX_TARGETS, MAX_VISITS, SUN_AVOIDANCE, clearOfSun, gapAfter, nextUp, nextVisit, type Programme, type ProgrammeTarget } from './programme'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
@@ -55,7 +55,9 @@ export interface Structure {
   owner: string           // player id, or NOBODY for an abandoned structure anyone may claim
   bodyId: string
   site: Vec3              // body-fixed position on the surface
-  instrumentId?: string   // for telescopes: which instrument (content/instruments)
+  instrumentId?: string   // for telescopes: which instrument is on it (content/instruments)
+  /** Every instrument there is for it, the one on it included; it can be changed by hand (absent: just the one). */
+  cameras?: string[]
   /** For telescopes that can get dirty and out of focus (absent: perfect optics). */
   condition?: TelescopeCondition
   /** A building that goes with it: walls to walk between, a control room (observatory.ts). */
@@ -87,6 +89,8 @@ export interface Job {
   kind: 'observation'
   owner: string
   structureId: string
+  /** The instrument that was on the telescope. */
+  instrumentId?: string
   request: ObservationRequest
   startTick: number
   endTick: number
@@ -104,18 +108,41 @@ export interface Job {
  * compute it, and any other can check it (sim/optics/synthesize.ts).
  */
 export interface ObservationRequest {
-  frame: 'science' | 'bias' | 'dark' | 'flat'
+  /** 'calibration': CALIBRATION_FRAMES bias frames, then as many flats, in one go. */
+  frame: 'science' | 'bias' | 'dark' | 'flat' | 'calibration'
   exposure: number      // s
   ra: number            // deg, ICRS, of the field centre
   dec: number           // deg
   rotation: number      // deg, position angle of the detector's +y axis, east of north
   /** What the observer calls the field, e.g. a star's name (a label only). */
   target?: string
+  /** The filter in the beam, for a camera with a filter wheel. */
+  filter?: string
 }
+
+/** Bias frames, and flats, in a calibration set. */
+export const CALIBRATION_FRAMES = 5
+/** s: to read the detectors out, and meanwhile turn the filter wheel, between the frames of a sequence. As long as DECam takes (Flaugher et al. 2015). */
+export const READOUT = 20
+/** Filters a sequence may have. */
+const MAX_FILTERS = 6
+
+/**
+ * A science exposure through a filter wheel is taken in this many equal
+ * parts: no magnetic field and hardly any air shield this world, and a cosmic
+ * ray strikes every square centimetre four times a second. What is in one
+ * part and not in the others is not a star. (Hubble's cameras do the same.)
+ */
+export const SPLITS = 3
+
+/** How long a request keeps the shutter and electronics busy, s. */
+export const durationOf = (r: ObservationRequest) => (r.frame === 'calibration' ? CALIBRATION_FRAMES * (r.exposure + 2 * READOUT)
+  : r.frame === 'science' && r.filter ? r.exposure + (SPLITS - 1) * READOUT : r.exposure)
 
 /** Discrete, validated changes to the world (unlike per-tick movement input). */
 export type Command =
-  | { type: 'observe', player: string, id: string, structureId: string, request: ObservationRequest }
+  /** With `filters`: one exposure in each, one after another, as jobs `id.filter`. */
+  | { type: 'observe', player: string, id: string, structureId: string, request: ObservationRequest, filters?: string[] }
   | { type: 'complete-step', player: string, campaignId: string, stepId: string }
   | { type: 'learn', player: string, knowledgeId: string }
   /**
@@ -130,6 +157,8 @@ export type Command =
   | { type: 'clean', player: string, structureId: string }
   /** Turn your telescope's focuser to a reading (mm); next to it, or from its powered control room. */
   | { type: 'focus', player: string, structureId: string, position: number }
+  /** Take the camera off your telescope and put another of its cameras on, by hand, with the crane; at the telescope. */
+  | { type: 'mount-camera', player: string, structureId: string, instrumentId: string }
   /** Throw the main breaker of your structure's building; at the breaker panel. */
   | { type: 'power', player: string, structureId: string }
   /** Set your telescope to visit each target `visits` times, `interval` seconds apart on average, on its own. */
@@ -142,7 +171,7 @@ export type Command =
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 5
+export const WORLD_SCHEMA = 6
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -281,24 +310,43 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       if (s.owner !== cmd.player) return fail('not your telescope')
       if (s.building && !s.building.powered) return fail('no power: throw the main breaker')
       const r = cmd.request
-      const frames = ['science', 'bias', 'dark', 'flat']
+      const frames = ['science', 'bias', 'dark', 'flat', 'calibration']
       if (!frames.includes(r?.frame) || !(r.exposure >= 0 && r.exposure <= 3600)
         || ![r.ra, r.dec, r.rotation].every(Number.isFinite) || Math.abs(r.dec) > 90) {
         return fail('bad request')
       }
-      if (r.frame === 'science' || r.frame === 'flat') {
+      const { filters } = cmd
+      if (r.filter !== undefined && !ID_RE.test(r.filter)) return fail('bad filter')
+      if (filters !== undefined && !(Array.isArray(filters) && filters.length >= 1 && filters.length <= MAX_FILTERS
+        && new Set(filters).size === filters.length && filters.every(f => typeof f === 'string' && ID_RE.test(`${cmd.id}.${f}`)))) return fail('bad filters')
+      // The mosaic has a filter wheel and makes its own calibration sets; the old camera has one filter, fixed.
+      const wheel = s.instrumentId === MOSAIC_INSTRUMENT
+      if (wheel !== (filters !== undefined || r.filter !== undefined)) return fail(wheel ? 'choose a filter' : 'this camera has only one filter')
+      if (wheel !== (r.frame === 'calibration') && r.frame !== 'science') return fail(wheel ? 'this camera takes its bias and flats together' : 'this camera takes bias and flats one by one')
+      if (r.frame === 'science' || r.frame === 'flat' || r.frame === 'calibration') {
         if (r.exposure <= 0) return fail('exposure must be positive')
       }
       if (r.frame === 'science') {
         const body = bodyOf(world, s.bodyId)
         if (altitudeAt(body, t, s.site, r.ra, r.dec) < 5) return fail('target below the horizon')
+        const last = t + (filters?.length ?? 1) * (r.exposure + SPLITS * READOUT)
+        if (filters && altitudeAt(body, last, s.site, r.ra, r.dec) < 5) return fail('it sets before the last filter')
         if (!clearOfSun(body, world.universe.epochJD, t, r.ra, r.dec)) return fail(`too close to the Sun (keep ${SUN_AVOIDANCE}° away)`)
       }
       // Only one exposure at a time per telescope.
       for (const j of Object.values(world.jobs)) {
         if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
       }
-      startExposure(world, s, cmd.id, cmd.player, r, world.tick)
+      if (!filters) {
+        startExposure(world, s, cmd.id, cmd.player, r, world.tick)
+        return { ok: true }
+      }
+      let tick = world.tick
+      for (const filter of filters) {
+        const id = `${cmd.id}.${filter}`
+        startExposure(world, s, id, cmd.player, { ...r, filter }, tick)
+        tick = world.jobs[id].endTick + Math.ceil(READOUT / SIM_DT)
+      }
       return { ok: true }
     }
     case 'programme': {
@@ -307,6 +355,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       if (!s || s.kind !== 'telescope') return fail('no such telescope')
       if (s.owner !== cmd.player) return fail('not your telescope')
       if (s.building && !s.building.powered) return fail('no power: throw the main breaker')
+      if (s.instrumentId === MOSAIC_INSTRUMENT) return fail('programmes need the old camera: mount it first')
       if (Object.values(world.programmes).some(p => p.structureId === s.id)) return fail('it is already running a programme')
       const { targets, visits, interval } = cmd
       if (!Array.isArray(targets) || !targets.length || targets.length > MAX_TARGETS) return fail(`choose 1 to ${MAX_TARGETS} targets`)
@@ -341,6 +390,22 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       const at = toInertial(body, t, toFixed(s.building!, breaker.p))
       if (at.distanceTo(load(player.pos)) > FIXTURE_REACH) return fail('too far from the breaker')
       s.building!.powered = true
+      return { ok: true }
+    }
+    case 'mount-camera': {
+      const s = world.structures[cmd.structureId]
+      if (!s || s.kind !== 'telescope') return fail('no such telescope')
+      if (s.owner !== cmd.player) return fail('not yours')
+      if (!s.cameras?.includes(cmd.instrumentId)) return fail('no such camera here')
+      if (s.instrumentId === cmd.instrumentId) return fail('it is on already')
+      if (!atTelescope(world, s, cmd.player)) return fail('too far away')
+      if (s.building && !s.building.powered) return fail('no power for the crane')
+      if (cmd.instrumentId === MOSAIC_INSTRUMENT && !MOSAIC_REQUIRES.every(k => (world.knowledge[cmd.player] ?? []).includes(k))) {
+        return fail('learn the old camera first')
+      }
+      if (Object.values(world.jobs).some(j => j.structureId === s.id && j.endTick > world.tick)) return fail('telescope busy')
+      if (Object.values(world.programmes).some(p => p.structureId === s.id)) return fail('it is running a programme')
+      s.instrumentId = cmd.instrumentId
       return { ok: true }
     }
     case 'claim':
@@ -407,12 +472,14 @@ function startExposure(world: WorldState, s: Structure, id: string, owner: strin
   const startTick = tick + (slew ? Math.ceil(slew.seconds / SIM_DT) : 0)
   world.jobs[id] = {
     id, kind: 'observation', owner, structureId: s.id,
+    ...(s.instrumentId ? { instrumentId: s.instrumentId } : {}),
     request: {
       frame: r.frame, exposure: r.exposure, ra: r.ra, dec: r.dec, rotation: r.rotation,
       ...(typeof r.target === 'string' && r.target ? { target: r.target.slice(0, 40) } : {}),
+      ...(r.filter !== undefined ? { filter: r.filter } : {}),
     },
     startTick,
-    endTick: startTick + Math.max(1, Math.ceil(r.exposure / SIM_DT)),
+    endTick: startTick + Math.max(1, Math.ceil(durationOf(r) / SIM_DT)),
     ...(slew ? { slew } : {}),
     ...(programme ? { programme } : {}),
     ...(s.condition ? {
@@ -619,6 +686,21 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
     const small = placeSmallDome(world)
     if (small) putOutside(Object.values(world.players), bodyOf(world, small.bodyId), worldTime(world), small.building!)
     return world as unknown as Record<string, unknown>
+  },
+  // 5 → 6: a second camera, in its crate, for the 4-metre; each exposure
+  // remembers the camera it was made with, now that it can change.
+  5: (w) => {
+    const structures = w.structures as Record<string, Structure>
+    const derelict = structures[DERELICT_ID]
+    if (derelict) {
+      derelict.cameras = [...DERELICT_CAMERAS]
+      if (derelict.building?.mount && !derelict.building.boxes.some(b => b.part === 'crate')) derelict.building.boxes.push(cameraCrate(derelict.building))
+    }
+    for (const j of Object.values(w.jobs as Record<string, Job>)) {
+      const id = structures[j.structureId]?.instrumentId
+      if (id) j.instrumentId = id
+    }
+    return { ...w, schema: 6 }
   },
 }
 

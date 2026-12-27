@@ -34,7 +34,7 @@ export interface Building {
   powered: boolean
 }
 
-export type Part = 'foundation' | 'floor' | 'wall' | 'glass' | 'step' | 'desk' | 'rack' | 'pier' | 'pedestal' | 'catwalk' | 'rail'
+export type Part = 'foundation' | 'floor' | 'wall' | 'glass' | 'step' | 'desk' | 'rack' | 'pier' | 'pedestal' | 'catwalk' | 'rail' | 'crate'
 
 export interface Box {
   c: Vec3        // centre, local, m
@@ -230,6 +230,14 @@ export function buildSmallDome(body: Body, site: Vector3, toward: Vector3): Buil
   return b
 }
 
+/** The crate with a camera for the telescope: on the observing floor beside the mount, clear of its feet, within reach of the crane. */
+export function cameraCrate(b: Building): Box {
+  const [px, , pz] = b.mount!.pole
+  const [x, , z] = azimuth(Math.atan2(px, pz) + Math.PI / 2)
+  const h: Vec3 = [1.1, 0.7, 0.9]
+  return { part: 'crate', c: [7.2 * x, floorOf(b) + OBSERVATORY.observing + h[1], 7.2 * z], h, yaw: Math.atan2(-x, -z) }
+}
+
 /**
  * The observatory around a telescope at `site` (body-fixed, on the
  * surface), its door facing `toward` (a body-fixed point, e.g. where the
@@ -330,6 +338,7 @@ export function buildObservatory(body: Body, site: Vector3, toward: Vector3): Bu
     { id: 'control', r: R, y0: floor - 0.1, y1: floor + O.ceiling },
     { id: 'dome', r: R, y0: floor + O.ceiling, y1: floor + O.spring + R },
   ]
+  b.boxes.push(cameraCrate(b))
   return b
 }
 

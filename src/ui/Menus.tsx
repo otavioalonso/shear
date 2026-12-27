@@ -104,7 +104,7 @@ function SettingsPage({ onBack }: { onBack: () => void }) {
 
 const CONTROLS: [string, string][] = [
   ['W A S D', 'Walk; steer the jetpack in flight'], ['Space', 'Jetpack up'], ['Shift', 'Jetpack down'],
-  ['Mouse', 'Look'], ['E', 'Use: breaker, console'], ['F', 'Claim'], ['C', 'Clean the mirror'],
+  ['Mouse', 'Look'], ['E', 'Use: breaker, console'], ['F', 'Claim'], ['C', 'Clean the mirror'], ['X', 'Change the camera'],
   ['O', 'Observe'], ['B', 'Field laptop'], ['Z', 'Wait'], ['M', 'Map'], ['L', 'Headlamp'],
   ['[ ]', 'Time warp'], ['J', 'All objectives'], ['H', 'Controls'], ['Esc', 'Pause'],
 ]

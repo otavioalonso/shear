@@ -18,7 +18,7 @@ export default function Structures({ bodyId }: { bodyId: string }) {
     let signature = ''
     const refresh = () => {
       const all = Object.values(game.runner?.world.structures ?? {}).filter(s => s.bodyId === bodyId)
-      const sig = all.map(s => `${s.id}|${s.owner}|${s.condition?.dust ?? ''}|${s.building?.powered ?? ''}`).join(';')
+      const sig = all.map(s => `${s.id}|${s.owner}|${s.condition?.dust ?? ''}|${s.building?.powered ?? ''}|${s.instrumentId}`).join(';')
       if (sig === signature) return
       signature = sig
       setList(all.map(s => ({ ...s, condition: s.condition && { ...s.condition }, building: s.building && { ...s.building } })))

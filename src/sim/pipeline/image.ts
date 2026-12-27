@@ -24,6 +24,8 @@ export interface ImageHeader {
   target?: string
   startJD: number
   filter: string
+  /** Which chip of a mosaic camera; its own pointing is then below. */
+  chip?: number
   /** Where the mount says it pointed (deg); not exactly where it did. */
   pointing: { ra: number, dec: number, rotation: number }
   pixelScale: number        // arcsec per pixel, from the design

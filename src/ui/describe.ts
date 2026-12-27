@@ -1,7 +1,8 @@
 import type {
+  ColourCatalog, ColourImage, MosaicCalibration, MosaicExposure, PhotometricRedshifts,
   AstrometricCatalog, CalibratedCatalog, FocusCurve, GalaxyDistance, LightCurves, ParallaxSolution, PeriodLuminosity, SourceCatalog, VariableCatalog,
 } from '../content/products'
-import { KIND, imageOf } from '../content/products'
+import { KIND, fieldName, imageOf } from '../content/products'
 import { instruments } from '../content/registry'
 import { game } from '../scene/game'
 import type { DataProduct } from '../sim/products'
@@ -49,6 +50,17 @@ export function describe(p: DataProduct): string {
     const d = p.data as GalaxyDistance
     return `distance of ${d.field}: ${Math.round(d.parsecs / 1000)} ± ${Math.round(d.parsecs / 1000 * d.modulusErr * 0.2 * Math.LN10)} kpc`
   }
+  if (p.kind === KIND.MOSAIC_CALIBRATION) return `mosaic master frames, ${(p.data as MosaicCalibration).header.filter}`
+  if (p.kind === KIND.MOSAIC_EXPOSURE) {
+    const h = (p.data as MosaicExposure).header
+    return `${fieldName(h)}, ${h.filter} ${h.exposure} s`
+  }
+  if (p.kind === KIND.COLOUR_IMAGE) return `${(p.data as ColourImage).field} in colour (${(p.data as ColourImage).filters.join(' ')})`
+  if (p.kind === KIND.COLOUR_CATALOG) {
+    const c = p.data as ColourCatalog
+    return `colours of ${c.field}: ${c.ra.length} sources in ${c.filters.join(' ')}`
+  }
+  if (p.kind === KIND.PHOTOMETRIC_REDSHIFTS) return `redshifts of ${(p.data as PhotometricRedshifts).index.length} galaxies, ${(p.data as PhotometricRedshifts).field}`
   return p.kind
 }
 

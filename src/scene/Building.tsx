@@ -4,6 +4,7 @@ import * as THREE from 'three'
 
 import type { Pointing } from '../sim/mount'
 import { OBSERVATORY, SMALL_DOME, floorOf, type Box, type Building as BuildingData, type Fixture, type Ring } from '../sim/observatory'
+import { MOSAIC_INSTRUMENT } from '../sim/derelict'
 import type { Vec3 } from '../sim/vec'
 import { NOBODY, pointingOf, type Structure } from '../sim/world'
 import BigTelescope from './BigTelescope'
@@ -68,13 +69,15 @@ export default function Building({ structure }: { structure: Structure }) {
   const floor = floorOf(b), small = b.plan === 'small'
   return (
     <group position={position} quaternion={quaternion}>
-      {b.boxes.map((box, i) => <Solid key={i} box={box} small={small} />)}
+      {b.boxes.map((box, i) => (box.part === 'crate' ? <Crate key={i} box={box} empty={structure.instrumentId === MOSAIC_INSTRUMENT} />
+        : <Solid key={i} box={box} small={small} />))}
       {b.rings.map((r, i) => (r.part === 'rail' ? <Rail key={i} ring={r} /> : <Curved key={i} ring={r} observing={floor + OBSERVATORY.observing} small={small} />))}
       <StairRail steps={steps} />
       {small ? <SmallFacade floor={floor} /> : <Facade floor={floor} />}
       {b.dome && <Dome dome={b.dome} pointing={pointing} />}
       {b.mount && (small ? <SmallTelescope mount={b.mount} floor={floor} pointing={pointing} />
-        : <BigTelescope mount={b.mount} pointing={pointing} dusty={(structure.condition?.dust ?? 0) > 0} />)}
+        : <BigTelescope mount={b.mount} pointing={pointing} dusty={(structure.condition?.dust ?? 0) > 0}
+          mosaic={structure.instrumentId === MOSAIC_INSTRUMENT} />)}
       {b.fixtures.map(f => (
         <FixtureView key={f.id} fixture={f} powered={powered} screens={screens} floor={floor} small={small}
           calling={structure.owner === NOBODY} lit={() => domeLit(game.runner?.world, structure.id)}
@@ -112,6 +115,27 @@ function Solid({ box, small }: { box: Box, small: boolean }) {
     <mesh position={box.c} rotation={[0, box.yaw ?? 0, 0]} material={(small && SMALL_PARTS[box.part]) || PARTS[box.part]} castShadow receiveShadow>
       <boxGeometry args={[2 * box.h[0], 2 * box.h[1], 2 * box.h[2]]} />
     </mesh>
+  )
+}
+
+/** The mosaic camera's crate, battened and strapped; while that camera is on the telescope, the old one stands on it. */
+function Crate({ box: { c, h: [x, y, z], yaw }, empty }: { box: Box, empty: boolean }) {
+  const batten = (key: string, size: [number, number, number], at: [number, number, number], material = MAT.crate) => (
+    <mesh key={key} position={at} material={material} castShadow receiveShadow><boxGeometry args={size} /></mesh>
+  )
+  return (
+    <group position={c} rotation={[0, yaw ?? 0, 0]}>
+      {batten('body', [2 * x - 0.08, 2 * y - 0.08, 2 * z - 0.08], [0, 0, 0])}
+      {[-1, 1].flatMap(a => [-1, 1].map(b => batten(`post${a}${b}`, [0.14, 2 * y, 0.14], [a * (x - 0.07), 0, b * (z - 0.07)])))}
+      {[-1, 1].flatMap(a => [-1, 1].map(b => batten(`rim${a}${b}`, [2 * x, 0.14, 0.14], [0, a * (y - 0.07), b * (z - 0.07)])))}
+      {[-0.5, 0.5].map(a => batten(`strap${a}`, [0.07, 2 * y + 0.02, 2 * z + 0.02], [a * x, 0, 0], MAT.steel))}
+      {empty && (
+        <group position={[0, y, 0]}>
+          <mesh position={[0, 0.3, 0]} material={MAT.dark} castShadow><cylinderGeometry args={[0.32, 0.38, 0.6, 28]} /></mesh>
+          <mesh position={[0, 0.66, 0]} material={MAT.steel} castShadow><cylinderGeometry args={[0.2, 0.2, 0.14, 24]} /></mesh>
+        </group>
+      )}
+    </group>
   )
 }
 
@@ -261,7 +285,7 @@ function FixtureView({ fixture: f, powered, screens, floor, small, calling, lit,
     return (
       <group position={f.p} rotation={[0, yawOf(f), 0]}>
         <mesh position={[0, 0, -0.03]}><boxGeometry args={[7.3, 3.9, 0.06]} /><meshStandardMaterial color="#111418" /></mesh>
-        <ScreenFace screen={screens.wall} width={7} height={3.5} powered={powered} />
+        <group position={[0, 0, 0.01]}><ScreenFace screen={screens.wall} width={7} height={3.5} powered={powered} /></group>
       </group>
     )
   }

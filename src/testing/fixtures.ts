@@ -4,12 +4,16 @@
  * once per test process. Stage examples (src/content/stages/*.example.ts)
  * draw their inputs from here.
  */
+import { reduceMosaic } from '../content/mosaic'
+import { FLAT_STEP, KIND, type ColourCatalog, type MosaicCalibration, type MosaicExposure } from '../content/products'
 import { instruments, stages } from '../content/registry'
 import { ASTEROID, UNIVERSE_DEFAULTS } from '../sim/asteroid'
 import { observationProduct } from '../sim/pipeline/observe'
 import { runStage, type StageContext } from '../sim/pipeline/stage'
-import type { DataProduct } from '../sim/products'
+import type { Instrument } from '../sim/optics/instrument'
+import { makeProduct, type DataProduct } from '../sim/products'
 import { seedRandom } from '../sim/random'
+import { DEEP_FIELDS } from '../sim/sky/fields'
 import { createSkyModel } from '../sim/sky/model'
 import type { Job } from '../sim/world'
 import { loadCatalog } from './catalog'
@@ -86,4 +90,54 @@ export function focusFrames(): DataProduct[] {
     return observationProduct(UNIVERSE_DEFAULTS, ASTEROID, job, camera, sky)
   })
   return focusCached
+}
+
+/** A deep field for the mosaic camera: COSMOS, which has a redshift survey. */
+export const DEEP = DEEP_FIELDS.find(f => f.name === 'COSMOS')!
+
+/**
+ * The mosaic camera cut down for tests: two of its chips, a quarter of each
+ * (1024² pixels), so that four filters take seconds and not a minute.
+ */
+export function smallMosaic(): Instrument {
+  const m = instruments.get('mosaic')!
+  return { ...m, chips: [{ x: -533, y: 0 }, { x: 533, y: 0 }], detector: { ...m.detector, nx: 1024, ny: 1024 } }
+}
+
+export const mosaicJob = (id: string, frame: 'science' | 'calibration', filter: string, exposure: number): Job => ({
+  id: `${id}.${filter}`, kind: 'observation', owner: 'p', structureId: 'scope', instrumentId: 'mosaic', startTick: 1000, endTick: 2000,
+  request: { frame, exposure, ra: DEEP.ra, dec: DEEP.dec, rotation: 0, filter, target: DEEP.name },
+})
+
+const exposuresCached = new Map<string, DataProduct<MosaicExposure>>()
+
+/**
+ * 120 s on COSMOS in one filter, reduced with a perfect calibration (the
+ * chips here have no pixel pattern or vignetting; calibrateMosaic has its
+ * own test).
+ */
+export function mosaicExposure(filter: string): DataProduct<MosaicExposure> {
+  const old = exposuresCached.get(filter)
+  if (old) return old
+  const m = smallMosaic()
+  const instrument = { ...m, detector: { ...m.detector, prnu: 0, vignetting: 0 } }
+  const { nx, ny, bias } = m.detector
+  const job = mosaicJob('deep', 'science', filter, 120)
+  const calibration = makeProduct<MosaicCalibration>(KIND.MOSAIC_CALIBRATION, {
+    header: { structureId: 'scope', instrumentId: 'mosaic', jobId: `cal.${filter}`, filter, exposure: 5, startJD: 0, pointing: { ra: 0, dec: 0, rotation: 0 } },
+    width: nx, height: ny,
+    chips: m.chips!.map(() => ({ bias: new Float32Array(nx).fill(bias), flat: new Uint16Array(nx * ny).fill(1 / FLAT_STEP) })),
+  }, { stage: { name: 'perfect', version: '1', params: { filter } }, createdBy: 'p', createdTick: 0 })
+  const p = reduceMosaic({ universe: UNIVERSE_DEFAULTS, body: ASTEROID, job, instrument, sky: testSky() }, calibration, stageContext(),
+    { createdBy: 'p', createdTick: 0 })
+  exposuresCached.set(filter, p)
+  return p
+}
+
+let coloursCached: DataProduct<ColourCatalog> | null = null
+/** The colour catalog of all four. */
+export function colourCatalog(): DataProduct<ColourCatalog> {
+  coloursCached ??= runStage(stages.get('colours')!, { exposures: ['g', 'r', 'i', 'z'].map(mosaicExposure) }, {}, stageContext(),
+    { createdBy: 'p', createdTick: 0 }).products[0] as DataProduct<ColourCatalog>
+  return coloursCached
 }

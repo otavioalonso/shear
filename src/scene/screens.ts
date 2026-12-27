@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { activeCampaigns } from '../content/registry'
 import { KIND, imageOf, type FocusCurve } from '../content/products'
-import { robustStats } from '../sim/pipeline/imageops'
+import { isPicture, pictureOf } from '../ui/picture'
 import { stepsDone } from '../sim/progress/campaign'
 import type { DataProduct } from '../sim/products'
 import { pointingOf, type Structure } from '../sim/world'
@@ -103,40 +103,48 @@ const stretched = new Map<string, ImageData>()
 /** The image behind the product open in the workbench (a catalog's image, for catalogs). */
 function viewedImage(): DataProduct | undefined {
   let p = ui.viewing ? game.products.get(ui.viewing) : undefined
-  for (let hops = 0; p && p.kind !== KIND.IMAGE && hops < 3; hops++) {
+  for (let hops = 0; p && !isPicture(p) && hops < 3; hops++) {
     const d = p.data as { image?: string, sources?: string }
     p = game.products.get(d.image ?? d.sources ?? '')
   }
-  return p?.kind === KIND.IMAGE ? p : undefined
+  return p && isPicture(p) ? p : undefined
 }
 
 /** The newest image, stretched like the workbench's viewer (asinh from just below the background). */
 function drawImage(g: CanvasRenderingContext2D, w: number, h: number) {
   // What you are looking at in the workbench, else the newest star frame.
-  const latest = viewedImage() ?? game.products.list(KIND.IMAGE).filter(p => imageOf(p).header.frame === 'science').at(-1)
+  const latest = viewedImage() ?? game.products.list()
+    .filter(p => isPicture(p) && (p.kind !== KIND.IMAGE || imageOf(p).header.frame === 'science'))
+    .reduce<DataProduct | undefined>((a, p) => (a && a.createdTick > p.createdTick ? a : p), undefined)
   if (!latest) {
     title(g, 'NO SKY YET', w)
     lines(g, [['Take a science frame and it shows here.']], 90, 22)
     return
   }
-  const img = imageOf(latest)
   const size = Math.min(w, h)
   let data = stretched.get(latest.id + size)
   if (!data) {
-    const { median, sigma } = robustStats(img.pixels, 50000)
-    const lo = median - 2 * sigma, soft = Math.max(1e-6, 3 * sigma), hi = median + 400 * sigma
-    const norm = Math.asinh((hi - lo) / soft)
+    const img = pictureOf(latest)
+    if (!img) return
     data = g.createImageData(size, size)
+    const c: [number, number, number] = [0, 0, 0]
+    // The picture whole and undistorted on the square, flipped so north is up.
+    const step = Math.max(img.width, img.height) / size
+    const ox = (size - img.width / step) / 2, oy = (size - img.height / step) / 2
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        // Nearest of each block, flipped so north is up; the brightest of a 2×2 keeps stars visible.
-        const sx = Math.floor((x * img.width) / size), sy = img.height - 1 - Math.floor((y * img.height) / size)
-        let v = img.pixels[sy * img.width + sx]
-        if (sx + 1 < img.width) v = Math.max(v, img.pixels[sy * img.width + sx + 1])
-        if (sy > 0) v = Math.max(v, img.pixels[(sy - 1) * img.width + sx])
-        const s = Math.max(0, Math.min(1, Math.asinh(Math.max(0, v - lo) / soft) / norm))
         const k = 4 * (y * size + x)
-        data.data[k] = 255 * s * 0.92; data.data[k + 1] = 255 * s; data.data[k + 2] = 255 * s; data.data[k + 3] = 255
+        data.data[k + 3] = 255
+        const sx = Math.floor((x - ox) * step), sy = img.height - 1 - Math.floor((y - oy) * step)
+        if (sx < 0 || sy < 0 || sx >= img.width || sy >= img.height) continue
+        // Nearest of each block; the brightest of a 2×2 keeps stars visible.
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, -1]]) {
+          if (sx + dx >= img.width || sy + dy < 0) continue
+          img.paint((sy + dy) * img.width + sx + dx, c)
+          for (let q = 0; q < 3; q++) data.data[k + q] = Math.max(data.data[k + q], c[q])
+        }
+        // These screens show one-filter pictures a little cold, like everything else on them.
+        if (latest.kind !== KIND.COLOUR_IMAGE) data.data[k] *= 0.92
       }
     }
     stretched.clear()

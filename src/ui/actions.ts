@@ -1,5 +1,8 @@
 import { NOBODY, atSite, atTelescope, bodyOf, canOperate, isIndoors, structurePosition, worldTime } from '../sim/world'
+import { instruments } from '../content/registry'
 import { toInertial } from '../sim/body'
+import { MOSAIC_REQUIRES } from '../sim/derelict'
+import type { Instrument } from '../sim/optics/instrument'
 import { FIXTURE_REACH, toFixed, type Fixture } from '../sim/observatory'
 import { submit } from '../sim/runner'
 import { load } from '../sim/vec'
@@ -75,6 +78,30 @@ export function cleanNearby() {
     : `Cannot clean it: ${r.error}`, r.ok ? 'good' : 'bad'))
 }
 
+/** The camera that could go on the telescope you stand at, in place of the one that is on; null if there is no other. */
+function otherCamera(): { structureId: string, instrument: Instrument } | null {
+  const runner = game.runner
+  const id = nearestTelescope()
+  if (!runner || !id || !atTelescope(runner.world, runner.world.structures[id], game.localId)) return null
+  const s = runner.world.structures[id]
+  const instrument = instruments.get(s.cameras?.find(c => c !== s.instrumentId) ?? '')
+  return instrument ? { structureId: id, instrument } : null
+}
+
+/** X: put the other camera on the telescope. */
+export function swapCamera() {
+  const runner = game.runner
+  const other = otherCamera()
+  if (!runner) return
+  if (!other) { toast('Go up to the observing floor, by the great telescope, to change its camera.', 'bad'); return }
+  const mosaic = !!other.instrument.chips
+  submit(runner, { type: 'mount-camera', player: game.localId, structureId: other.structureId, instrumentId: other.instrument.id }, r => toast(r.ok
+    ? mosaic ? 'The crane lifts the old camera out of the cage and the mosaic in: four detectors, four filters, a field as wide as the full Moon from Earth.'
+      : 'The old camera is back in the cage, and the mosaic in its crate.'
+    : r.error === 'learn the old camera first' ? 'A camera four chips wide, still in its crate. Finish First Light with the old one before you trust yourself with it.'
+      : `Cannot change the camera: ${r.error}`, r.ok ? 'good' : 'bad'))
+}
+
 /** The fixture (breaker, console) within arm's reach of the local player, if any. */
 export function nearestFixture(): { structureId: string, fixture: Fixture, powered: boolean } | null {
   const runner = game.runner
@@ -98,7 +125,11 @@ export function nearestFixture(): { structureId: string, fixture: Fixture, power
 /** What E would do here, for a prompt; null if nothing. */
 export function interactPrompt(): string | null {
   const near = nearestFixture()
-  if (!near) return null
+  if (!near) {
+    const other = otherCamera()
+    const known = (game.runner?.world.knowledge[game.localId] ?? [])
+    return other && MOSAIC_REQUIRES.every(k => known.includes(k)) ? `X: mount the ${other.instrument.chips ? 'mosaic' : 'old'} camera` : null
+  }
   if (near.fixture.kind === 'breaker') return near.powered ? 'Main breaker: on' : 'E: throw the main breaker'
   return near.powered ? 'E: sit at the console' : 'The console is dark'
 }

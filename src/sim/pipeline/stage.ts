@@ -113,7 +113,7 @@ export function checkInputs(stage: Stage, inputs: Record<string, DataProduct[]>)
       else if (spec.group) groups.add(spec.group(p))
     }
   }
-  if (groups.size > 1) problems.push('these come from different telescopes')
+  if (groups.size > 1) problems.push('these do not belong together: they come from different telescopes or fields')
   return problems
 }
 

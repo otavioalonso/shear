@@ -46,7 +46,7 @@ import { KIND, imageOf, isCalibratedImage, isPointlike, type AstrometricCatalog,
  */
 
 /** Unweighted second moment of the light within radius r (pixels): σ of an equivalent Gaussian. */
-function momentSigma(img: Float32Array, w: number, h: number, x: number, y: number, r: number, bg: number): number {
+export function momentSigma(img: Float32Array, w: number, h: number, x: number, y: number, r: number, bg: number): number {
   let s = 0, s2 = 0
   for (let yy = Math.max(0, Math.floor(y - r)); yy <= Math.min(h - 1, Math.ceil(y + r)); yy++) {
     for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(w - 1, Math.ceil(x + r)); xx++) {
@@ -62,7 +62,7 @@ function momentSigma(img: Float32Array, w: number, h: number, x: number, y: numb
 }
 
 /** Median of the pixels in an annulus: the local sky under a star. */
-function localBackground(
+export function localBackground(
   img: Float32Array, w: number, h: number, x: number, y: number, r0: number, r1: number, mask?: Uint8Array,
 ): number {
   const vals: number[] = []
@@ -131,7 +131,7 @@ function windowedCentroid(
 }
 
 /** SPREAD_MODEL and its error (see the comment at the top); σ the star image's, pixels. */
-function spreadModel(img: Float32Array, w: number, h: number, x: number, y: number, sigma: number, bg: number, noise: number): [number, number] {
+export function spreadModel(img: Float32Array, w: number, h: number, x: number, y: number, sigma: number, bg: number, noise: number): [number, number] {
   const varG = sigma * sigma * (1 + 3 * (2.3548 / 16) ** 2)
   const R = Math.ceil(4 * sigma)
   const cx = Math.round(x), cy = Math.round(y)
@@ -155,7 +155,7 @@ function spreadModel(img: Float32Array, w: number, h: number, x: number, y: numb
 
 export const stage: Stage = {
   id: 'astrometry',
-  version: '2',
+  version: '3',
   name: 'Precise astrometry',
   description:
     'Measure each star\'s position to a small fraction of a pixel, with its error, and name the known stars in '
@@ -247,6 +247,10 @@ export const stage: Stage = {
     const solved = solveField(byFlux.map(i => ({ x: out.x[i], y: out.y[i] })), field, {
       scale: scale * ARCSEC, rotation, w, h, searchPx: search / scale, maxRotation: 1.5, matchRadius: 2,
     })
+    // The mount knows north only to some tenths of a degree; the stars tell it to seconds of arc (pixelToStandard's convention).
+    if (solved.matches.length >= 6) {
+      out.rotation = Math.atan2(solved.a[1] + solved.a[3], solved.a[4] - solved.a[0]) / DEG
+    }
     const taken = new Set(solved.matches.map(m => byFlux[m.d]))
 
     // The nearby stars: near where they should be, but not there, since

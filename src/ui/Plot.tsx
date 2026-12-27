@@ -59,7 +59,7 @@ export default function Plot({ curve }: { curve: Curve }) {
         ))}
         <text x={(W + L) / 2} y={H - 3} className="tick middle">{curve.xLabel}</text>
       </svg>
-      <div className="ylabel">{curve.yLabel}{curve.fit ? ', with the model fitted to it (dashed)' : ''}</div>
+      <div className="ylabel">{curve.yLabel}{curve.fit ? `, with ${curve.fitLabel ?? 'the model fitted to it'} (dashed)` : ''}</div>
     </figure>
   )
 }

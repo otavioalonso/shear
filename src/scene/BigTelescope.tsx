@@ -28,8 +28,8 @@ const FOCAL = 10.7             // m: 4 m × f/2.7
 const MIRROR_Z = -3.65         // m along the tube from the declination axis
 const HALF = 2.55              // half width of the tube's centre section, m
 
-export default function BigTelescope({ mount, pointing, dusty }: {
-  mount: NonNullable<Building['mount']>, pointing: RefObject<Pointing | null>, dusty: boolean,
+export default function BigTelescope({ mount, pointing, dusty, mosaic }: {
+  mount: NonNullable<Building['mount']>, pointing: RefObject<Pointing | null>, dusty: boolean, mosaic: boolean,
 }) {
   const frame = useMemo(() => polarFrame(mount.pole), [mount])
   const yoke = useRef<THREE.Group>(null)
@@ -138,6 +138,14 @@ export default function BigTelescope({ mount, pointing, dusty }: {
           <mesh position={[0, 0, MIRROR_Z + FOCAL + 0.15]} rotation={[Math.PI / 2, 0, 0]} material={MAT.cage} castShadow>
             <cylinderGeometry args={[0.82, 0.82, 2.1, 36]} />
           </mesh>
+          {/* The mosaic camera hangs below the cage: its box of filters across the beam, and the wide lens that feeds it. */}
+          {mosaic && <>
+            {beam('filters', [1.5, 1.05, 0.22], [0.2, 0, MIRROR_Z + FOCAL - 1.02], MAT.steel)}
+            <mesh position={[0, 0, MIRROR_Z + FOCAL - 1.33]} rotation={[-Math.PI / 2, 0, 0]} material={MAT.dark} castShadow>
+              <cylinderGeometry args={[0.6, 0.5, 0.4, 36, 1, true]} />
+            </mesh>
+            <mesh position={[0, 0, MIRROR_Z + FOCAL - 1.45]} rotation={[Math.PI, 0, 0]} material={MAT.glass}><circleGeometry args={[0.56, 36]} /></mesh>
+          </>}
           <mesh position={[0, 0, MIRROR_Z + FOCAL - 0.92]}><circleGeometry args={[0.6, 32]} /><primitive object={MAT.dark} attach="material" /></mesh>
         </group>
       </group>

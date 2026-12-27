@@ -64,12 +64,13 @@ export const MAT = {
   mount: std('#2f628f', 0.5, 0.25),
   tube: std('#ece7dc', 0.55, 0.15),
   cage: std('#d9603b', 0.55, 0.1),
+  crate: std('#b39468', 0.85),
   dark: std('#1c2026', 0.6, 0.3),
 }
 
 export const PARTS: Record<Part, THREE.Material> = {
   foundation: MAT.concrete, floor: MAT.floor, wall: MAT.lining, glass: MAT.glass, step: MAT.stair, desk: MAT.desk, rack: MAT.rack,
-  pier: MAT.pier, pedestal: MAT.mount, catwalk: MAT.grating, rail: MAT.rail,
+  pier: MAT.pier, pedestal: MAT.mount, catwalk: MAT.grating, rail: MAT.rail, crate: MAT.crate,
 }
 /** In the small dome everything stands under the dome, and takes its light from there. */
 export const SMALL_PARTS: Partial<Record<Part, THREE.Material>> = {
@@ -93,7 +94,7 @@ const FILL: [THREE.MeshStandardMaterial, number][] = [
   [MAT.lining, 150], [MAT.ceiling, 100], [MAT.floor, 60], [MAT.desk, 120], [MAT.rack, 120], [MAT.pier, 130], [MAT.stair, 80],
 ]
 const DOME_FILL = 6
-const DOME = [MAT.domeInside, MAT.observingFloor, MAT.mount, MAT.tube, MAT.cage]
+const DOME = [MAT.domeInside, MAT.observingFloor, MAT.mount, MAT.tube, MAT.cage, MAT.crate]
 
 /** Set the bounce light of the control room and of the dome (call once a frame, for the building nearest the player). */
 export function setInteriorLight(control: boolean, dome: boolean): void {

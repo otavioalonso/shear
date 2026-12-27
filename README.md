@@ -35,8 +35,9 @@ npm run build
 | W A S D | walk on the ground; lateral thrust in the air |
 | Space | jetpack |
 | M | toggle the map view (drag to rotate, scroll to zoom) |
-| T | set up your camera where you stand |
-| O | observe with the camera next to you (bias, flat, dark or science frame) |
+| E, F, C | use what is in front of you; claim a telescope; clean its mirror |
+| X | change the great telescope's camera, at its foot |
+| O | observe with a telescope in reach |
 | B | open the workbench: data products, viewer, analysis stages |
 | [ and ] | time warp ×1, ×10, ×100 (single player) |
 
@@ -56,4 +57,6 @@ database and licensed CC BY-SA 4.0; see its README.
 Real faint stars in `public/data/gaia/` come from Gaia DR3 (CC BY-SA 3.0
 IGO). The Cepheids in `public/data/variables/` come from published tables
 read through VizieR (CDS), free for scientific use with citation: ask before
-any commercial use.
+any commercial use. Star and galaxy colours in `src/sim/sky/colours.data.ts`
+are derived from published filter curves, spectra and colours, all named in
+`tools/data/build_colours.py`.

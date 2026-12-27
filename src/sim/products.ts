@@ -47,6 +47,8 @@ export type Diagnostic =
     pointsOnly?: boolean
     /** A model drawn over the measurements, e.g. a fit. */
     fit?: { x: number[], y: number[] }
+    /** What `fit` is, if not a model fitted to them. */
+    fitLabel?: string
     /** Magnitudes: brighter (smaller) at the top. */
     magnitudes?: boolean
   }
