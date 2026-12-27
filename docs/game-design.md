@@ -233,35 +233,29 @@ Design rules for the workbenches:
   response or use a low-order PSF model; the final answer will be biased by
   the amount physics says it should be.
 
-### 7.1 Where the analysis happens: laptop, control room, facility
+### 7.1 Where the analysis happens: control room, data centre, facility
 
-The workbenches move from a screen you open to places you walk into, as
-the work grows:
+Work is done at places you walk into, never in a window that opens over the
+view:
 
-1. **The field laptop (B).** What you carry: it works anywhere, even
-   outdoors at the telescope, and is where First Light's first stages run.
-   It is the "NERSC is down, use your laptop" fallback for the whole game.
-2. **The control room** of the old observatory (done), on the ground floor
+1. **The control room** of the old observatory (done), on the ground floor
    under a 4-metre telescope in its dome, after the Mayall and the Blanco: restore its power at the breaker and sit at a console (E). Its
    two monitors, in the room, drive the telescope (the sky over the dome and
    a finder to point with on the left, the camera, focuser and programmes on
-   the right); this is the only place to observe from. Or they do the
-   analysis: your data and the
-   product you pick on the left, the stage you run (inputs, parameters,
-   diagnostics, plots) on the right; turn between them with ←/→ or a click.
+   the right), or do the analysis (your data and the product you pick on the
+   left, the stage you run, with its inputs, parameters, diagnostics and
+   plots, on the right). Consoles are the only place to do either. Turn between them with ←/→ or a click.
    The other consoles' monitors show your telescope, your objectives, your
    focus curve and your products; the wall screen the image you are
-   looking at. From a
-   powered control room you also run the telescope (observe, focus): it and
-   the dome turn to each target before the exposure, as real ones do.
-3. **The data centre** (next): racks you power and cool, which is where
+   looking at. The telescope and the dome turn to each target before the exposure, as real ones do.
+2. **The data centre** (next): racks you power and cool, which is where
    the heavy stages run (image simulations, covariances from mocks,
    sampling); compute is a built, physical thing (section 5).
-4. **The facility** (multiplayer, section 12): the shared machine room,
+3. **The facility** (multiplayer, section 12): the shared machine room,
    persistent, the in-game Perlmutter.
 
-The laptop stays as the always-available, slow and small option; the
-consoles are where the work grows (more screens, more stages at once).
+The consoles are always there, slow and small as they are: they need nobody
+else's machines.
 
 ## 8. The universe: real data, simulated for now
 
@@ -387,7 +381,7 @@ Taken:
 - **Peer-to-peer real-time play, with a player-run facility** that keeps
   the persistent state and is the in-game supercomputer (section 12).
 - **A facility can be offline, like NERSC going down**: you keep working on
-  your laptop with whatever you have locally (section 12).
+  your own consoles with whatever you have locally (section 12).
 - **A facility runs either as a headless server or launched from the
   browser** (section 12).
 - **Large scale**: the universe is the content.
@@ -531,7 +525,7 @@ to be hosted:
   other players recomputing the same product id.
 
 **When the facility is down**, it is like NERSC going down: you keep
-working on your laptop with whatever you have locally. Your client keeps
+working at your own consoles with whatever you have locally. Your client keeps
 its own copy of what you carry and what you have downloaded (data products,
 catalog tiles), runs stages on local compute, and keeps playing with anyone
 it can still reach. What only the facility provides waits: shared storage,
@@ -642,7 +636,7 @@ What exists:
    Claim it (F), throw the breaker (E) to light the control room and its
    screens, climb to the observing floor to clean its dusty mirror with
    carbon-dioxide snow (C), and find focus by hand (frames at several
-   focuser settings, a focus curve on the workbench). It is the one
+   focuser settings, a focus curve at the console). It is the one
    instrument: a prime-focus camera at f/2.95 (1024² CCD, 7.2′ field, 0.42″
    pixels) driven from the control room's consoles: bias, flat,
    dark and science frames, with a horizon limit and a 30° Sun-avoidance
@@ -653,7 +647,7 @@ What exists:
    pixels, cosmic-ray tracks, Poisson noise, saturation with bleeding, read
    noise, bias pattern, 16-bit ADC; the mount's reported pointing is off by
    about half an arcminute.
-4. A workbench (B) with six stages: focus curve, master bias, master flat, detrending
+4. Analysis at the consoles, with six stages: focus curve, master bias, master flat, detrending
    with cosmic-ray rejection, source extraction (matched filter, fake-star
    completeness, false detections from the negative image), and astrometric
    and photometric calibration against a guide-star catalog (V < 20).

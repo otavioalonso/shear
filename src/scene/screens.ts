@@ -100,7 +100,7 @@ function lines(g: CanvasRenderingContext2D, rows: [string, string?][], y0: numbe
 
 const stretched = new Map<string, ImageData>()
 
-/** The image behind the product open in the workbench (a catalog's image, for catalogs). */
+/** The image behind the product open at a console (a catalog's image, for catalogs). */
 function viewedImage(): DataProduct | undefined {
   let p = ui.viewing ? game.products.get(ui.viewing) : undefined
   for (let hops = 0; p && !isPicture(p) && hops < 3; hops++) {
@@ -110,9 +110,9 @@ function viewedImage(): DataProduct | undefined {
   return p && isPicture(p) ? p : undefined
 }
 
-/** The newest image, stretched like the workbench's viewer (asinh from just below the background). */
+/** The newest image, stretched like the console's viewer (asinh from just below the background). */
 function drawImage(g: CanvasRenderingContext2D, w: number, h: number) {
-  // What you are looking at in the workbench, else the newest star frame.
+  // What you are viewing at a console, else the newest star frame.
   const latest = viewedImage() ?? game.products.list()
     .filter(p => isPicture(p) && (p.kind !== KIND.IMAGE || imageOf(p).header.frame === 'science'))
     .reduce<DataProduct | undefined>((a, p) => (a && a.createdTick > p.createdTick ? a : p), undefined)

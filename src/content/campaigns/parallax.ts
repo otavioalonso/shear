@@ -74,7 +74,7 @@ export const campaign: Campaign = {
       description:
         'Tie every frame to the faint background stars, then separate the bend in the star\'s path (its distance) '
         + 'from its steady drift across the sky (its proper motion).',
-      hint: 'Workbench: Parallax and proper motion, with all your measurements of that field. Its checks must pass; '
+      hint: 'Analysis: Parallax and proper motion, with all your measurements of that field. Its checks must pass; '
         + 'if the parallax is not yet significant, keep observing: more frames, and more of the orbit.',
       done: ctx => ctx.products.list(KIND.PARALLAX_SOLUTION).some(p => p.qa?.passed),
     },

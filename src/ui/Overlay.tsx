@@ -13,7 +13,6 @@ import { openPhoto } from './photo'
 import PhotoMode from './PhotoMode'
 import Objectives from './Objectives'
 import WaitDialog from './WaitDialog'
-import Workbench from './Workbench'
 import { useTick, useUi } from './useUi'
 import './Overlay.css'
 
@@ -29,14 +28,13 @@ function stand() {
   uiChanged()
 }
 
-function setOverlay(which: 'workbench' | 'wait' | null) {
-  ui.workbench = which === 'workbench'
-  ui.wait = which === 'wait'
-  if (which && document.pointerLockElement) document.exitPointerLock()
+function setWaiting(on: boolean) {
+  ui.wait = on
+  if (on && document.pointerLockElement) document.exitPointerLock()
   uiChanged()
 }
 
-/** Everything drawn over the 3D view: objectives, dialogs, the workbench, messages. */
+/** Everything drawn over the 3D view: objectives, a console's screens, menus, messages. */
 export default function Overlay() {
   useUi()
   useTick(250)
@@ -74,16 +72,15 @@ export default function Overlay() {
         return
       }
       if (e.code === 'Escape') {
-        if (ui.workbench || ui.wait) setOverlay(null)
+        if (ui.wait) setWaiting(false)
         else { ui.menu = 'pause'; uiChanged() }
       }
-      else if (e.code === 'KeyB') setOverlay(ui.workbench ? null : 'workbench')
       else if (ui.blocking) return
       else if (e.code === 'KeyE') { const seat = interact(); if (seat) sit(seat) }
       else if (e.code === 'KeyF') claimNearby()
       else if (e.code === 'KeyC') cleanNearby()
       else if (e.code === 'KeyX') swapCamera()
-      else if (e.code === 'KeyZ') setOverlay('wait')
+      else if (e.code === 'KeyZ') setWaiting(true)
       else if (e.code === 'KeyP' && game.view.mode === 'surface') openPhoto()
     }
     window.addEventListener('keydown', onKey)
@@ -119,8 +116,7 @@ export default function Overlay() {
       <div className="toasts">
         {ui.toasts.map(t => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}
       </div>
-      {ui.wait && <WaitDialog onClose={() => setOverlay(null)} />}
-      {ui.workbench && <Workbench onClose={() => setOverlay(null)} />}
+      {ui.wait && <WaitDialog onClose={() => setWaiting(false)} />}
       {ui.seat && <ConsoleSeat onStand={stand} />}
       {!ui.blocking && document.pointerLockElement && <div className="crosshair" />}
       <Menus />

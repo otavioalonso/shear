@@ -25,7 +25,7 @@ export interface CampaignStep {
   title: string
   /** What to do and why, in-world, short. */
   description: string
-  /** Which keys or workbench to use. */
+  /** Which keys or screens to use. */
   hint?: string
   done(ctx: ProgressContext): boolean
 }

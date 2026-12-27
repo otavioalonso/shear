@@ -67,7 +67,7 @@ src/content/        game content, one item per file, registered automatically
   registry.ts       collects the folders above
 src/scene/          React Three Fiber view (reads the world, never owns state)
   render/           lighting, shadows and the image pipeline (see docs/workstreams.md, W7)
-src/ui/             overlays: workbench, dialogs, objectives; IndexedDB product store
+src/ui/             overlays: the consoles' screens, menus, objectives; IndexedDB product store
 src/workers/        pipeline workers: exposures and stages off the main thread
 src/testing/        test fixtures (catalog loader, First Light data set)
 public/data/        shipped data (see each folder's README for licences)

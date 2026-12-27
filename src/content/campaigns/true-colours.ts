@@ -66,7 +66,7 @@ export const campaign: Campaign = {
       description:
         'Your detectors only count light. The colour is in the filters: lay the red ones over the blue one and the sky appears '
         + 'as it is. Old galaxies glow yellow, young ones blue, and the farthest are red.',
-      hint: 'B: Colour picture. Put it on the great screen by selecting it at a console.',
+      hint: 'At a console, Analysis: Colour picture. Select it under Data to put it on the great screen.',
       done: ctx => passed(ctx, KIND.COLOUR_IMAGE).length > 0,
     },
     {
@@ -75,7 +75,7 @@ export const campaign: Campaign = {
       description:
         'Match every source in all the filters. Stars will check your work for you: whatever the field, their colours fall '
         + 'on one narrow line, and if yours fall beside it, a zero point is wrong.',
-      hint: 'B: Colours, with all four exposures.',
+      hint: 'At a console, Analysis: Colours, with all four exposures.',
       done: ctx => passed<ColourCatalog>(ctx, KIND.COLOUR_CATALOG).some(c => FILTERS.every(f => c.filters.includes(f))),
     },
     {
@@ -85,7 +85,7 @@ export const campaign: Campaign = {
         'Space has stretched while their light was on its way, and so has the light: the farther a galaxy, the redder. '
         + 'Compare each one\'s colours with those of galaxies nearby, stretched. Astronomers of Earth measured the true '
         + 'redshifts of a few hundred in this field long ago. Test yours against them.',
-      hint: 'B: Photometric redshifts. If the scatter is too large, leave out the faintest galaxies.',
+      hint: 'At a console, Analysis: Photometric redshifts. If the scatter is too large, leave out the faintest galaxies.',
       done: ctx => passed(ctx, KIND.PHOTOMETRIC_REDSHIFTS).length > 0,
     },
   ],

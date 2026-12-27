@@ -55,7 +55,10 @@ export function useWorkbench() {
     return checkInputs(st, ins).length === 0
   }) ?? stages.get('master-bias') ?? stageList[0])?.id ?? '')
   const stage = stages.get(stageId)!
-  const [selection, setSelection] = useState<Record<string, string[]>>(() => defaultSelection(stage, products))
+  const [selection, setChosen] = useState<Record<string, string[]>>(() => defaultSelection(stage, products))
+  // Until you choose inputs yourself the choice follows what there is: you sit here while the frames come in.
+  const [byHand, setByHand] = useState(false)
+  const setSelection: typeof setChosen = f => { setByHand(true); setChosen(f) }
   const [params, setParams] = useState<ParamValues>(() => resolveParams(stage))
   const [viewing, setViewing] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
@@ -65,7 +68,8 @@ export function useWorkbench() {
     const next = stages.get(id)!
     setStageId(id)
     setParams(resolveParams(next))
-    setSelection(defaultSelection(next, products))
+    setChosen(defaultSelection(next, products))
+    setByHand(false)
     setResult(null)
   }
   // The telescope whose products are chosen, among those there are.
@@ -77,19 +81,21 @@ export function useWorkbench() {
     }
     return groups[0]
   })()
-  const chooseGroup = (g: string) => setSelection(sel => {
+  const chooseGroup = (g: string) => setChosen(sel => {
     const fresh = defaultSelection(stage, products, g)
     return Object.fromEntries(stage.inputs.map(spec => [spec.name, spec.group ? fresh[spec.name] : sel[spec.name] ?? []]))
   })
-  // Fill empty inputs as new products appear.
+  // As new products appear: the newest of them, or, once you have chosen (or paired stars on a frame), only what is still empty.
+  const keep = byHand || parsePairs(params.pairs).length > 0
   useEffect(() => {
-    setSelection(sel => {
+    setChosen(sel => {
       const fresh = defaultSelection(stage, products, group)
+      if (!keep) return fresh
       const out = { ...sel }
       for (const k of Object.keys(fresh)) if (!out[k]?.length) out[k] = fresh[k]
       return out
     })
-  }, [products, stage, group])
+  }, [products, stage, group, keep])
 
   const inputs = Object.fromEntries(stage.inputs.map(spec => [
     spec.name, (selection[spec.name] ?? []).map(id => game.products.get(id)).filter((p): p is DataProduct => !!p),

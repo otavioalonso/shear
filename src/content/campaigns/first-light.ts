@@ -75,7 +75,7 @@ export const campaign: Campaign = {
         'The focuser has slipped and the stars are blurred. Photograph stars at several focuser settings, '
         + 'on both sides of focus, measure where they are smallest, and set the focuser there.',
       hint: 'At the console, Telescope: click some stars on the sky chart, then change the focuser in steps of 0.2 mm or so, take 5 s Science frames, at least four settings. '
-        + 'Workbench: Focus curve. Then set the focuser to its best value.',
+        + 'Analysis: Focus curve. Then set the focuser to its best value.',
       done: ctx => focusCurves(ctx).some(c => telescopes(ctx).some(s =>
         s.id === c.structureId && s.condition !== undefined && inFocus(s.condition.focuser, c))),
     },
@@ -94,7 +94,7 @@ export const campaign: Campaign = {
       id: 'masters',
       title: 'Build master calibration frames',
       description: 'Combine your bias frames, then your flats, into master frames.',
-      hint: 'At the console, Analysis (or B, your laptop): Master bias, then Master flat.',
+      hint: 'At the console, Analysis: Master bias, then Master flat.',
       done: ctx => images(ctx).some(i => i.header.frame === 'master-bias')
         && images(ctx).some(i => i.header.frame === 'master-flat'),
     },
@@ -102,7 +102,7 @@ export const campaign: Campaign = {
       id: 'detrend',
       title: 'Detrend the star field',
       description: 'Remove the instrument from your science frame: bias, gain, flat, cosmic rays.',
-      hint: 'Workbench: Detrend.',
+      hint: 'Analysis: Detrend.',
       done: ctx => images(ctx).some(i => i.unit === 'e-'),
     },
     {
@@ -110,7 +110,7 @@ export const campaign: Campaign = {
       title: 'Find the stars',
       description:
         'Detect the sources in your calibrated frame. A good catalog has many sources and few false ones.',
-      hint: 'Workbench: Source extraction. Its checks must pass.',
+      hint: 'Analysis: Source extraction. Its checks must pass.',
       done: ctx => ctx.products.list(KIND.SOURCE_CATALOG).some(p => p.qa?.passed),
     },
     {
@@ -119,7 +119,7 @@ export const campaign: Campaign = {
       description:
         'Lay the observatory\'s chart of guide stars over your frame and pair them with your detections, to learn exactly '
         + 'where the camera pointed and how bright each star is. Do it by hand: the automatic solver comes after.',
-      hint: 'Workbench: Plate solve (by hand). Drag the chart onto your stars, pair at least six across the frame. Its checks must pass.',
+      hint: 'Analysis: Plate solve (by hand). Drag the chart onto your stars, pair at least six across the frame. Its checks must pass.',
       done: ctx => ctx.products.list(KIND.CALIBRATED_CATALOG).some(p => p.qa?.passed && p.stage.name === 'plate-solve'),
     },
   ],

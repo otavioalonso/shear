@@ -4,14 +4,14 @@ import { PANEL, seatDom } from '../scene/seat'
 import { useObserving } from './observing'
 import SkyChart from './SkyChart'
 import TelescopePanel from './TelescopePanel'
-import { ProductsPanel, StagePanel, ViewerPanel } from './Workbench'
+import { ProductsPanel, StagePanel, ViewerPanel } from './AnalysisPanels'
 import { useWorkbench } from './workbenchState'
 
 /**
  * Sitting at a control-room console, with its two monitors before you. They
  * drive the telescope (the sky to point at on the left, the camera on the
  * right: the only place to observe from), or do the analysis (your data on
- * the left, the stage you run on the right); the tabs on either change
+ * the left, the stage you run on the right: likewise done only here); the tabs on either change
  * both. All of it is ordinary, interactive HTML that scene/seat.ts warps
  * onto the monitors in the room every frame. Click a monitor or press ←/→
  * to turn to it; Esc or E to stand up.

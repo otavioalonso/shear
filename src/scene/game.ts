@@ -77,10 +77,9 @@ export function localPlayer() {
 export interface Toast { id: number, text: string, tone: 'info' | 'good' | 'bad' }
 
 export const ui = {
-  workbench: false,
   /** Seated at a control-room console (E): which one, and which of its two monitors you face. */
   seat: null as null | { structureId: string, consoleId: string, focus: 0 | 1 },
-  /** The product open in the workbench, if any (the control room's wall screen shows it). */
+  /** The product open at a console, if any (the control room's wall screen shows it). */
   viewing: null as string | null,
   /**
    * A full-screen menu: the title screen at start (skip it with ?play), or
@@ -97,7 +96,7 @@ export const ui = {
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.workbench || ui.wait || ui.seat !== null || ui.menu !== null || ui.photo },
+  get blocking() { return ui.wait || ui.seat !== null || ui.menu !== null || ui.photo },
 }
 
 const listeners = new Set<() => void>()

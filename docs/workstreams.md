@@ -88,7 +88,7 @@ playable end to end. Everything below builds on it.
 - **Status:** first pass done. Exposures are read out and stages run in a
   pool of up to two workers (`src/workers/client.ts`); derived products are
   kept in IndexedDB, raw frames are recomputed from their saved jobs. Open:
-  the workbench image view still stretches a 1024² frame on the main thread
+  the console's image view still stretches a 1024² frame on the main thread
   (~50 ms); a worker could cache inputs it already holds instead of
   receiving a copy per run (matters for 50-frame stacks).
 - **Plan:** run image synthesis and stages in Web Workers (pure functions,
@@ -246,8 +246,9 @@ playable end to end. Everything below builds on it.
   position card, flight data only in flight; objectives as the current step
   with progress (J for all); controls behind H.
 - **Done:** all observing is at the consoles (`src/ui/TelescopePanel.tsx`,
-  `src/ui/SkyChart.tsx`; state in `src/ui/observing.ts`): no dialogs over the view.
-- **Plan:** more of the redesign (the workbench's layout, the dialogs); a first-minute tutorial; explanations behind every
+  `src/ui/SkyChart.tsx`; state in `src/ui/observing.ts`), and so is all analysis
+  (`src/ui/AnalysisPanels.tsx`): no dialogs over the view.
+- **Plan:** more of the redesign (the consoles' layout); a first-minute tutorial; explanations behind every
   diagnostic; plots that read like a scientist's notebook; accessibility.
   The image view's ~100 ms redraw (I3's report) belongs here too.
 
@@ -300,7 +301,7 @@ playable end to end. Everything below builds on it.
   scored by its scatter, by leave-one-out prediction (overfitting shows),
   and by other known stars it confirms; tested against the true pointing
   (to 5″), overfitting, a wrong pair and too few pairs. The chart tool
-  (`src/ui/PlateChart.tsx`) on the console's left monitor or the laptop:
+  (`src/ui/PlateChart.tsx`) on the console's left monitor:
   drag and turn the chart, click star then detection, live whiskers and
   scores; the right monitor lists the pairs. First Light's last step must be
   solved by hand; it grants `plate-solving`, which unlocks the automatic

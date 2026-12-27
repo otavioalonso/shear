@@ -74,7 +74,7 @@ export const campaign: Campaign = {
       description:
         'Follow every star through all the frames. The steady ones agree to a hundredth of a magnitude; the Cepheids rise '
         + 'and fall by half a magnitude and more.',
-      hint: 'Workbench: Light curves, with all frames of the small telescope.',
+      hint: 'Analysis: Light curves, with all frames of the small telescope.',
       done: ctx => passed<LightCurves>(ctx, KIND.LIGHT_CURVES).some(l => l.variables.filter(v => v.charted).length >= MIN_CEPHEIDS),
     },
     {
@@ -83,7 +83,7 @@ export const campaign: Campaign = {
       description:
         'Fold each star\'s measurements on trial periods until they fall into one curve: a quick rise, a slow fall, the same '
         + 'every time.',
-      hint: `Workbench: Period search. ${MIN_CEPHEIDS} Cepheids or more need a period; if some have none, watch them for longer.`,
+      hint: `Analysis: Period search. ${MIN_CEPHEIDS} Cepheids or more need a period; if some have none, watch them for longer.`,
       done: ctx => new Set(passed<VariableCatalog>(ctx, KIND.VARIABLE_CATALOG)
         .flatMap(c => c.stars.filter(s => s.charted).map(s => s.name))).size >= MIN_CEPHEIDS,
     },
@@ -93,7 +93,7 @@ export const campaign: Campaign = {
       description:
         'Gaia measured these stars\' distances by parallax, so you can turn how bright they look into how bright they are. '
         + 'Lay that against their periods.',
-      hint: 'Workbench: Period–luminosity relation. If the line is too uncertain, add Cepheids with other periods.',
+      hint: 'Analysis: Period–luminosity relation. If the line is too uncertain, add Cepheids with other periods.',
       done: ctx => passed(ctx, KIND.PERIOD_LUMINOSITY).length > 0,
     },
     {
@@ -113,7 +113,7 @@ export const campaign: Campaign = {
       description:
         'Their periods say how bright they are; your frames say how bright they look. The rest is distance. With this, Edwin '
         + 'Hubble showed that other galaxies exist.',
-      hint: 'Workbench: Distance to a galaxy. Faint Cepheids are blended with neighbours: leave out the shortest periods.',
+      hint: 'Analysis: Distance to a galaxy. Faint Cepheids are blended with neighbours: leave out the shortest periods.',
       done: ctx => passed(ctx, KIND.GALAXY_DISTANCE).length > 0,
     },
   ],

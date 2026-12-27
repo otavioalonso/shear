@@ -6,7 +6,7 @@ import ImageView from './ImageView'
 import Plot from './Plot'
 import { MIN_PAIRS } from '../content/stages/plate-solve'
 import PlateChart from './PlateChart'
-import { candidates, useWorkbench, type WorkbenchState } from './workbenchState'
+import { candidates, type WorkbenchState } from './workbenchState'
 
 
 /** Your data products, newest first, and where the selected one came from. */
@@ -16,7 +16,7 @@ export function ProductsPanel({ wb }: { wb: WorkbenchState }) {
   return (
     <section className="products">
       <h3>Data products</h3>
-      {products.length === 0 && <p className="note">Nothing yet. Take some frames: sit at a console in the control room, Telescope.</p>}
+      {products.length === 0 && <p className="note">Nothing yet. Take some frames on the Telescope screens.</p>}
       <ul>
         {nights.map(n => (
           <li key={n.key} className={n.newest.id === viewing ? 'on' : ''} onClick={() => setViewing(n.newest.id)}>
@@ -224,29 +224,5 @@ export function StagePanel({ wb }: { wb: WorkbenchState }) {
         </div>
       )}
     </section>
-  )
-}
-
-/**
- * The workbench on your field laptop: your data products, a viewer, and
- * the analysis stages you can run on them. Every run makes new products
- * with their provenance; the diagnostics are what a pipeline scientist
- * would look at. (At a control-room console the same panels are on the
- * monitors: ConsoleSeat.tsx.)
- */
-export default function Workbench({ onClose }: { onClose: () => void }) {
-  const wb = useWorkbench()
-  return (
-    <div className="panel workbench laptop">
-      <header>
-        <h2>Field laptop</h2>
-        <button onClick={onClose}>Close <kbd>B</kbd></button>
-      </header>
-      <div className="columns">
-        <ProductsPanel wb={wb} />
-        <ViewerPanel wb={wb} />
-        <StagePanel wb={wb} />
-      </div>
-    </div>
   )
 }
