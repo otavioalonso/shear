@@ -4,6 +4,9 @@ import * as THREE from 'three'
 import type { Pointing } from '../sim/mount'
 import type { Vec3 } from '../sim/vec'
 
+/** Marks a group that turns on its own (mergeStatic.ts). */
+export const MOVING = { moving: true }
+
 /** The frame of an equatorial mount: z to the pole, y as near up as can be, x = y × z. */
 export function polarFrame(pole: Vec3): THREE.Quaternion {
   const z = new THREE.Vector3(...pole)

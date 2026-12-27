@@ -7,7 +7,7 @@ import { DEG } from '../sim/astro/constants'
 import { blackbodyRgb } from '../sim/sky/photometry'
 import { icrsToGalactic, milkyWaySurfaceBrightness } from '../sim/sky/milkyway'
 import { game } from './game'
-import { STYLE } from './style'
+import { style } from './style'
 
 const RADIUS = 95000 // behind the stars (SkyStars draws at 90 km)
 const W = 512, H = 256
@@ -21,7 +21,7 @@ const W = 512, H = 256
  * the eye perceives, not physical radiance, which the eye's adaptation
  * spans by a factor of a million. A surface brightness of 21 mag/arcsec²
  * (a bright stretch of the band) is drawn at a fixed level times
- * STYLE.milkyWay; brighter and fainter parts scale with their flux. The
+ * style().milkyWay; brighter and fainter parts scale with their flux. The
  * band fades out as the eye's limit drops (twilight, sunlit ground): under
  * a limiting magnitude of about 5 it is not seen. Only light above the
  * eye's contrast threshold for faint extended glows is seen: the threshold
@@ -108,7 +108,7 @@ export default function MilkyWay({ body }: { body: Body }) {
     const exposure = Math.max(gl.toneMappingExposure, 1e-3)
     const adapted = Math.sqrt(Math.min(1, exposure / 12))
     material.uniforms.level.value = row.current === H
-      ? (0.06 * STYLE.milkyWay * seen.current * adapted) / exposure : 0
+      ? (0.06 * style().milkyWay * seen.current * adapted) / exposure : 0
   })
 
   return (

@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from 'react'
 import { game, ui, uiChanged } from '../scene/game'
 import { play } from './actions'
-import { setSetting, settings, settingsVersion, subscribeSettings } from '../scene/settings'
+import { setSetting, settings, settingsVersion, subscribeSettings, type Quality } from '../scene/settings'
 
 
 const hasSave = () => {
@@ -68,7 +68,7 @@ export default function Menus() {
 
 function SettingsPage({ onBack }: { onBack: () => void }) {
   useSyncExternalStore(subscribeSettings, settingsVersion)
-  const toggle = (key: 'bloom' | 'antialiasing' | 'filmic', label: string, help: string) => (
+  const toggle = (key: 'bloom' | 'antialiasing' | 'filmic' | 'showFps', label: string, help: string) => (
     <label className="setting">
       <span><b>{label}</b><small>{help}</small></span>
       <input type="checkbox" checked={settings[key]} onChange={e => setSetting(key, e.target.checked)} />
@@ -77,21 +77,36 @@ function SettingsPage({ onBack }: { onBack: () => void }) {
   return (
     <div className="menu-page">
       <h3>Settings</h3>
-      {toggle('bloom', 'Glow', 'Light scattering around lamps, screens and the Sun.')}
-      {toggle('antialiasing', 'Smooth edges', 'Anti-aliasing (SMAA).')}
-      {toggle('filmic', 'Film grain and vignette', 'A faint grain and darker corners.')}
       <label className="setting">
-        <span><b>Shadows</b><small>Sharper shadows cost more.</small></span>
-        <select value={settings.shadows} onChange={e => setSetting('shadows', e.target.value as 'low' | 'high')}>
-          <option value="high">High</option>
+        <span><b>Quality</b><small>Detail of the ground, shadows and rocks.</small></span>
+        <select value={settings.quality} onChange={e => setSetting('quality', e.target.value as Quality)}>
           <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="ultra">Ultra</option>
         </select>
       </label>
       <label className="setting">
-        <span><b>Resolution</b><small>{Math.round(settings.renderScale * 100)} % of the window's pixels.</small></span>
-        <input type="range" min={0.5} max={1} step={0.05} value={settings.renderScale}
-          onChange={e => setSetting('renderScale', Number(e.target.value))} />
+        <span><b>Resolution</b><small>Automatic lowers it when the picture would stutter.</small></span>
+        <select value={String(settings.resolution)} onChange={e => setSetting('resolution', e.target.value === 'auto' ? 'auto' : Number(e.target.value))}>
+          <option value="auto">Automatic</option>
+          <option value="1">100 %</option>
+          <option value="0.8">80 %</option>
+          <option value="0.67">67 %</option>
+          <option value="0.5">50 %</option>
+        </select>
       </label>
+      <label className="setting">
+        <span><b>Colours</b><small>As they are, or bolder.</small></span>
+        <select value={settings.look} onChange={e => setSetting('look', e.target.value as 'natural' | 'vivid')}>
+          <option value="natural">Natural</option>
+          <option value="vivid">Vivid</option>
+        </select>
+      </label>
+      {toggle('bloom', 'Glow', 'Light scattering around lamps, screens and the Sun.')}
+      {toggle('antialiasing', 'Smooth edges', 'Combines frames, so fine detail does not shimmer.')}
+      {toggle('filmic', 'Film grain and vignette', 'A faint grain and darker corners.')}
+      {toggle('showFps', 'Frame rate', 'Shown in the corner.')}
       <label className="setting">
         <span><b>Mouse look</b><small>How fast the view turns.</small></span>
         <input type="range" min={0.0005} max={0.005} step={0.00025} value={settings.mouseSensitivity}

@@ -5,11 +5,12 @@ import * as THREE from 'three'
 import type { Body } from '../sim/body'
 import { hazeDepthAt } from '../sim/atmosphere'
 import { game } from './game'
-import { STYLE } from './style'
-import { setAerialPerspective } from './regolith'
+import { style } from './style'
+import { LIT } from './render/lit'
+import { SUN_INTENSITY } from './light'
 
 const RADIUS = 85000 // between the Sun's disk (80 km) and the stars (90 km), inside the far plane
-const SUN_INTENSITY = 3 // as in Sun.tsx: the Sun's illuminance in the scene's light units
+const OMEGA = 0.8 // single-scattering albedo
 
 const vertexShader = /* glsl */ `
   varying vec3 vDir;
@@ -60,8 +61,6 @@ const fragmentShader = /* glsl */ `
  * and a bright forward-scattering halo around the Sun, as New Horizons saw
  * over Pluto. Drawn additively over the stars and under everything else.
  */
-const aerial = new THREE.Color()
-
 export default function Haze({ body }: { body: Body }) {
   const atm = body.params.atmosphere
   const mesh = useMemo(() => {
@@ -74,10 +73,10 @@ export default function Haze({ body }: { body: Body }) {
         uTau: { value: new THREE.Vector3() },
         uX: { value: body.radius / atm.hazeScaleHeight },
         uG: { value: atm.hazeAsymmetry },
-        uOmega: { value: 0.8 },
+        uOmega: { value: OMEGA },
         uE: { value: SUN_INTENSITY },
         uLit: { value: 1 },
-        uBoost: { value: STYLE.hazeBoost },
+        uBoost: { value: 1 },
       },
       side: THREE.BackSide,
       blending: THREE.AdditiveBlending,
@@ -107,15 +106,15 @@ export default function Haze({ body }: { body: Body }) {
     const dip = Math.sqrt((2 * atm.hazeScaleHeight) / body.radius)
     u.uLit.value = THREE.MathUtils.smoothstep(sunAlt, -dip, 0.03)
 
-    // Aerial perspective for the ground (regolith.ts): extinction at the
-    // viewer's height, β = τ(550 nm)/H, and the glow of a thick column of
-    // sunlit haze, E ω / 4π (the phase function averaged over directions),
-    // bluer where the haze is thicker. Exaggerated by STYLE.aerialPerspective.
-    const t550 = hazeDepthAt(atm, 550)
-    const beta = ((t550 * k) / atm.hazeScaleHeight) * STYLE.aerialPerspective
-    const glow = (SUN_INTENSITY * 0.8) / (4 * Math.PI) * u.uLit.value
-    aerial.setRGB(glow * (hazeDepthAt(atm, 610) / t550), glow, glow * (hazeDepthAt(atm, 465) / t550))
-    setAerialPerspective(aerial, beta)
+    u.uBoost.value = style().hazeBoost
+
+    // The same haze between you and everything else (render/lit.ts): extinction at the viewer's height,
+    // β = τ / H, and the light it scatters. Exaggerated by the style, if at all.
+    const beta = style().aerialPerspective / atm.hazeScaleHeight
+    LIT.uHazeBeta.value.copy(u.uTau.value).multiplyScalar(beta)
+    LIT.uHazeSun.value.setScalar(SUN_INTENSITY * OMEGA * u.uLit.value)
+    LIT.uHazeG.value = atm.hazeAsymmetry
+    LIT.uHazeInvH.value = 1 / atm.hazeScaleHeight
   })
 
   return mesh ? <primitive object={mesh} /> : null

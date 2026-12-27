@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
@@ -7,113 +7,167 @@ import { seedRandom } from '../sim/random'
 import { toLocal, type Building } from '../sim/observatory'
 import { buildingsOn } from '../sim/world'
 import { game } from './game'
-import { PALETTE } from './style'
-
-/** Rocks are scattered in cells of this size (m) around you, out to RINGS cells each way. */
-const CELL = 16
-const RINGS = 4
-/** Rocks per cell on average, and their size range (m). */
-const PER_CELL = 9
-const D_MIN = 0.06, D_MAX = 0.35
-const MAX = (2 * RINGS + 1) ** 2 * PER_CELL * 2
+import { surfaceColor } from './PlanetQuadtree'
+import { createRockMaterial } from './regolith'
+import { renderer } from './render/state'
+import { quality } from './settings'
 
 /**
- * Small rocks lying on the ground near you: scenery, not physics. They are
- * no bigger than 35 cm, smaller than your body's 1 m collision radius, so
- * walking over them is what the physics would do anyway (rocks large
- * enough to stop you would have to be in the simulation).
+ * Loose rocks on the ground near you, from pebbles to 35 cm: scenery, not
+ * physics. They are smaller than your body's 1 m collision radius, so
+ * walking over them is what the physics would do anyway (rocks large enough
+ * to stop you would have to be in the simulation).
  *
- * Sizes follow the boulder size distribution measured on small bodies and
- * the Moon, N(>D) ∝ D^−2.5 (e.g. Michikami et al. 2008 on Itokawa), drawn
- * between 6 and 35 cm; positions and shapes come from each cell's own seed,
- * so the same rocks are always in the same places. Colour follows the
- * ground's: dark red tholin-coated rock, or ice where the ground is icy.
+ * Their numbers follow the size distribution measured for boulders on small
+ * bodies and the Moon, N(>D) ∝ D^−2.5 (e.g. Michikami et al. 2008 on
+ * Itokawa), with one rock over 6 cm in every 20 m². Positions and shapes
+ * come from each cell's own seed, so the same rocks are always in the same
+ * places. Small ones are drawn only near you, where they are more than a
+ * pixel or two: each size class has its own cells and reach.
  */
-export default function Rocks({ body }: { body: Body }) {
-  const mesh = useRef<THREE.InstancedMesh>(null)
-  const anchor = useRef<string>('')
-  const geometry = useMemo(() => {
-    // A lumpy rock: an icosahedron with its vertices pushed in and out.
-    const g = new THREE.IcosahedronGeometry(0.5, 1)
-    const pos = g.attributes.position as THREE.BufferAttribute
-    const rng = seedRandom('rock-shape')
-    const bump = new Map<string, number>()
-    for (let i = 0; i < pos.count; i++) {
-      const key = `${pos.getX(i).toFixed(3)},${pos.getY(i).toFixed(3)},${pos.getZ(i).toFixed(3)}`
-      if (!bump.has(key)) bump.set(key, 0.75 + 0.45 * rng())
-      const k = bump.get(key)!
-      pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k * 0.7, pos.getZ(i) * k)
-    }
-    g.computeVertexNormals()
-    return g
-  }, [])
-  const material = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, flatShading: true }), [])
+const SLOPE = 2.5
+/** Rocks larger than 1 m across per m², if the law went on so far. */
+const DENSITY = 0.05 * 0.06 ** SLOPE
+const CLASSES = [
+  { min: 0.02, max: 0.06, cell: 4, rings: 3, detail: 1, shadow: false },
+  { min: 0.06, max: 0.35, cell: 16, rings: 4, detail: 3, shadow: true },
+]
+const SHAPES = 3
 
-  useFrame(() => {
-    const m = mesh.current
-    if (!m || game.view.mode !== 'surface') return
-    const here = toBodyFixed(body, game.renderTime, game.renderPos)
-    const up = here.clone().normalize()
-    // A grid fixed to the body: on the cube face you are over (as the terrain's quadtree),
-    // cells of the two other body-fixed coordinates; so every rock has a permanent place.
-    const a = [Math.abs(up.x), Math.abs(up.y), Math.abs(up.z)]
-    const k = a[0] > a[1] && a[0] > a[2] ? 0 : a[1] > a[2] ? 1 : 2
-    const [ui, vi] = k === 0 ? [1, 2] : k === 1 ? [0, 2] : [0, 1]
-    const sign = Math.sign(up.getComponent(k))
-    const gx = Math.round(here.getComponent(ui) / CELL), gy = Math.round(here.getComponent(vi) / CELL)
-    const key = `${k}${sign},${gx},${gy}`
-    if (key === anchor.current) return
-    anchor.current = key
-
-    const buildings = game.runner ? buildingsOn(game.runner.world, body.id) : []
-    // Rocks are placed relative to the mesh's own position (near you), so their numbers stay small.
-    const origin = body.terrain.surfacePoint(up.x, up.y, up.z)
-    m.position.copy(origin)
-    const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), mat = new THREE.Matrix4()
-    const dir = new THREE.Vector3(), yAxis = new THREE.Vector3(0, 1, 0), c = new THREE.Color()
-    const R2 = body.radius ** 2
-    let n = 0
-    for (let i = -RINGS; i <= RINGS; i++) {
-      for (let j = -RINGS; j <= RINGS; j++) {
-        const cx = gx + i, cy = gy + j
-        const rng = seedRandom(`rocks:${body.id}:${k}${sign}:${cx}:${cy}`)
-        const count = Math.floor(PER_CELL * 2 * rng())
-        for (let r = 0; r < count && n < MAX; r++) {
-          // A point in the cell, dropped onto the true surface.
-          const U = (cx + rng() - 0.5) * CELL, V = (cy + rng() - 0.5) * CELL
-          dir.setComponent(ui, U).setComponent(vi, V).setComponent(k, sign * Math.sqrt(Math.max(0, R2 - U * U - V * V))).normalize()
-          body.terrain.surfacePoint(dir.x, dir.y, dir.z, p)
-          // Not under a building or its steps.
-          if (buildings.some(bd => onFootprint(bd, p))) continue
-          // Size from N(>D) ∝ D^-2.5 between D_MIN and D_MAX (inverse transform).
-          const u = rng()
-          const D = (D_MIN ** -2.5 - u * (D_MIN ** -2.5 - D_MAX ** -2.5)) ** (-1 / 2.5)
-          q.setFromUnitVectors(yAxis, dir).multiply(new THREE.Quaternion().setFromAxisAngle(yAxis, 2 * Math.PI * rng()))
-          s.set(D * (0.8 + 0.4 * rng()), D, D * (0.8 + 0.4 * rng()))
-          // Half sunk into the regolith.
-          p.addScaledVector(dir, D * 0.15).sub(origin)
-          mat.compose(p, q, s)
-          m.setMatrixAt(n, mat)
-          const comp = body.terrain.compositionAt(dir.x, dir.y, dir.z)
-          const icy = comp ? comp.nitrogen + comp.methane : 0
-          const [tr, tg, tb] = PALETTE.tholin
-          c.setRGB(tr * 0.35, tg * 0.3, tb * 0.3).lerp(new THREE.Color(0.75, 0.74, 0.76), Math.min(1, icy * 0.8))
-          c.multiplyScalar(0.8 + 0.4 * rng())
-          m.setColorAt(n, c)
-          n++
-        }
-      }
-    }
-    m.count = n
-    m.instanceMatrix.needsUpdate = true
-    if (m.instanceColor) m.instanceColor.needsUpdate = true
-    m.computeBoundingSphere()
+/**
+ * A broken block: the solid inside a dozen planes set at random round it.
+ * Edges are rounded by taking a p-norm in place of the maximum,
+ *   F(x) = (Σ max(0, n·x / d)^p)^(1/p) = 1,
+ * whose gradient is the surface's normal.
+ */
+function blockGeometry(detail: number, seed: string): THREE.BufferGeometry {
+  const rng = seedRandom(seed), P = 14
+  const planes = Array.from({ length: 13 }, (_, i) => {
+    const z = 1 - (2 * i + 1) / 13, a = 2.399963 * i + 1.2 * rng(), s = Math.sqrt(1 - z * z)
+    return { n: new THREE.Vector3(s * Math.cos(a), z + 0.5 * (rng() - 0.5), s * Math.sin(a)).normalize(), d: 0.3 + 0.2 * rng() }
   })
-
-  return <instancedMesh ref={mesh} args={[geometry, material, MAX]} castShadow receiveShadow frustumCulled={false} />
+  const g = new THREE.IcosahedronGeometry(1, detail)
+  const pos = g.attributes.position, nor = g.attributes.normal, x = new THREE.Vector3(), n = new THREE.Vector3()
+  for (let i = 0; i < pos.count; i++) {
+    x.fromBufferAttribute(pos, i).normalize()
+    let sum = 0
+    n.set(0, 0, 0)
+    for (const p of planes) {
+      const t = Math.max(0, p.n.dot(x) / p.d)
+      sum += t ** P
+      n.addScaledVector(p.n, t ** (P - 1) / p.d)
+    }
+    x.multiplyScalar(sum ** (-1 / P))
+    pos.setXYZ(i, x.x, x.y, x.z)
+    n.normalize()
+    nor.setXYZ(i, n.x, n.y, n.z)
+  }
+  return g
 }
 
-const _l = new THREE.Vector3()
+interface RockClass { of: typeof CLASSES[number], meshes: THREE.InstancedMesh[], anchor: string }
+
+export default function Rocks({ body }: { body: Body }) {
+  const group = useRef<THREE.Group>(null)
+  const classes = useMemo<RockClass[]>(() => {
+    const material = createRockMaterial()
+    return CLASSES.map((c, k) => {
+      const cells = (2 * c.rings + 1) ** 2, each = DENSITY * c.min ** -SLOPE * c.cell ** 2
+      const max = Math.ceil((cells * each * 2) / SHAPES)
+      return {
+        of: c, anchor: '',
+        meshes: Array.from({ length: SHAPES }, (_, s) => {
+          const m = new THREE.InstancedMesh(blockGeometry(c.detail, `rock-shape:${k}:${s}`), material, max)
+          m.setColorAt(0, new THREE.Color(1, 1, 1))
+          m.count = 0
+          m.castShadow = c.shadow
+          m.frustumCulled = false
+          return m
+        }),
+      }
+    })
+  }, [])
+  useEffect(() => {
+    const g = group.current!, all = classes.flatMap(c => c.meshes)
+    g.add(...all)
+    return () => { g.remove(...all); for (const m of all) { m.geometry.dispose(); m.dispose() } }
+  }, [classes])
+
+  useFrame(() => {
+    const surface = game.view.mode === 'surface'
+    if (group.current) group.current.visible = surface
+    if (!surface) return
+    toBodyFixed(body, game.renderTime, game.renderPos, _here)
+    // One class a frame: scattering takes about a millisecond.
+    for (const c of classes) if (scatter(c, body)) break
+  })
+  return <group ref={group} />
+}
+
+const _here = new THREE.Vector3(), _up = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _t = new THREE.Quaternion()
+const _s = new THREE.Vector3(), _m = new THREE.Matrix4(), _dir = new THREE.Vector3(), _c = new THREE.Color(), _l = new THREE.Vector3()
+const Y = new THREE.Vector3(0, 1, 0)
+
+/** Lay out a class of rocks again if you have moved to another cell. */
+function scatter(cls: RockClass, body: Body): boolean {
+  const { cell, rings, min, max, shadow } = cls.of
+  _up.copy(_here).normalize()
+  // A grid fixed to the body: on the cube face you are over (as the terrain's quadtree),
+  // cells of the two other body-fixed coordinates; so every rock has a permanent place.
+  const a = [Math.abs(_up.x), Math.abs(_up.y), Math.abs(_up.z)]
+  const k = a[0] > a[1] && a[0] > a[2] ? 0 : a[1] > a[2] ? 1 : 2
+  const [ui, vi] = k === 0 ? [1, 2] : k === 1 ? [0, 2] : [0, 1]
+  const sign = Math.sign(_up.getComponent(k))
+  const gx = Math.round(_here.getComponent(ui) / cell), gy = Math.round(_here.getComponent(vi) / cell)
+  const high = _here.length() - body.terrain.radiusAt(_up.x, _up.y, _up.z) > 60 * cell // far above, they are less than a pixel
+  const share = quality().rocks
+  const key = high ? 'none' : `${k}${sign},${gx},${gy},${share}`
+  if (key === cls.anchor) return false
+  cls.anchor = key
+  const count = cls.meshes.map(() => 0)
+  if (!high) {
+    const buildings = game.runner ? buildingsOn(game.runner.world, body.id) : []
+    // Rocks are placed relative to the meshes' own position (near you), so their numbers stay small.
+    const origin = body.terrain.surfacePoint(_up.x, _up.y, _up.z)
+    const R2 = body.radius ** 2, rgb = [0, 0, 0]
+    const each = DENSITY * (min ** -SLOPE - max ** -SLOPE) * cell ** 2
+    for (const m of cls.meshes) m.position.copy(origin)
+    for (let i = -rings; i <= rings; i++) for (let j = -rings; j <= rings; j++) {
+      const cx = gx + i, cy = gy + j
+      const rng = seedRandom(`rocks:${body.id}:${min}:${k}${sign}:${cx}:${cy}`)
+      // Rocks lie in clusters, where a block has fallen apart: cells hold from none to twice the mean.
+      const n = Math.floor(each * 2 * rng() + rng())
+      for (let r = 0; r < n; r++) {
+        const U = (cx + rng() - 0.5) * cell, V = (cy + rng() - 0.5) * cell
+        // Size from N(>D) ∝ D^-2.5 between min and max (inverse transform).
+        const D = (min ** -SLOPE - rng() * (min ** -SLOPE - max ** -SLOPE)) ** (-1 / SLOPE)
+        const turn = 2 * Math.PI * rng(), tilt = 0.5 * rng(), wide = 0.8 + 0.4 * rng(), deep = 0.8 + 0.4 * rng(), flat = 0.55 + 0.4 * rng()
+        const shape = Math.floor(rng() * SHAPES), tone = 0.8 + 0.4 * rng(), bare = rng()
+        if (rng() > share || count[shape] >= cls.meshes[shape].instanceMatrix.count) continue
+        // Dropped onto the true surface; not under a building or its steps.
+        _dir.setComponent(ui, U).setComponent(vi, V).setComponent(k, sign * Math.sqrt(Math.max(0, R2 - U * U - V * V))).normalize()
+        body.terrain.surfacePoint(_dir.x, _dir.y, _dir.z, _p)
+        if (buildings.some(bd => onFootprint(bd, _p))) continue
+        surfaceColor(body.terrain, _dir.x, _dir.y, _dir.z, _p.length() - body.radius, 0.7 * bare, rgb)
+        _q.setFromUnitVectors(Y, _dir).multiply(_t.setFromAxisAngle(Y, turn)).multiply(_t.setFromAxisAngle(_s.set(1, 0, 0), tilt))
+        _s.set(D * wide, D * flat, D * deep)
+        // A third of it sunk in the ground.
+        _p.addScaledVector(_dir, 0.12 * D).sub(origin)
+        const m = cls.meshes[shape], at = count[shape]++
+        m.setMatrixAt(at, _m.compose(_p, _q, _s))
+        m.setColorAt(at, _c.setRGB(rgb[0] * tone, rgb[1] * tone, rgb[2] * tone))
+      }
+    }
+  }
+  cls.meshes.forEach((m, s) => {
+    m.count = count[s]
+    m.instanceMatrix.needsUpdate = true
+    if (m.instanceColor) m.instanceColor.needsUpdate = true
+  })
+  if (shadow) renderer.shadowsChanged(true)
+  return true
+}
+
 /** Is a body-fixed point under the foundation or steps of a building (with a margin)? */
 function onFootprint(b: Building, p: THREE.Vector3): boolean {
   toLocal(b, p, _l)

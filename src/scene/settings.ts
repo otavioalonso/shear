@@ -2,37 +2,66 @@
  * Graphics settings, kept in this browser. Presentation only: none of this
  * reaches the simulation or the data.
  */
+export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 export interface Settings {
+  /** How much is drawn: shadow detail, ground detail, rocks, occlusion. */
+  quality: Quality
+  /** Fraction of the window's pixels drawn each frame before they are combined to full size: chosen to keep the motion smooth, or fixed. */
+  resolution: 'auto' | number
+  /** Colours as measured, or the bolder ones of style.ts. */
+  look: 'natural' | 'vivid'
   /** Glow around bright things: lamps, screens, the Sun. */
   bloom: boolean
-  /** Edge smoothing (SMAA). */
+  /** Smooth edges by combining frames. */
   antialiasing: boolean
   /** A faint film grain and darkened corners. */
   filmic: boolean
-  /** Shadow detail: the shadow map's size. */
-  shadows: 'low' | 'high'
-  /** Fraction of the window's pixels rendered (lower is faster). */
-  renderScale: number
+  /** Show frames per second. */
+  showFps: boolean
   /** Mouse look speed, rad per pixel. */
   mouseSensitivity: number
 }
 
+/** What each quality level draws. */
+export interface QualityLevel {
+  /** Side of a shadow tile, pixels (render/shadows.ts). */
+  shadowTile: number
+  occlusion: boolean
+  /** Ground: a patch is split when you are nearer than this many times its size (Planet.tsx). */
+  groundDetail: number
+  /** Smallest spacing of the ground's vertices, m. */
+  groundSpacing: number
+  /** Share of the rocks drawn, and how far off the small ones are, relative to high. */
+  rocks: number
+  /** Most device pixels per CSS pixel. */
+  maxDpr: number
+}
+export const QUALITY: Record<Quality, QualityLevel> = {
+  low: { shadowTile: 1024, occlusion: false, groundDetail: 0.8, groundSpacing: 0.8, rocks: 0.4, maxDpr: 1 },
+  medium: { shadowTile: 1024, occlusion: true, groundDetail: 0.9, groundSpacing: 0.4, rocks: 0.7, maxDpr: 1.5 },
+  high: { shadowTile: 2048, occlusion: true, groundDetail: 1, groundSpacing: 0.2, rocks: 1, maxDpr: 2 },
+  ultra: { shadowTile: 2730, occlusion: true, groundDetail: 1.5, groundSpacing: 0.2, rocks: 1.5, maxDpr: 2 },
+}
+
 const KEY = 'shear.settings'
 const DEFAULTS: Settings = {
-  bloom: true, antialiasing: true, filmic: true, shadows: 'high', renderScale: 1, mouseSensitivity: 0.002,
+  quality: 'high', resolution: 'auto', look: 'natural', bloom: true, antialiasing: true, filmic: true, showFps: false, mouseSensitivity: 0.002,
 }
 
 function load(): Settings {
   if (typeof window === 'undefined') return { ...DEFAULTS }
   try {
     const saved = JSON.parse(window.localStorage.getItem(KEY) ?? '{}') as Partial<Settings>
-    return { ...DEFAULTS, ...saved }
+    const s = { ...DEFAULTS, ...saved }
+    if (!(s.quality in QUALITY)) s.quality = DEFAULTS.quality
+    return s
   } catch {
     return { ...DEFAULTS }
   }
 }
 
 export const settings: Settings = load()
+export const quality = (): QualityLevel => QUALITY[settings.quality]
 
 const listeners = new Set<() => void>()
 let version = 0

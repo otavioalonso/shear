@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { Color, Vector3 } from 'three'
 import type { Impact } from '../sim/predict'
 import type { Runner } from '../sim/runner'
 import type { ProductStore } from '../sim/pipeline/store'
@@ -22,7 +22,10 @@ export const game = {
   renderPos: new Vector3(),          // interpolated local player position (inertial)
   renderTime: 0,                     // world seconds matching renderPos
   sunDir: new Vector3(0, 1, 0),      // towards the Sun, inertial
+  sunAltitude: 0,                    // of the Sun's centre above the horizon where the player is, degrees
+  sunFixed: new Vector3(0, 1, 0),    // towards the Sun, body-fixed
   sunLux: 104,                       // the Sun's illuminance where the player is (127,000 lux / d², d in AU)
+  groundColor: new Color(0.3, 0.25, 0.2), // albedo of the ground around the player
   /** The room the player is in, if any, and the light its lamps give now, lux (0: dark). */
   indoors: null as null | { room: 'control' | 'dome', lux: number },
   lookDir: new Vector3(0, 0, -1),    // where the first-person camera looks, inertial

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { HOME, HOME_PARAMS } from '../sim/home'
 import { createTerrain } from '../sim/terrain'
 import { createChunkPool, type ChunkWorkerLike, type ToChunkWorker } from './chunkPool'
-import { buildChunkData, chunkFromData, createRootNodes } from './PlanetQuadtree'
+import { buildChunkData, createRootNodes } from './PlanetQuadtree'
 
 const RES = 8
 
@@ -36,10 +36,6 @@ describe('building terrain in workers', () => {
     const got = pool.take(10)
     expect(got.map(g => g.key)).toEqual(nodes.slice(0, 3).map(n => n.key))
     got.forEach((g, i) => expect(g.data).toEqual(buildChunkData(nodes[i], RES, HOME.terrain)))
-    const { geometry, center } = chunkFromData(got[0].data)
-    // Its vertices lie on the body's surface (the bounding sphere is about the chunk's own centre).
-    expect(Math.abs(center.length() - HOME.radius)).toBeLessThan(HOME.terrain.maxHeight)
-    expect(geometry.boundingSphere!.center.length()).toBeLessThan(geometry.boundingSphere!.radius)
   })
 
   it('keeps little in hand, so a new target jumps the queue; never builds a chunk twice', () => {

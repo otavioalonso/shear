@@ -6,8 +6,9 @@ import type { Pointing } from '../sim/mount'
 import { MOUNT, type Building } from '../sim/observatory'
 import { Bars } from './Bars'
 import { MAT } from './buildingMaterials'
-import { polarFrame, usePolarAngles } from './equatorial'
+import { MOVING, polarFrame, usePolarAngles } from './equatorial'
 import { barMatrix } from './shapes'
+import { createMirrorMaterial, mirrorAt } from './render/mirror'
 
 /**
  * A 4-metre telescope of the kind built around 1970 (the Mayall and the
@@ -24,6 +25,7 @@ import { barMatrix } from './shapes'
  * mirror cell, passes 2.3 m above the floor, over the heads of anyone
  * standing there. Flying into the tube with the jetpack goes through it.
  */
+const LIVE = { live: true }
 const FOCAL = 10.7             // m: 4 m × f/2.7
 const MIRROR_Z = -3.65         // m along the tube from the declination axis
 const HALF = 2.55              // half width of the tube's centre section, m
@@ -77,11 +79,9 @@ export default function BigTelescope({ mount, pointing, dusty, mosaic }: {
     return { truss, vanes }
   }, [])
 
-  // Bare aluminium reflects 0.9 of the light; under dust and frost it
-  // scatters it instead. Reflections of the dome are not drawn, so the clean
-  // mirror is only half metal: a full one would look black.
-  const mirrorMaterial = useMemo(() => new THREE.MeshStandardMaterial(dusty
-    ? { color: '#8f7a68', metalness: 0, roughness: 1 } : { color: '#eef2f4', metalness: 0.45, roughness: 0.22 }), [dusty])
+  // Bare aluminium reflects 0.9 of the light, and shows what stands over it (render/mirror.ts); under dust
+  // and frost it scatters it instead.
+  const mirrorMaterial = useMemo(() => createMirrorMaterial(dusty), [dusty])
   // Boxes: [size, centre].
   const beam = (key: string, size: [number, number, number], at: [number, number, number], material: THREE.Material) => (
     <mesh key={key} position={at} material={material} castShadow receiveShadow><boxGeometry args={size} /></mesh>
@@ -96,7 +96,7 @@ export default function BigTelescope({ mount, pointing, dusty, mosaic }: {
           <boxGeometry args={[1.1, 0.6, 1.2]} />
         </mesh>
       ))}
-      <group ref={yoke}>
+      <group ref={yoke} userData={MOVING}>
         <mesh geometry={horseshoe} material={MAT.mount} castShadow receiveShadow />
         {[-1, 1].map(s => beam(`arm${s}`, [0.85, 1.4, 8.5], [s * 3.65, 0, -1.1], MAT.mount))}
         {beam('cross', [8.15, 1.5, 0.8], [0, 0, -south + 0.62], MAT.mount)}
@@ -109,7 +109,7 @@ export default function BigTelescope({ mount, pointing, dusty, mosaic }: {
             <cylinderGeometry args={[1, 1, 1.15, 32]} />
           </mesh>
         ))}
-        <group ref={tube}>
+        <group ref={tube} userData={MOVING}>
           {beam('ct', [2 * HALF, 0.35, 2.2], [0, HALF - 0.17, 0], MAT.tube)}
           {beam('cb', [2 * HALF, 0.35, 2.2], [0, -HALF + 0.17, 0], MAT.tube)}
           {beam('cl', [0.35, 2 * HALF, 2.2], [-HALF + 0.17, 0, 0], MAT.tube)}
@@ -128,7 +128,7 @@ export default function BigTelescope({ mount, pointing, dusty, mosaic }: {
           <mesh position={[0, 0, MIRROR_Z]} rotation={[Math.PI / 2, 0, 0]} material={MAT.dark}>
             <cylinderGeometry args={[2.42, 2.42, 0.3, 48, 1, true]} />
           </mesh>
-          <mesh geometry={mirror} position={[0, 0, MIRROR_Z - 0.05]} material={mirrorMaterial} receiveShadow />
+          <mesh ref={mirrorAt} userData={LIVE} geometry={mirror} position={[0, 0, MIRROR_Z - 0.05]} material={mirrorMaterial} receiveShadow />
           {/* The top ring, the prime-focus cage on its vanes. */}
           <mesh position={[0, 0, 7.75]} rotation={[Math.PI / 2, 0, 0]} material={MAT.tube} castShadow>
             <cylinderGeometry args={[2.6, 2.6, 0.6, 48, 1, true]} />

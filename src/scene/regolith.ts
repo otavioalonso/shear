@@ -1,177 +1,263 @@
 import * as THREE from 'three'
+import { chartAt, type Chart } from '../sim/relief'
+import { LAYERS, SLOPE_RANGE } from './groundTextures'
+import { patchLit } from './render/lit'
+import { settings } from './settings'
+import { style } from './style'
 
 /**
- * The material of an airless, regolith-covered surface.
+ * The material of the ground: airless regolith, bedrock ice and frost.
  *
- * Diffuse reflection follows the lunar-Lambert law (McEwen 1991), which fits
- * the Moon and asteroids far better than Lambert's: a mixture of
- * Lommel–Seeliger single scattering, 2μ₀/(μ₀ + μ), which has no limb
- * darkening (why the full Moon looks like a flat disk), and Lambert, μ₀,
- * weighted by L(α), which falls with phase angle α:
- *   r = A [ 2 L(α) μ₀/(μ₀ + μ) + (1 − L(α)) μ₀ ]
+ * Light. Powder does not reflect as Lambert's law says. Its shape follows
+ * the lunar-Lambert law (McEwen 1991), a mixture of Lommel–Seeliger single
+ * scattering, 2μ₀/(μ₀ + μ), which has no limb darkening (why the full Moon
+ * looks like a flat disk), and Lambert, μ₀, weighted by L(α), which falls
+ * with phase angle α:
+ *   r = A f(α) [ 2 L(α) μ₀/(μ₀ + μ) + (1 − L(α)) μ₀ ]
  *   L(α) = 1 − 0.019 α + 2.42e-4 α² − 1.46e-6 α³   (α in degrees)
- * μ₀ and μ are the cosines of the incidence and emission angles. The
- * opposition surge (the brightening within a few degrees of zero phase) is
- * left out.
+ * μ₀ and μ are the cosines of the incidence and emission angles, A the
+ * normal albedo. f(α) is the opposition surge: with the Sun behind you every
+ * grain hides its own shadow, so the ground brightens round the shadow of
+ * your head (Hapke 1986, shadow hiding):
+ *   f = (1 + B₀ / (1 + tan(α/2) / h)) / (1 + B₀),  B₀ = 1, h = 0.06,
+ * as for the Moon, weaker where the ground is bright, since light scattered
+ * many times fills the shadows (B₀ scaled by 1 − A).
  *
- * Albedo and colour come from the vertex colours (the terrain's albedo).
- *
- * Close to the viewer the shading also shows regolith roughness on scales
- * from a few metres down to pebbles (fractal noise, amplitudes of 25 cm to
- * 1 cm), and the grain-to-grain variation of albedo (±10 %), which the
- * terrain mesh is too coarse to carry. They only change the shading: the
- * ground the physics walks on is the smooth terrain, which differs from it
- * by at most a few tens of centimetres. Both fade out by 40 m, where they
- * would be smaller than a pixel and would only alias.
+ * Surface. The mesh carries the relief down to decimetres near you; the four
+ * textures of groundTextures.ts carry on from there to millimetres, laid
+ * flat over the ground at their true size, soil on the loose ground, broken
+ * ice where the slope is too steep to hold any, pitted ice where volatiles
+ * lie, frost in the hollows of slopes turned from the Sun. The larger ones
+ * are laid twice, turned and at sizes that share no period, so their
+ * repetition does not show. Hollows are in shadow when the light comes low
+ * (micro-shadowing, Chan 2018).
  */
-/**
- * The fine relief is computed relative to an anchor near the viewer, a
- * multiple of PERIOD metres in body-fixed coordinates, and repeats exactly
- * every PERIOD metres; so the shader works with small, exact numbers on a
- * body a million metres across, and moving the anchor changes nothing.
- */
-const PERIOD = 2048 // m
-const uniforms = {
-  uOriginHi: { value: new THREE.Vector3() },
-  uOriginLo: { value: new THREE.Vector3() },
-  uHaze: { value: new THREE.Color(0, 0, 0) },
-  uHazeBeta: { value: 0 },
+
+/** How the textures are laid: each look at one is a layer, a tile size (m) and a turn (rad). */
+const LOOKS = [
+  { layer: 0, tile: LAYERS[0], turn: 0 },
+  { layer: 1, tile: LAYERS[1], turn: 0.7 },
+  { layer: 1, tile: LAYERS[1] * 8.7, turn: 2.1 },  // the same shapes, nine times larger: swales and patches of 2 to 200 m
+  { layer: 2, tile: LAYERS[2], turn: 0.3 },
+  { layer: 2, tile: LAYERS[2] * 6.3, turn: 1.7 },
+  { layer: 3, tile: LAYERS[3], turn: 0.4 },
+]
+export const groundUniforms = {
+  uGroundMap: { value: null as THREE.DataArrayTexture | null },
+  /** View-space gradient of each look's two coordinates, per metre along the ground; w: the coordinate where the eye is, in tiles. */
+  uLookX: { value: LOOKS.map(() => new THREE.Vector4()) },
+  uLookY: { value: LOOKS.map(() => new THREE.Vector4()) },
+  uSaturation: { value: 1 },
 }
 
-/**
- * Aerial perspective: light from the ground is dimmed by the haze between
- * it and you, and haze lit by the Sun adds its own glow, so distant ground
- * fades towards the colour of the sky near the horizon:
- *   L = L₀ e^{−βd} + L_haze (1 − e^{−βd})
- * with β the haze's extinction coefficient at the ground (per metre) and d
- * the distance. Haze.tsx sets both each frame.
- */
-export function setAerialPerspective(haze: THREE.Color, beta: number): void {
-  uniforms.uHaze.value.copy(haze)
-  uniforms.uHazeBeta.value = beta
+function flatTexture(): THREE.DataArrayTexture {
+  const t = new THREE.DataArrayTexture(new Uint8Array(Array.from({ length: 4 }, () => [128, 128, 255, 128]).flat()), 1, 1, 4)
+  t.needsUpdate = true
+  return t
 }
 
-/** Move the anchor of the fine relief near `bodyFixed` (call once per frame). */
-export function setRegolithOrigin(bodyFixed: THREE.Vector3): void {
-  const snap = (x: number) => Math.round(x / PERIOD) * PERIOD
-  const o = [snap(bodyFixed.x), snap(bodyFixed.y), snap(bodyFixed.z)]
-  const hi = o.map(Math.fround)
-  uniforms.uOriginHi.value.set(hi[0], hi[1], hi[2])
-  uniforms.uOriginLo.value.set(o[0] - hi[0], o[1] - hi[1], o[2] - hi[2])
+/** Make the ground's textures in workers and use them once they are there (a second or so after the start). */
+export function loadGroundTextures(gl: THREE.WebGLRenderer): void {
+  if (groundUniforms.uGroundMap.value) return
+  groundUniforms.uGroundMap.value = flatTexture()
+  if (typeof Worker === 'undefined') return
+  const n = settings.quality === 'low' ? 512 : 1024
+  const all = new Uint8Array(n * n * 16)
+  let left = 4
+  // Two at a time: the terrain's workers are busy at the same moment.
+  const start = (layers: number[]) => {
+    const w = new Worker(new URL('./groundTextures.worker.ts', import.meta.url), { type: 'module' })
+    w.onmessage = e => {
+      const { layer, data } = e.data as { layer: number, data: Uint8Array }
+      all.set(data, layer * n * n * 4)
+      if (layers.length) w.postMessage({ size: n, layer: layers.shift() })
+      else w.terminate()
+      if (--left) return
+      const t = new THREE.DataArrayTexture(all, n, n, 4)
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      t.minFilter = THREE.LinearMipmapLinearFilter
+      t.magFilter = THREE.LinearFilter
+      t.generateMipmaps = true
+      t.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy())
+      t.needsUpdate = true
+      groundUniforms.uGroundMap.value?.dispose()
+      groundUniforms.uGroundMap.value = t
+    }
+    w.postMessage({ size: n, layer: layers.shift() })
+  }
+  start([0, 2])
+  start([1, 3])
+}
+
+const chart: Chart = { face: 0, u: 0, v: 0, E: 1, F: 0, G: 1 }
+const _u = new THREE.Vector3(), _v = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3()
+const _q = { x: 0, y: 0, z: 0 }, _turn = new THREE.Matrix3()
+
+/**
+ * Lay the textures for this frame. Their coordinates are metres along the
+ * two axes of the chart the craters are scattered in (sim/relief.ts), so
+ * they are fixed to the ground. Near the eye the chart is a linear map of
+ * position: its value at the eye, in double precision, and its gradient
+ * there are all the shader needs, and no number in it is large. The error is
+ * d²/R: a centimetre at 100 m.
+ */
+export function layGround(eye: THREE.Vector3, radius: number, fixedToView: THREE.Matrix4): void {
+  const r = eye.length()
+  _turn.setFromMatrix4(fixedToView)
+  _q.x = eye.x / r; _q.y = eye.y / r; _q.z = eye.z / r
+  const { face, u, v } = chartAt(_q.x, _q.y, _q.z, chart)
+  // Gradients of u = atan(a), v = atan(b), with a and b ratios of coordinates (chartAt), per metre.
+  const [i, j, k] = face < 2 ? [1, 2, 0] : face < 4 ? [2, 0, 1] : [0, 1, 2]
+  const q = [_q.x, _q.y, _q.z], m = Math.abs(q[k]), s = Math.sign(q[k])
+  const grad = (out: THREE.Vector3, along: number) => {
+    const t = q[along] / m, d = 1 / (1 + t * t) / m
+    out.set(0, 0, 0).setComponent(along, d).setComponent(k, -t * s * d)
+    return out.applyMatrix3(_turn)
+  }
+  grad(_u, i); grad(_v, j)
+  const U = u * radius, V = v * radius
+  LOOKS.forEach((l, n) => {
+    const c = Math.cos(l.turn), w = Math.sin(l.turn)
+    _x.copy(_u).multiplyScalar(c).addScaledVector(_v, w)
+    _y.copy(_u).multiplyScalar(-w).addScaledVector(_v, c)
+    const fx = (c * U + w * V) / l.tile, fy = (-w * U + c * V) / l.tile
+    groundUniforms.uLookX.value[n].set(_x.x, _x.y, _x.z, fx - Math.floor(fx))
+    groundUniforms.uLookY.value[n].set(_y.x, _y.y, _y.z, fy - Math.floor(fy))
+  })
+  groundUniforms.uSaturation.value = style().saturation
+}
+
+export const GROUND_GLSL = /* glsl */ `
+#define LOOKS ${LOOKS.length}
+uniform highp sampler2DArray uGroundMap;
+uniform vec4 uLookX[ LOOKS ];
+uniform vec4 uLookY[ LOOKS ];
+uniform float uSaturation;
+float groundOpen;    // how much of the sky the fine relief leaves open here
+float groundShade;   // how much of the sunlight its hollows let in
+vec4 lookAt( int k, float tile, float layer, vec3 p ) {
+  return texture( uGroundMap, vec3( uLookX[ k ].w + dot( uLookX[ k ].xyz, p ) / tile, uLookY[ k ].w + dot( uLookY[ k ].xyz, p ) / tile, layer ) );
+}
+vec3 slopeOf( int k, vec4 t ) {
+  vec2 s = ( t.xy * 2.0 - 1.0 ) * ${SLOPE_RANGE.toFixed(2)};
+  return s.x * uLookX[ k ].xyz + s.y * uLookY[ k ].xyz;
+}
+vec3 saturateBy( vec3 c, float k ) { float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) ); return max( l + ( c - l ) * k, vec3( 0.0 ) ); }
+
+/** Reflection of powder: see regolith.ts. */
+void RE_Direct_Ground( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+  float mu0 = saturate( dot( geometryNormal, directLight.direction ) );
+  float mu = saturate( dot( geometryNormal, geometryViewDir ) );
+  float c = clamp( dot( directLight.direction, geometryViewDir ), -1.0, 1.0 );
+  float a = degrees( acos( c ) );
+  float L = clamp( 1.0 - 0.019 * a + 2.42e-4 * a * a - 1.46e-6 * a * a * a, 0.0, 1.0 );
+  float half_ = sqrt( max( 1.0 - c, 0.0 ) / max( 1.0 + c, 1e-4 ) );  // tan( α / 2 )
+  float B0 = 1.0 - min( material.diffuseColor.g, 0.9 );
+  float surge = ( 1.0 + B0 / ( 1.0 + half_ / 0.06 ) ) / ( 1.0 + B0 );
+  float shape = mu0 * ( 2.0 * L / max( mu0 + mu, 1e-3 ) + 1.0 - L );
+  reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * ( shape * surge );
+}
+`
+
+/** Colour, slope and hollows at a point: replaces normal_fragment_maps. Needs vRock and vFrost. */
+const SURFACE = /* glsl */ `
+{
+  vec3 p = - vViewPosition;
+  float dist = length( p );
+  vec4 soil = lookAt( 0, ${LAYERS[0].toFixed(2)}, 0.0, p ), ground = lookAt( 1, ${LAYERS[1].toFixed(2)}, 1.0, p ), wide = lookAt( 2, ${(LAYERS[1] * 8.7).toFixed(3)}, 1.0, p );
+  // The mesh near you has the swales already; the texture takes over as its vertices grow apart.
+  vec3 slope = slopeOf( 0, soil ) + slopeOf( 1, ground ) + slopeOf( 2, wide ) * smoothstep( 150.0, 900.0, dist );
+  float open = soil.z * ground.z;
+  float tone = soil.w * 2.0 * ground.w * 2.0;
+  float patches = wide.w * 2.0 - 1.0;
+
+  // Bedrock, where the slope is too steep for soil: its edge follows the fine relief, soil lying in the hollows.
+  float rock = smoothstep( 0.35, 0.65, vRock + ( ground.w - 0.5 ) * 0.8 + ( soil.z - 0.85 ) * 0.4 );
+  if ( vRock > 0.02 ) {
+    vec4 near = lookAt( 3, ${LAYERS[2].toFixed(2)}, 2.0, p ), far = lookAt( 4, ${(LAYERS[2] * 6.3).toFixed(2)}, 2.0, p );
+    slope = mix( slope, slopeOf( 3, near ) * 0.8 + slopeOf( 4, far ) * 0.6, rock );
+    open = mix( open, near.z * mix( 1.0, far.z, 0.6 ), rock );
+    tone = mix( tone, near.w * 2.0 * far.w * 2.0, rock );
+  }
+  // Volatile ices, where the ground is bright, are smoother and pitted.
+  float icy = smoothstep( 0.45, 0.7, diffuseColor.g ) * ( 1.0 - rock );
+  if ( icy > 0.01 ) {
+    vec4 ice = lookAt( 5, ${LAYERS[3].toFixed(2)}, 3.0, p );
+    slope = mix( slope, slopeOf( 5, ice ) + 0.35 * slope, icy );
+    open = mix( open, ice.z, icy );
+    tone = mix( tone, ice.w * 2.0, icy );
+  }
+  // Frost, in patches a few metres to a few hundred across, thickest in hollows and on slopes turned from the Sun.
+  float frost = smoothstep( 0.45, 0.75, vFrost + 1.6 * patches + 0.8 * ( ground.w - 0.5 ) + 0.5 * ( 1.0 - open ) ) * ( 1.0 - 0.7 * rock );
+  diffuseColor.rgb = saturateBy( diffuseColor.rgb, uSaturation );
+  diffuseColor.rgb *= tone * ( 1.0 + 0.9 * patches );
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.72, 0.7, 0.71 ), 0.75 * frost * ( 1.0 - icy ) );
+  diffuseColor.rgb = min( diffuseColor.rgb, vec3( 0.95 ) );
+  slope *= 1.0 - 0.35 * frost;
+
+  // Tilt the normal by the slope along the surface.
+  vec3 along = slope - normal * dot( slope, normal );
+  normal = normalize( normal - along );
+  groundOpen = open;
+  // Micro-shadowing: light below the horizon of a hollow does not reach its floor.
+  groundShade = clamp( dot( nonPerturbedNormal, uSunDir ) * 1.6 + 2.0 * open * open - 1.0, 0.0, 1.0 );
+}
+`
+
+/** Turns the lighting of a standard material into the ground's: for the terrain, and (with their own surface) rocks. */
+export function patchGround(shader: THREE.WebGLProgramParametersWithUniforms, surface = SURFACE): void {
+  patchLit(shader)
+  Object.assign(shader.uniforms, groundUniforms)
+  shader.fragmentShader = `#define GROUND\n${shader.fragmentShader}`
+    .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${GROUND_GLSL}
+      #undef RE_Direct
+      #define RE_Direct RE_Direct_Ground
+      #undef RE_IndirectSpecular`)
+    .replace('#include <normal_fragment_maps>', surface)
+    .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= groundOpen;')
 }
 
 export function createRegolithMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    color: 0xffffff,
-    roughness: 1,
-    metalness: 0,
-  })
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uOriginHi = uniforms.uOriginHi
-    shader.uniforms.uOriginLo = uniforms.uOriginLo
-    shader.uniforms.uHaze = uniforms.uHaze
-    shader.uniforms.uHazeBeta = uniforms.uHazeBeta
+  const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 })
+  material.onBeforeCompile = shader => {
+    patchGround(shader)
+    // The packed vertex: normal and bedrock, √albedo and frost (PlanetQuadtree.ts).
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        attribute vec3 aCenterHi;
-        attribute vec3 aCenterLo;
-        uniform vec3 uOriginHi;
-        uniform vec3 uOriginLo;
-        varying vec3 vBodyPos;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        // Body-fixed position relative to the anchor: the differences of
-        // nearly equal 32-bit numbers are exact (Sterbenz), so this keeps
-        // millimetres a million metres from the centre.
-        vBodyPos = ( ( aCenterHi - uOriginHi ) + ( aCenterLo - uOriginLo ) ) + position;`)
-
+      .replace('#include <common>', '#include <common>\nattribute vec4 aNormal;\nattribute vec4 aColor;\nvarying vec3 vGround;\nvarying float vRock;\nvarying float vFrost;')
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = aNormal.xyz;\nvGround = aColor.rgb * aColor.rgb;\nvRock = aNormal.w;\nvFrost = aColor.a;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vBodyPos;\nuniform vec3 uHaze;\nuniform float uHazeBeta;\n${NOISE_GLSL}\n${PERTURB_GLSL}`)
-      .replace('#include <opaque_fragment>', `{
-          // Aerial perspective (setAerialPerspective).
-          float t = 1.0 - exp( -uHazeBeta * length( vViewPosition ) );
-          outgoingLight = mix( outgoingLight, uHaze, t );
-        }
-        #include <opaque_fragment>`)
-      .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
-        'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
-        `{
-          // Lunar-Lambert (McEwen 1991): see regolith.ts.
-          float dotNVr = saturate( dot( geometryNormal, geometryViewDir ) );
-          float alpha = degrees( acos( clamp( dot( directLight.direction, geometryViewDir ), -1.0, 1.0 ) ) );
-          float L = clamp( 1.0 - 0.019 * alpha + 2.42e-4 * alpha * alpha - 1.46e-6 * alpha * alpha * alpha, 0.0, 1.0 );
-          float shape = 2.0 * L / max( dotNL + dotNVr, 1e-3 ) + ( 1.0 - L );
-          reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor ) * shape;
-        }`,
-      ))
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        {
-          // Regolith roughness, fading out with distance (see regolith.ts).
-          float fade = 1.0 - smoothstep( 6.0, 40.0, length( vViewPosition ) );
-          if ( fade > 0.0 ) {
-            vec3 q = vBodyPos;
-            float h = 0.25 * pnoise( q / 4.0, ${PERIOD / 4}.0 ) + 0.08 * pnoise( q, ${PERIOD}.0 )
-              + 0.025 * pnoise( q * 4.0, ${PERIOD * 4}.0 ) + 0.01 * pnoise( q * 12.0, ${PERIOD * 12}.0 );
-            h *= fade;
-            normal = perturbRegolith( -vViewPosition, normal, vec2( dFdx( h ), dFdy( h ) ), faceDirection );
-            diffuseColor.rgb *= 1.0 + fade * ( 0.07 * pnoise( q * 2.0 + 31.0, ${PERIOD * 2}.0 ) + 0.05 * pnoise( q * 8.0 + 17.0, ${PERIOD * 8}.0 ) );
-          }
-          // Patchiness from metres to a few hundred metres: drifts of frost and darker,
-          // redder ground (±15 % in albedo), which the mesh's vertices are too far apart to carry.
-          float far = 1.0 - smoothstep( 400.0, 1500.0, length( vViewPosition ) );
-          if ( far > 0.0 ) {
-            vec3 q = vBodyPos;
-            float m = 0.6 * pnoise( q / 64.0 + 7.0, ${PERIOD / 64}.0 ) + 0.4 * pnoise( q / 16.0 + 3.0, ${PERIOD / 16}.0 );
-            float frost = smoothstep( 0.25, 0.7, m ) * far;
-            float dark = smoothstep( -0.2, -0.65, m ) * far;
-            diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.86, 0.84, 0.86 ) * max( diffuseColor.r, 0.5 ), 0.35 * frost );
-            diffuseColor.rgb *= 1.0 - 0.18 * dark;
-            diffuseColor.r *= 1.0 + 0.06 * dark;
-          }
-        }`)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGround;\nvarying float vRock;\nvarying float vFrost;')
+      .replace('#include <color_fragment>', 'diffuseColor.rgb = vGround;')
   }
-  material.customProgramCacheKey = () => 'regolith-v4'
+  material.customProgramCacheKey = () => 'regolith-v5'
   return material
 }
 
-/** Bump mapping from screen-space derivatives of a height (Mikkelsen 2010), as three.js's bumpMap does. */
-const PERTURB_GLSL = /* glsl */ `
-vec3 perturbRegolith( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {
-  vec3 vSigmaX = normalize( dFdx( surf_pos.xyz ) );
-  vec3 vSigmaY = normalize( dFdy( surf_pos.xyz ) );
-  vec3 vN = surf_norm;
-  vec3 R1 = cross( vSigmaY, vN );
-  vec3 R2 = cross( vN, vSigmaX );
-  float fDet = dot( vSigmaX, R1 ) * faceDirection;
-  vec3 vGrad = sign( fDet ) * ( dHdxy.x * R1 + dHdxy.y * R2 );
-  return normalize( abs( fDet ) * surf_norm - vGrad );
+/** Loose rocks: the same powder-coated ice as the bedrock, its texture laid on each by its own shape. Colour from the instance. */
+export function createRockMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 })
+  material.onBeforeCompile = shader => {
+    patchGround(shader, /* glsl */ `
+      {
+        vec3 q = abs( vPartNormal );
+        vec2 at = q.x > q.y && q.x > q.z ? vPart.zy : q.y > q.z ? vPart.xz : vPart.xy;
+        // Two sizes of the bedrock's texture, centimetres and decimetres.
+        vec4 t = texture( uGroundMap, vec3( at / 1.7, 2.0 ) ), u = texture( uGroundMap, vec3( at / 0.9, 0.0 ) );
+        diffuseColor.rgb = saturateBy( diffuseColor.rgb, uSaturation ) * ( t.w * 2.0 ) * ( u.w * 2.0 );
+        vec2 s = ( ( t.xy * 2.0 - 1.0 ) * 0.5 + ( u.xy * 2.0 - 1.0 ) * 0.7 ) * ${SLOPE_RANGE.toFixed(2)};
+        vec3 dx = - dFdx( vViewPosition ), dy = - dFdy( vViewPosition );
+        vec2 ux = dFdx( at ), uy = dFdy( at );
+        float det = ux.x * uy.y - ux.y * uy.x;
+        if ( abs( det ) > 1e-14 ) normal = normalize( normal - ( s.x * ( uy.y * dx - ux.y * dy ) + s.y * ( ux.x * dy - uy.x * dx ) ) / det );
+        // Its foot stands in the ground's own shade.
+        groundOpen = t.z * mix( 0.45, 1.0, smoothstep( -0.2, 0.7, dot( nonPerturbedNormal, uUp ) ) );
+        groundShade = clamp( dot( nonPerturbedNormal, uSunDir ) * 1.6 + 2.0 * t.z * t.z - 1.0, 0.0, 1.0 );
+      }`)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPart;\nvarying vec3 vPartNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = ( instanceMatrix * vec4( position, 1.0 ) ).xyz; vPartNormal = mat3( instanceMatrix ) * normal;')
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPart;\nvarying vec3 vPartNormal;')
+  }
+  material.customProgramCacheKey = () => 'rock-v1'
+  return material
 }
-`
-
-/**
- * Periodic 3D gradient noise (Perlin's improved fade, hashed gradients) on
- * an integer lattice wrapped every `period` cells, so it tiles exactly with
- * the anchor's period. Values in about [−1, 1].
- */
-const NOISE_GLSL = /* glsl */ `
-vec3 latticeGrad( vec3 c, float period ) {
-  c = mod( c, period );
-  vec3 h = vec3( dot( c, vec3( 127.1, 311.7, 74.7 ) ), dot( c, vec3( 269.5, 183.3, 246.1 ) ), dot( c, vec3( 113.5, 271.9, 124.6 ) ) );
-  return -1.0 + 2.0 * fract( sin( h ) * 43758.5453123 );
-}
-float pnoise( vec3 x, float period ) {
-  vec3 i = floor( x );
-  vec3 f = x - i;
-  vec3 u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
-  float n000 = dot( latticeGrad( i, period ), f );
-  float n100 = dot( latticeGrad( i + vec3( 1, 0, 0 ), period ), f - vec3( 1, 0, 0 ) );
-  float n010 = dot( latticeGrad( i + vec3( 0, 1, 0 ), period ), f - vec3( 0, 1, 0 ) );
-  float n110 = dot( latticeGrad( i + vec3( 1, 1, 0 ), period ), f - vec3( 1, 1, 0 ) );
-  float n001 = dot( latticeGrad( i + vec3( 0, 0, 1 ), period ), f - vec3( 0, 0, 1 ) );
-  float n101 = dot( latticeGrad( i + vec3( 1, 0, 1 ), period ), f - vec3( 1, 0, 1 ) );
-  float n011 = dot( latticeGrad( i + vec3( 0, 1, 1 ), period ), f - vec3( 0, 1, 1 ) );
-  float n111 = dot( latticeGrad( i + vec3( 1, 1, 1 ), period ), f - vec3( 1, 1, 1 ) );
-  return 1.4 * mix( mix( mix( n000, n100, u.x ), mix( n010, n110, u.x ), u.y ),
-                    mix( mix( n001, n101, u.x ), mix( n011, n111, u.x ), u.y ), u.z );
-}
-`

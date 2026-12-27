@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { albedoOf, type Terrain } from '../sim/terrain'
-import { PALETTE, STYLE } from './style'
+import { PALETTE } from './style'
 
 /**
  * Cube-sphere quadtree LOD for procedural planet terrain.
@@ -90,11 +90,13 @@ export class QuadtreeNode {
    * Update the quadtree: subdivide or merge based on camera distance, and
    * return the leaves. A node splits when the camera is nearer than
    * `detail` times its size (in metres) and merges beyond 4/3 of that, so
-   * it does not flicker at the boundary.
+   * it does not flicker at the boundary. `ground` is the radius of the
+   * ground below the camera: distances are to the land at that height, so a
+   * mountain top is as detailed underfoot as a plain.
    */
-  update(cameraPos: THREE.Vector3, radius: number, detail: number): QuadtreeNode[] {
-    const worldCenter = this.sphereCenter.clone().multiplyScalar(radius)
-    const dist = cameraPos.distanceTo(worldCenter)
+  update(cameraPos: THREE.Vector3, radius: number, detail: number, ground = radius): QuadtreeNode[] {
+    const c = this.sphereCenter
+    const dist = Math.hypot(cameraPos.x - c.x * ground, cameraPos.y - c.y * ground, cameraPos.z - c.z * ground)
     const splitDistance = radius * this.size * detail
     const mergeDistance = splitDistance * 4 / 3
 
@@ -112,7 +114,7 @@ export class QuadtreeNode {
     }
     if (!this.children) return [this]
     const leaves: QuadtreeNode[] = []
-    for (const child of this.children) leaves.push(...child.update(cameraPos, radius, detail))
+    for (const child of this.children) leaves.push(...child.update(cameraPos, radius, detail, ground))
     return leaves
   }
 }
@@ -163,76 +165,64 @@ export function displaySet(shown: QuadtreeNode[], target: QuadtreeNode[], built:
 }
 
 /** Weathered S-type regolith is slightly red; fresh material is greyer (space weathering). */
-const WEATHERED = new THREE.Color(1.0, 0.89, 0.76)
-const FRESH = new THREE.Color(0.93, 0.93, 0.94)
-
-/** A built terrain chunk: geometry in coordinates relative to `center` (body-fixed). */
-export interface Chunk {
-  geometry: THREE.BufferGeometry
-  center: THREE.Vector3
-}
+const WEATHERED = [1.0, 0.89, 0.76]
+const FRESH = [0.93, 0.93, 0.94]
 
 /** Which chunk to build: a quadtree node's address. */
 export interface ChunkAddress { faceIndex: number, level: number, ia: number, ib: number }
 
-/** A chunk's arrays, plain data that moves between threads without copying. */
+/**
+ * A chunk's arrays, plain data that moves between threads without copying;
+ * 24 bytes a vertex.
+ * - position: m, relative to `center` (body-fixed);
+ * - normal: unit vector and, last, how much this is bedrock (0..1), × 32767;
+ * - color: √ of the linear albedo, R G B, and how much frost lies there, × 255.
+ */
 export interface ChunkData {
   position: Float32Array
-  normal: Float32Array
-  color: Float32Array
-  centerHi: Float32Array
-  centerLo: Float32Array
-  index: Uint16Array
+  normal: Int16Array
+  color: Uint8Array
   center: [number, number, number]
-}
-
-/** Wrap a chunk's arrays as a three.js geometry (cheap: no copying). */
-export function chunkFromData(d: ChunkData): Chunk {
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(d.position, 3))
-  geometry.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3))
-  geometry.setAttribute('color', new THREE.BufferAttribute(d.color, 3))
-  geometry.setAttribute('aCenterHi', new THREE.BufferAttribute(d.centerHi, 3))
-  geometry.setAttribute('aCenterLo', new THREE.BufferAttribute(d.centerLo, 3))
-  geometry.setIndex(new THREE.BufferAttribute(d.index, 1))
-  geometry.computeBoundingSphere()
-  return { geometry, center: new THREE.Vector3(...d.center) }
+  /** Radius of a sphere about `center` that holds it, m. */
+  bound: number
+  /** Greatest distance of its surface from the body's centre, m. */
+  top: number
 }
 
 /** The buffers of a chunk, to transfer rather than copy in postMessage. */
-export const chunkTransfer = (d: ChunkData): ArrayBuffer[] =>
-  [d.position, d.normal, d.color, d.centerHi, d.centerLo, d.index].map(a => a.buffer as ArrayBuffer)
+export const chunkTransfer = (d: ChunkData): ArrayBuffer[] => [d.position, d.normal, d.color].map(a => a.buffer as ArrayBuffer)
+
+export const chunkVertices = (resolution: number) => (resolution + 1) ** 2 + 4 * resolution
 
 /** Rec. 709 luminance of a linear colour. */
 const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b
+const smoothstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 /**
  * The colour of the surface along a unit direction whose height above the
  * mean radius is `height`: its materials' colours weighted by composition,
- * times the albedo, then saturated by STYLE (art direction: the view only,
- * never the data).
+ * times the albedo. Steep ground (`rock`) sheds its cover and shows the
+ * water-ice bedrock.
  */
-function surfaceColor(terrain: Terrain, x: number, y: number, z: number, height: number, out: THREE.Color): THREE.Color {
+export function surfaceColor(terrain: Terrain, x: number, y: number, z: number, height: number, rock: number, out: number[]): void {
   const comp = terrain.compositionAt(x, y, z, height)
   let albedo: number
   if (comp) {
-    let r = 0, g = 0, b = 0
+    for (const k of ['tholin', 'nitrogen', 'methane'] as const) comp[k] *= 1 - rock
+    comp.water += (1 - comp.water) * rock
+    out[0] = out[1] = out[2] = 0
     for (const k of ['tholin', 'nitrogen', 'methane', 'water'] as const) {
-      const [pr, pg, pb] = PALETTE[k]
-      const L = luma(pr, pg, pb)
-      r += (comp[k] * pr) / L; g += (comp[k] * pg) / L; b += (comp[k] * pb) / L
+      const p = PALETTE[k], w = comp[k] / luma(p[0], p[1], p[2])
+      out[0] += w * p[0]; out[1] += w * p[1]; out[2] += w * p[2]
     }
-    out.setRGB(r, g, b)
     albedo = albedoOf(comp)
   } else {
-    out.copy(WEATHERED).lerp(FRESH, terrain.freshnessAt(x, y, z))
+    const f = terrain.freshnessAt(x, y, z)
+    for (let i = 0; i < 3; i++) out[i] = WEATHERED[i] + (FRESH[i] - WEATHERED[i]) * f
     albedo = terrain.albedoAt(x, y, z)
   }
-  const L = luma(out.r, out.g, out.b)
-  const sat = STYLE.saturation
-  out.setRGB(L + (out.r - L) * sat, L + (out.g - L) * sat, L + (out.b - L) * sat)
-  const L2 = luma(out.r, out.g, out.b)
-  return out.multiplyScalar(albedo / Math.max(1e-6, L2)).setRGB(Math.max(0, out.r), Math.max(0, out.g), Math.max(0, out.b))
+  const k = albedo / Math.max(1e-6, luma(out[0], out[1], out[2]))
+  for (let i = 0; i < 3; i++) out[i] = Math.max(0, out[i] * k)
 }
 
 /**
@@ -246,118 +236,110 @@ function surfaceColor(terrain: Terrain, x: number, y: number, z: number, height:
  *   edges. Noise finer than the vertex spacing is left out (it would alias).
  * - A skirt hangs from every edge to hide cracks where neighbours have a
  *   different level of detail.
- * - Each vertex carries the chunk centre split into high and low 32-bit
- *   parts (aCenterHi + aCenterLo), so the shader can rebuild the body-fixed
- *   position near the viewer to the millimetre (regolith.ts).
  */
 export function buildChunkData(address: ChunkAddress, resolution: number, terrain: Terrain): ChunkData {
   const { faceIndex, level, ia, ib } = address
   const node = new QuadtreeNode(faceIndex, level, ia, ib, level)
   const { face, offsetA, offsetB, size } = node
-  const step = size / resolution
-  const stride = resolution + 1
-  const R = terrain.radius
-
+  const step = size / resolution, stride = resolution + 1, R = terrain.radius
   // The cube-sphere stretches cells by up to about 1.25; take the smaller spacing.
   const spacingM = step * R * 0.8
   const centre = terrain.surfacePoint(node.sphereCenter.x, node.sphereCenter.y, node.sphereCenter.z, new THREE.Vector3(), spacingM)
-  const skirt = Math.max(2, 4 * spacingM)
+  const skirt = Math.max(2 * spacingM, 0.5)
 
-  // Bordered grid of surface points, (resolution + 3)² of them.
+  // Bordered grid of surface points, (resolution + 3)² of them, relative to the centre, with their directions.
   const g = resolution + 3
-  const grid = new Float64Array(3 * g * g)
-  const gridDir = new Float64Array(3 * g * g)
-  const heights = new Float64Array(g * g)
-  const cube = new THREE.Vector3()
-  for (let j = -1; j <= resolution + 1; j++) {
-    for (let i = -1; i <= resolution + 1; i++) {
-      cube.copy(face.center).addScaledVector(face.axisA, offsetA + i * step).addScaledVector(face.axisB, offsetB + j * step)
-      const s = cubeToSphere(cube.x, cube.y, cube.z)
-      const r = terrain.radiusAt(s.x, s.y, s.z, spacingM)
-      const k = (j + 1) * g + (i + 1)
-      grid[3 * k] = s.x * r; grid[3 * k + 1] = s.y * r; grid[3 * k + 2] = s.z * r
-      gridDir[3 * k] = s.x; gridDir[3 * k + 1] = s.y; gridDir[3 * k + 2] = s.z
-      heights[k] = r - R
+  const p = new Float64Array(3 * g * g), dir = new Float64Array(3 * g * g), height = new Float64Array(g * g)
+  const { center: C, axisA: A, axisB: B } = face
+  for (let j = 0; j < g; j++) {
+    const b = offsetB + (j - 1) * step
+    for (let i = 0; i < g; i++) {
+      const a = offsetA + (i - 1) * step
+      const x = C.x + A.x * a + B.x * b, y = C.y + A.y * a + B.y * b, z = C.z + A.z * a + B.z * b
+      const x2 = x * x, y2 = y * y, z2 = z * z
+      const sx = x * Math.sqrt(1 - y2 / 2 - z2 / 2 + (y2 * z2) / 3)
+      const sy = y * Math.sqrt(1 - z2 / 2 - x2 / 2 + (z2 * x2) / 3)
+      const sz = z * Math.sqrt(1 - x2 / 2 - y2 / 2 + (x2 * y2) / 3)
+      const r = terrain.radiusAt(sx, sy, sz, spacingM), k = j * g + i
+      dir[3 * k] = sx; dir[3 * k + 1] = sy; dir[3 * k + 2] = sz
+      p[3 * k] = sx * r - centre.x; p[3 * k + 1] = sy * r - centre.y; p[3 * k + 2] = sz * r - centre.z
+      height[k] = r - R
     }
   }
 
-  const positions: number[] = []
-  const normals: number[] = []
-  const colors: number[] = []
-  const dirs: THREE.Vector3[] = []
-  const c = new THREE.Color()
-  const da = new THREE.Vector3(), db = new THREE.Vector3(), n = new THREE.Vector3()
-  const at = (i: number, j: number, out: THREE.Vector3) => {
-    const k = 3 * ((j + 1) * g + (i + 1))
-    return out.set(grid[k], grid[k + 1], grid[k + 2])
-  }
-  const tmp = new THREE.Vector3()
+  const count = chunkVertices(resolution)
+  const position = new Float32Array(3 * count), normal = new Int16Array(4 * count), color = new Uint8Array(4 * count)
+  const c = [0, 0, 0], ices = !!terrain.compositionAt(1, 0, 0)
+  let bound = 0, top = 0
   for (let j = 0; j <= resolution; j++) {
     for (let i = 0; i <= resolution; i++) {
-      const k = (j + 1) * g + (i + 1)
-      const d = new THREE.Vector3(gridDir[3 * k], gridDir[3 * k + 1], gridDir[3 * k + 2])
-      dirs.push(d)
-      positions.push(grid[3 * k] - centre.x, grid[3 * k + 1] - centre.y, grid[3 * k + 2] - centre.z)
-      at(i + 1, j, da).sub(at(i - 1, j, tmp))
-      at(i, j + 1, db).sub(at(i, j - 1, tmp))
-      n.crossVectors(da, db).normalize()
-      if (n.dot(d) < 0) n.negate()
-      normals.push(n.x, n.y, n.z)
-      surfaceColor(terrain, d.x, d.y, d.z, heights[k], c)
-      colors.push(c.r, c.g, c.b)
+      const v = j * stride + i, k = (j + 1) * g + (i + 1), e = 3 * (k + 1), w = 3 * (k - 1), n = 3 * (k + g), s = 3 * (k - g)
+      const ax = p[e] - p[w], ay = p[e + 1] - p[w + 1], az = p[e + 2] - p[w + 2]
+      const bx = p[n] - p[s], by = p[n + 1] - p[s + 1], bz = p[n + 2] - p[s + 2]
+      let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx
+      const dx = dir[3 * k], dy = dir[3 * k + 1], dz = dir[3 * k + 2]
+      const len = Math.hypot(nx, ny, nz)
+      nx /= len; ny /= len; nz /= len
+      const up = nx * dx + ny * dy + nz * dz
+      const px = p[3 * k], py = p[3 * k + 1], pz = p[3 * k + 2]
+      position[3 * v] = px; position[3 * v + 1] = py; position[3 * v + 2] = pz
+      bound = Math.max(bound, Math.hypot(px, py, pz))
+      top = Math.max(top, height[k])
+      // Loose ground lies at up to about 32°, its angle of repose; steeper is bedrock, and so are the massifs but for their gentle slopes.
+      const massif = terrain.massifAt(dx, dy, dz)
+      const rock = Math.max(smoothstep(0.88, 0.8, up), massif * smoothstep(0.985, 0.93, up))
+      // Frost keeps where the Sun is weakest: on slopes turned to the pole. Ratio of noon sunlight there to that on the level (equinox).
+      let frost = 0
+      if (ices) {
+        const cosLat = Math.sqrt(Math.max(1e-6, 1 - dy * dy))
+        // The Sun at noon stands over the equator: its direction (dx, 0, dz) / cos(lat).
+        const noon = (nx * dx + nz * dz) / cosLat
+        frost = smoothstep(0.02, 0.35, 1 - noon / cosLat)
+      }
+      normal[4 * v] = Math.round(nx * 32767); normal[4 * v + 1] = Math.round(ny * 32767); normal[4 * v + 2] = Math.round(nz * 32767)
+      normal[4 * v + 3] = Math.round(rock * 32767)
+      surfaceColor(terrain, dx, dy, dz, height[k], rock, c)
+      for (let m = 0; m < 3; m++) color[4 * v + m] = Math.min(255, Math.round(255 * Math.sqrt(c[m])))
+      color[4 * v + 3] = Math.round(255 * frost)
     }
   }
+  // Skirts: the border vertices again, lowered.
+  const base = stride * stride
+  border(resolution).forEach((k, m) => {
+    const v = base + m, i = k % stride, j = (k - i) / stride, d = 3 * ((j + 1) * g + (i + 1))
+    for (let q = 0; q < 3; q++) position[3 * v + q] = position[3 * k + q] - dir[d + q] * skirt
+    for (let q = 0; q < 4; q++) { normal[4 * v + q] = normal[4 * k + q]; color[4 * v + q] = color[4 * k + q] }
+  })
+  return { position, normal, color, center: [centre.x, centre.y, centre.z], bound: bound + skirt, top: R + top }
+}
 
-  // Winding: make the first triangle face outward, and use that for all.
-  const v = (k: number) => new THREE.Vector3(positions[3 * k], positions[3 * k + 1], positions[3 * k + 2])
-  const triNormal = new THREE.Vector3().crossVectors(v(stride).sub(v(0)), v(1).sub(v(0)))
-  const flip = triNormal.dot(dirs[0]) < 0
+/** The border vertices of a chunk, in order round it. */
+function border(resolution: number): number[] {
+  const stride = resolution + 1, out: number[] = []
+  for (let i = 0; i < resolution; i++) out.push(i)
+  for (let j = 0; j < resolution; j++) out.push(j * stride + resolution)
+  for (let i = resolution; i > 0; i--) out.push(resolution * stride + i)
+  for (let j = resolution; j > 0; j--) out.push(j * stride)
+  return out
+}
 
-  const indices: number[] = []
-  const tri = (a: number, b: number, d: number) => (flip ? indices.push(a, d, b) : indices.push(a, b, d))
+/** The triangles of any chunk (they are all alike), counter-clockwise from above, and its skirts, seen from outside. */
+export function chunkIndex(resolution: number): Uint16Array {
+  const stride = resolution + 1, out: number[] = []
   for (let j = 0; j < resolution; j++) {
     for (let i = 0; i < resolution; i++) {
-      const a = j * stride + i, b = a + 1, cc = a + stride, d = cc + 1
-      tri(a, cc, b)
-      tri(b, cc, d)
+      const a = j * stride + i, b = a + 1, c = a + stride, d = c + 1
+      // Diagonals alternate, so ridges do not all run one way.
+      if ((i + j) % 2) out.push(a, b, d, a, d, c)
+      else out.push(a, b, c, b, d, c)
     }
   }
-
-  // Skirts: the border vertices again, lowered, joined to the border by
-  // quads drawn from both sides.
-  const border: number[] = []
-  for (let i = 0; i < resolution; i++) border.push(i)
-  for (let j = 0; j < resolution; j++) border.push(j * stride + resolution)
-  for (let i = resolution; i > 0; i--) border.push(resolution * stride + i)
-  for (let j = resolution; j > 0; j--) border.push(j * stride)
-  const base = positions.length / 3
-  for (const k of border) {
-    const d = dirs[k]
-    positions.push(positions[3 * k] - d.x * skirt, positions[3 * k + 1] - d.y * skirt, positions[3 * k + 2] - d.z * skirt)
-    normals.push(normals[3 * k], normals[3 * k + 1], normals[3 * k + 2])
-    colors.push(colors[3 * k], colors[3 * k + 1], colors[3 * k + 2])
+  const edge = border(resolution), base = stride * stride
+  for (let m = 0; m < edge.length; m++) {
+    const n = (m + 1) % edge.length
+    out.push(edge[m], base + m, base + n, edge[m], base + n, edge[n])
   }
-  for (let m = 0; m < border.length; m++) {
-    const a = border[m], b = border[(m + 1) % border.length]
-    const a2 = base + m, b2 = base + ((m + 1) % border.length)
-    indices.push(a, a2, b, b, a2, b2, a, b, a2, b, b2, a2)
-  }
-
-  // The chunk centre, split into exact high and low 32-bit parts.
-  const count = positions.length / 3
-  const hi = new Float32Array(3 * count)
-  const lo = new Float32Array(3 * count)
-  const ch = [Math.fround(centre.x), Math.fround(centre.y), Math.fround(centre.z)]
-  const cl = [centre.x - ch[0], centre.y - ch[1], centre.z - ch[2]]
-  for (let k = 0; k < count; k++) {
-    hi.set(ch, 3 * k)
-    lo.set(cl, 3 * k)
-  }
-
-  return {
-    position: new Float32Array(positions), normal: new Float32Array(normals), color: new Float32Array(colors),
-    centerHi: hi, centerLo: lo, index: new Uint16Array(indices), center: [centre.x, centre.y, centre.z],
-  }
+  return new Uint16Array(out)
 }
 
 /**

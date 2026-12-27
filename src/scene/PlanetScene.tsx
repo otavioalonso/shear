@@ -19,8 +19,11 @@ import Structures from './Structures'
 import Rocks from './Rocks'
 import SeatProjector from './SeatProjector'
 import Overlay from '../ui/Overlay'
-import Post from './Post'
-import { settings, settingsVersion, subscribeSettings } from './settings'
+import Renderer from './render/Renderer'
+import { installLighting } from './render/lit'
+import { quality, settingsVersion, subscribeSettings } from './settings'
+
+installLighting()
 
 export default function PlanetScene() {
   const hudRef = useRef<HudHandle>(null)
@@ -32,8 +35,7 @@ export default function PlanetScene() {
   return (
     <div className="planet-canvas">
       <Canvas
-        shadows={{ type: THREE.PCFSoftShadowMap }}
-        dpr={[1, Math.min(2, window.devicePixelRatio) * settings.renderScale]}
+        dpr={Math.min(quality().maxDpr, window.devicePixelRatio)}
         gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
         camera={{ near: 0.1, far: 200000 }}
         onCreated={(state) => {
@@ -55,7 +57,7 @@ export default function PlanetScene() {
         <SeatProjector />
         <Trajectory body={body} />
         <MapCamera body={body} />
-        <Post />
+        <Renderer body={body} />
       </Canvas>
       <HUD ref={hudRef} />
       <Overlay />

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
@@ -16,7 +16,12 @@ import { game, ui } from './game'
 import { Screen, type ScreenKind } from './screens'
 import { FACE, MONITORS, seatDom } from './seat'
 import { barMatrix, ringGeometry } from './shapes'
-import { luxToIntensity, nitsToRadiance } from './light'
+import { nitsToRadiance } from './light'
+import { mergeStatic } from './mergeStatic'
+import { addLamp } from './render/lamps'
+import { renderer } from './render/state'
+import { PANEL_HALF } from './roomLight'
+import { PANEL_NITS } from './rooms'
 
 /**
  * The observatory drawn from its plain-data plan (sim/observatory.ts): the
@@ -26,9 +31,9 @@ import { luxToIntensity, nitsToRadiance } from './light'
  * BigTelescope.tsx). Lights and screens come on when the breaker is thrown.
  *
  * Light levels are physical, in the units of light.ts: the control room's
- * lamps give about 300 lux on the floor, monitors are dimmed to 80 cd/m²
+ * panels give about 300 lux on the floor (roomLight.ts), monitors are dimmed to 80 cd/m²
  * (observatory control rooms keep screens dim to spare the observers' night
- * vision), the lamp panels glow at 2,000 cd/m². Under the dome there are
+ * vision), the lamp panels glow at 3,000 cd/m². Under the dome there are
  * only work lights, and they go out for every exposure.
  */
 export default function Building({ structure }: { structure: Structure }) {
@@ -67,8 +72,16 @@ export default function Building({ structure }: { structure: Structure }) {
   })
 
   const floor = floorOf(b), small = b.plan === 'small'
+  // Everything that stands still, joined by material; again whenever this is drawn anew, after its parts have placed their bars.
+  const root = useRef<THREE.Group>(null)
+  useEffect(() => {
+    if (!root.current) return
+    const undo = mergeStatic(root.current)
+    renderer.shadowsChanged(true)
+    return undo
+  }, [structure])
   return (
-    <group position={position} quaternion={quaternion}>
+    <group ref={root} position={position} quaternion={quaternion}>
       {b.boxes.map((box, i) => (box.part === 'crate' ? <Crate key={i} box={box} empty={structure.instrumentId === MOSAIC_INSTRUMENT} />
         : <Solid key={i} box={box} small={small} />))}
       {b.rings.map((r, i) => (r.part === 'rail' ? <Rail key={i} ring={r} /> : <Curved key={i} ring={r} observing={floor + OBSERVATORY.observing} small={small} />))}
@@ -277,14 +290,14 @@ function FixtureView({ fixture: f, powered, screens, floor, small, calling, lit,
             powered={powered} onFace={o => onFace(k as 0 | 1, o)} />
         ))}
         {/* keyboard */}
-        <mesh position={[0, 0.01, 0.18]}><boxGeometry args={[0.5, 0.02, 0.16]} /><meshStandardMaterial color="#20242b" /></mesh>
+        <mesh position={[0, 0.01, 0.18]}><boxGeometry args={[0.5, 0.02, 0.16]} /><primitive object={MAT.plastic} attach="material" /></mesh>
       </group>
     )
   }
   if (f.kind === 'wall-screen') {
     return (
       <group position={f.p} rotation={[0, yawOf(f), 0]}>
-        <mesh position={[0, 0, -0.03]}><boxGeometry args={[7.3, 3.9, 0.06]} /><meshStandardMaterial color="#111418" /></mesh>
+        <mesh position={[0, 0, -0.03]}><boxGeometry args={[7.3, 3.9, 0.06]} /><primitive object={MAT.plastic} attach="material" /></mesh>
         <group position={[0, 0, 0.01]}><ScreenFace screen={screens.wall} width={7} height={3.5} powered={powered} /></group>
       </group>
     )
@@ -302,8 +315,8 @@ function Monitor({ screen, position, yaw, pitch, powered, onFace }: {
 }) {
   return (
     <group position={position} rotation={[pitch, yaw, 0]}>
-      <mesh position={[0, 0, -0.03]}><boxGeometry args={[FACE.width + 0.08, FACE.height + 0.08, 0.05]} /><meshStandardMaterial color="#15181d" /></mesh>
-      <mesh position={[0, -0.42, -0.05]}><boxGeometry args={[0.06, 0.2, 0.06]} /><meshStandardMaterial color="#15181d" /></mesh>
+      <mesh position={[0, 0, -0.03]}><boxGeometry args={[FACE.width + 0.08, FACE.height + 0.08, 0.05]} /><primitive object={MAT.plastic} attach="material" /></mesh>
+      <mesh position={[0, -0.42, -0.05]}><boxGeometry args={[0.06, 0.2, 0.06]} /><primitive object={MAT.plastic} attach="material" /></mesh>
       <ScreenFace screen={screen} width={FACE.width} height={FACE.height} powered={powered} faceRef={onFace} />
     </group>
   )
@@ -333,46 +346,40 @@ function Breaker({ f, powered }: { f: Fixture, powered: boolean }) {
   })
   return (
     <group position={f.p} rotation={[0, yawOf(f), 0]}>
-      <mesh position={[0, 0, 0.08]} castShadow><boxGeometry args={[0.8, 1.1, 0.16]} /><meshStandardMaterial color="#c4b46a" roughness={0.6} /></mesh>
+      <mesh position={[0, 0, 0.08]} castShadow><boxGeometry args={[0.8, 1.1, 0.16]} /><primitive object={MAT.panel} attach="material" /></mesh>
       <mesh position={[0, 0.1, 0.19]} rotation={[powered ? -0.6 : 0.6, 0, 0]}>
-        <boxGeometry args={[0.08, 0.3, 0.08]} /><meshStandardMaterial color="#2a2a2a" />
+        <boxGeometry args={[0.08, 0.3, 0.08]} /><primitive object={MAT.dark} attach="material" />
       </mesh>
       <mesh position={[0.25, 0.4, 0.17]}><sphereGeometry args={[0.035, 10, 8]} /><meshBasicMaterial ref={led} /></mesh>
     </group>
   )
 }
 
-/** A lamp's light: a spotlight at p shining at `aim` (local), `candela` strong while `on()`. */
+/** A spotlight at p shining at `aim` (local), `candela` strong while `on()`, with shadows. */
 function Spot({ p, aim, candela, on, angle, reach }: {
   p: Vec3, aim: Vec3, candela: number, on: () => boolean, angle: number, reach: number,
 }) {
-  const light = useRef<THREE.SpotLight>(null)
-  const target = useMemo(() => new THREE.Object3D(), [])
-  useFrame(() => { if (light.current) light.current.intensity = on() ? candela * luxToIntensity() : 0 })
-  return (
-    <group>
-      <primitive object={target} position={aim} />
-      <spotLight ref={light} position={p} target={target} angle={angle} penumbra={0.8} decay={2} distance={reach} color="#ffe7c8" intensity={0} />
-    </group>
-  )
+  const at = useRef<THREE.Group>(null)
+  const lit = useRef(on)
+  useEffect(() => { lit.current = on })
+  useLayoutEffect(() => { at.current!.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), new THREE.Vector3(...aim).sub(new THREE.Vector3(...p)).normalize()) })
+  useEffect(() => addLamp({
+    at: at.current!, candela: () => (lit.current() ? candela : 0), color: new THREE.Color('#ffe7c8'), angle, penumbra: 0.5, zone: 'dome', shadows: reach,
+  }), [candela, angle, reach])
+  return <group ref={at} position={p} />
 }
 
-/**
- * A ceiling lamp: a glowing panel and a spotlight pointed at the floor,
- * about 12,000 cd so the floor 6 m below gets about 300 lux (E = I / d²).
- * The lights stay mounted with zero intensity when off: adding or removing
- * lights makes three.js recompile every material.
- */
+/** A ceiling panel, 3.6 m by 1.2: four of them light the control room (roomLight.ts). */
 function CeilingLamp({ f, powered }: { f: Fixture, powered: boolean }) {
   const panel = useRef<THREE.MeshBasicMaterial>(null)
-  useFrame(() => { panel.current?.color.setRGB(1, 0.93, 0.82).multiplyScalar(powered ? nitsToRadiance(2000) : 0.01) })
+  useFrame(() => { panel.current?.color.setRGB(1, 0.93, 0.82).multiplyScalar(powered ? nitsToRadiance(PANEL_NITS) : 0.01) })
   return (
-    <group>
-      <mesh rotation={[Math.PI / 2, 0, 0]} position={[f.p[0], f.p[1] - 0.02, f.p[2]]}>
-        <planeGeometry args={[2.4, 0.7]} />
-        <meshBasicMaterial ref={panel} side={THREE.DoubleSide} />
+    <group position={f.p}>
+      <mesh position={[0, 0.01, 0]} material={MAT.steel}><boxGeometry args={[2 * PANEL_HALF[0] + 0.12, 0.05, 2 * PANEL_HALF[1] + 0.12]} /></mesh>
+      <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
+        <planeGeometry args={[2 * PANEL_HALF[0], 2 * PANEL_HALF[1]]} />
+        <meshBasicMaterial ref={panel} />
       </mesh>
-      <Spot p={f.p} aim={[f.p[0], f.p[1] - 6, f.p[2]]} candela={12000} on={() => powered} angle={1.05} reach={14} />
     </group>
   )
 }
@@ -388,9 +395,8 @@ function Floodlight({ f, lit, small }: { f: Fixture, lit: () => boolean, small: 
         <mesh position={[0, 0, -0.15]} material={MAT.steel}><boxGeometry args={[0.9, 0.5, 0.3]} /></mesh>
         <mesh position={[0, 0, 0.02]}><planeGeometry args={[0.8, 0.4]} /><meshBasicMaterial ref={glass} /></mesh>
       </group>
-      {/* It reaches to the far side of the dome and no further, so it does not light the ground outside. */}
       <Spot p={f.p} aim={[f.p[0] + far * f.facing[0], f.p[1] + (small ? -1 : 0.5), f.p[2] + far * f.facing[2]]} candela={small ? 800 : 9000} on={lit}
-        angle={small ? 1 : 0.75} reach={small ? 9 : 31} />
+        angle={small ? 1 : 0.95} reach={small ? 9 : 34} />
     </group>
   )
 }
@@ -413,16 +419,17 @@ function Antenna({ f, calling }: { f: Fixture, calling: boolean }) {
 
 /** A lamp over the door, about 60 cd, so the way in shows at night. */
 function DoorLamp({ y, z, size, powered }: { y: number, z: number, size: number, powered: boolean }) {
-  const light = useRef<THREE.PointLight>(null)
+  const at = useRef<THREE.Group>(null), on = useRef(powered)
+  useEffect(() => { on.current = powered })
+  useEffect(() => addLamp({ at: at.current!, candela: () => (on.current ? 60 : 0), color: new THREE.Color('#ffd6a0'), zone: 'outdoors' }), [])
   const glow = useRef<THREE.MeshBasicMaterial>(null)
   useFrame(() => {
-    if (light.current) light.current.intensity = powered ? 60 * luxToIntensity() : 0
     glow.current?.color.setRGB(1, 0.8, 0.55).multiplyScalar(powered ? nitsToRadiance(3000) : 0.01)
   })
   return (
     <group position={[0, y, z]}>
       <mesh scale={size}><boxGeometry args={[1.6, 0.14, 0.3]} /><meshBasicMaterial ref={glow} /></mesh>
-      <pointLight ref={light} position={[0, -0.3, 0.5]} decay={2} distance={0} color="#ffd6a0" intensity={0} />
+      <group ref={at} position={[0, -0.3, 0.5]} />
     </group>
   )
 }

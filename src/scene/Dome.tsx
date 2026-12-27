@@ -5,6 +5,7 @@ import type * as THREE from 'three'
 import type { Pointing } from '../sim/mount'
 import { OBSERVATORY, type Dome as DomeData } from '../sim/observatory'
 import { MAT } from './buildingMaterials'
+import { MOVING } from './equatorial'
 import { domeGeometry, patchGeometry, ringGeometry, slitEnd } from './shapes'
 
 /** Where the ribs run inside, either side of the slit's middle, in radii of the dome. */
@@ -39,7 +40,7 @@ export default function Dome({ dome, pointing }: { dome: DomeData, pointing: Ref
   }, [parts])
   const plate = [MAT.arch, MAT.domeInside, MAT.arch]
   return (
-    <group ref={turning} position={[0, dome.y, 0]}>
+    <group ref={turning} userData={MOVING} position={[0, dome.y, 0]}>
       <mesh geometry={parts.shell} material={[MAT.dome, MAT.domeInside, MAT.domeEdge]} castShadow receiveShadow />
       {parts.arches.map((g, i) => <mesh key={i} geometry={g} material={plate} castShadow receiveShadow />)}
       {parts.shutters.map((g, i) => <mesh key={i} geometry={g} material={[MAT.dome, MAT.domeInside, MAT.domeEdge]} castShadow receiveShadow />)}

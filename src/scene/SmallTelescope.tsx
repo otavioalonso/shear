@@ -6,7 +6,7 @@ import type { Pointing } from '../sim/mount'
 import { SMALL_DOME, type Building } from '../sim/observatory'
 import { Bars } from './Bars'
 import { MAT } from './buildingMaterials'
-import { polarFrame, usePolarAngles } from './equatorial'
+import { MOVING, polarFrame, usePolarAngles } from './equatorial'
 import { barMatrix } from './shapes'
 
 /**
@@ -54,8 +54,7 @@ export default function SmallTelescope({ mount, floor, pointing }: {
   // Facing up the tube, with the hole the light comes back through.
   const mirror = useMemo(() => new THREE.LatheGeometry(
     Array.from({ length: 9 }, (_, i) => 0.45 - (0.33 * i) / 8).map(r => new THREE.Vector2(r, (r * r) / (4 * 2.16))), 48).rotateX(Math.PI / 2), [])
-  // Half metal, as the big mirror: reflections of the dome are not drawn.
-  const silver = useMemo(() => new THREE.MeshStandardMaterial({ color: '#eef2f4', metalness: 0.45, roughness: 0.22 }), [])
+  const silver = useMemo(() => new THREE.MeshStandardMaterial({ color: '#eef2f4', metalness: 1, roughness: 0.08 }), [])
   const across: [number, number, number] = [Math.PI / 2, 0, 0]
   return (
     <group>
@@ -63,7 +62,7 @@ export default function SmallTelescope({ mount, floor, pointing }: {
       <mesh position={[0, floor + 1.5, 0]} material={MAT.steel} castShadow receiveShadow><cylinderGeometry args={[SMALL_DOME.pier + 0.06, SMALL_DOME.pier + 0.06, 0.1, 36]} /></mesh>
       <group position={mount.pivot} quaternion={frame}>
         <mesh position={[0, 0, -BASE - 0.08]} rotation={across} material={MAT.steel} castShadow><cylinderGeometry args={[0.4, 0.4, 0.14, 36]} /></mesh>
-        <group ref={yoke}>
+        <group ref={yoke} userData={MOVING}>
           <mesh position={[0, 0, -BASE + 0.08]} material={MAT.mount} castShadow receiveShadow><boxGeometry args={[2 * ARM + 0.2, 0.55, 0.18]} /></mesh>
           {[-1, 1].map(s => (
             <group key={s}>
@@ -72,7 +71,7 @@ export default function SmallTelescope({ mount, floor, pointing }: {
               <mesh position={[s * (ARM + 0.13), 0, 0.04]} rotation={[0, 0, Math.PI / 2]} material={MAT.steel} castShadow><cylinderGeometry args={[0.15, 0.15, 0.08, 24]} /></mesh>
             </group>
           ))}
-          <group ref={tube}>
+          <group ref={tube} userData={MOVING}>
             {/* The cell, open to the front; the band the axles hold. */}
             <mesh position={[0, 0, -0.27]} rotation={across} material={MAT.tube} castShadow receiveShadow><cylinderGeometry args={[TUBE_R, TUBE_R, 0.9, 48, 1, true]} /></mesh>
             <mesh position={[0, 0, -0.27]} rotation={across} material={MAT.dark}><cylinderGeometry args={[TUBE_R - 0.03, TUBE_R - 0.03, 0.88, 48, 1, true]} /></mesh>
