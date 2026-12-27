@@ -49,8 +49,13 @@ export interface Body {
 
 const cache = new Map<string, Body>()
 
-/** Build (once) the runtime body for these parameters. */
+/** Bodies by the parameter object itself: worlds ask many times a tick, and spelling the parameters out is slow. */
+const known = new WeakMap<BodyParams, Body>()
+
+/** Build (once) the runtime body for these parameters. Parameters are never changed in place: a new object is a new body. */
 export function getBody(params: BodyParams): Body {
+  const seen = known.get(params)
+  if (seen) return seen
   const key = JSON.stringify(params)
   let body = cache.get(key)
   if (!body) {
@@ -67,6 +72,7 @@ export function getBody(params: BodyParams): Body {
     }
     cache.set(key, body)
   }
+  known.set(params, body)
   return body
 }
 

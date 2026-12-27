@@ -106,7 +106,9 @@ export function createCraters(bodyRadius: number, seed: string, p: CraterParams)
     v.set(c.x, c.y, c.z)
     e1.set(Math.abs(c.y) < 0.9 ? 0 : 1, Math.abs(c.y) < 0.9 ? 1 : 0, 0).cross(v).normalize()
     e2.crossVectors(v, e1)
-    const step = cellAngle / 2
+    // The gnomonic cells shrink towards a cube face's edges (to a half) and corners (to a third): step finer than the
+    // smallest, or a crater is missing from some of the cells it reaches and ends there in a cliff.
+    const step = cellAngle / 4
     const n = Math.ceil(reach / step)
     const seen = new Set<number>()
     for (let i = -n; i <= n; i++) {

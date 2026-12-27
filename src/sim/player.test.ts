@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
 import { ASTEROID, ASTEROID_PARAMS } from './asteroid'
+import { HOME, morningSite } from './home'
 import { corotatingVelocity, getBody, toBodyFixed } from './body'
 import {
   PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer,
@@ -110,6 +111,22 @@ describe('player on the ground', () => {
     }
     expect(fraction(1.5)).toBeGreaterThan(0.99)
     expect(fraction(10)).toBeLessThan(0.97)
+  })
+
+  it('keeps its feet on the home world\'s rough ground at a walk', () => {
+    const start = morningSite(HOME, 2461041.5, 0, 30)
+    t = 0
+    const s = createPlayer('p', HOME, [start.x, start.y, start.z], 0)
+    let grounded = 0
+    const n = Math.round(20 / SIM_DT)
+    for (let i = 0; i < n; i++) {
+      stepPlayer(s, input(s, { forward: 1 }), HOME, t)
+      t += SIM_DT
+      if (s.grounded) grounded++
+    }
+    expect(grounded / n).toBeGreaterThan(0.99)
+    // Up to its walking speed, no faster: the grip only holds you down.
+    expect(velOf(s).sub(corotatingVelocity(HOME, posOf(s))).length()).toBeLessThan(P.walkSpeed * 1.1)
   })
 
   it('brakes to a stop at the traction limit when input is released', () => {

@@ -168,6 +168,7 @@ describe('the small dome', () => {
     old.schema = 4
     delete old.programmes
     delete old.structures[SMALL_DOME_ID]
+    old.bodies.home.terrain.pads.pop() // nor was its site graded
     const m = deserializeWorld(JSON.stringify(old))
     expect(m.schema).toBe(WORLD_SCHEMA)
     expect(m).toEqual(JSON.parse(serializeWorld(now)))

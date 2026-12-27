@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { HOME, HOME_PARAMS, morningSite } from './home'
+import { createTerrain } from './terrain'
 import { surfaceGravityOf, toBodyFixed } from './body'
 import { sunDirection } from './astro/sun'
 import {
@@ -72,8 +73,9 @@ describe('the home world', () => {
 
 describe('terrain filtered to a mesh spacing', () => {
   it('drops only octaves finer than the spacing, changing heights by at most their amplitude', () => {
-    const t = HOME.terrain
-    const p = HOME_PARAMS.terrain
+    // The large-scale ground alone; the relief at the scale of a walk filters itself the same way.
+    const p = { ...HOME_PARAMS.terrain, relief: undefined }
+    const t = createTerrain(HOME.radius, p)
     for (const res of [10, 1000, 30000]) {
       // Dropped fbm octaves have wavelength R/f < res; their amplitudes sum to below roughness·gain^k/(1−gain)
       // with f0·lacunarity^k the first dropped frequency. Ridge octaves likewise, with their own amplitude.

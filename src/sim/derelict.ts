@@ -1,7 +1,8 @@
 import { Vector3 } from 'three'
 import type { Body } from './body'
-import { buildObservatory, buildSmallDome, floorOf, outerRadius, toFixed, toLocal } from './observatory'
+import { OBSERVATORY, SMALL_DOME, buildObservatory, buildSmallDome, floorOf, outerRadius, toFixed, toLocal } from './observatory'
 import { seedRandom } from './random'
+import type { Pad } from './terrain'
 import { NOBODY, bodyOf, type Structure, type WorldState } from './world'
 
 /**
@@ -27,6 +28,14 @@ const DISTANCE = [1200, 2000] as const
 /** Observatories go on the highest ground around: less horizon, steadier air. */
 const SEARCH_RADIUS = 400 // m
 const SEARCH_STEP = 50    // m
+
+/** Level the ground at `site` for a building of radius `r`: flat a few steps beyond its wall, back to the natural ground 25 m on. */
+export function gradeSite(world: WorldState, bodyId: string, site: Vector3, r: number): Body {
+  const params = world.bodies[bodyId], up = site.clone().normalize()
+  const pad: Pad = { at: [up.x, up.y, up.z], height: +(site.length() - params.radius).toFixed(3), flat: r + 6, blend: r + 31 }
+  world.bodies[bodyId] = { ...params, terrain: { ...params.terrain, pads: [...(params.terrain.pads ?? []), pad] } }
+  return bodyOf(world, bodyId)
+}
 
 /**
  * Place the derelict on `body`, 1.2–2 km from the body-fixed direction
@@ -74,7 +83,7 @@ export function placeDerelict(world: WorldState, body: Body, near: Vector3): Str
     },
   }
   // The observatory round it, the door facing the way the player comes.
-  structure.building = buildObservatory(body, site, up.clone().multiplyScalar(body.radius))
+  structure.building = buildObservatory(gradeSite(world, body.id, site, OBSERVATORY.outer), site, up.clone().multiplyScalar(body.radius))
   world.structures[structure.id] = structure
   placeSmallDome(world)
   return structure
@@ -120,7 +129,7 @@ export function placeSmallDome(world: WorldState): Structure | null {
     id: SMALL_DOME_ID, kind: 'telescope', owner: NOBODY, bodyId: big.bodyId,
     site: [site.x, site.y, site.z], instrumentId: SMALL_DOME_INSTRUMENT, requires: [...SMALL_DOME_REQUIRES],
     condition: { dust: 0, focuser: +bestFocus.toFixed(3), bestFocus },
-    building: buildSmallDome(body, site, toFixed(big.building, [0, 0, outerRadius(big.building) + 25])),
+    building: buildSmallDome(gradeSite(world, big.bodyId, site, SMALL_DOME.outer), site, toFixed(big.building, [0, 0, outerRadius(big.building) + 25])),
   }
   world.structures[s.id] = s
   return s

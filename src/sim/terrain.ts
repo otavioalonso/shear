@@ -2,6 +2,9 @@ import { Vector3 } from 'three'
 import { createNoise3D } from 'simplex-noise'
 import { seedRandom } from './random'
 import { createCraters, type CraterParams } from './craters'
+import { createNoise } from './noise'
+import { createRelief, type ReliefParams } from './relief'
+import type { Vec3 } from './vec'
 
 export interface TerrainParams {
   seed: string
@@ -17,9 +20,18 @@ export interface TerrainParams {
   ices?: IceParams
   /** Impact craters on top of the noise (craters.ts); none if absent. */
   craters?: CraterParams
+  /** Noise without steps in it (noise.ts); absent on the first worlds, whose ground must stay where it was. */
+  smooth?: true
+  /** Block mountains, small craters and hummocks: the ground at the scale of a walk (relief.ts); none if absent. */
+  relief?: ReliefParams
+  /** Ground levelled for building on. */
+  pads?: Pad[]
   /** Mean normal albedo of the weathered surface (Bond-like, 0..1); 0.2 if absent. */
   albedo?: number
 }
+
+/** A site graded flat: level at `height` (m above the mean radius) out to `flat` m from its middle, back to the natural ground by `blend` m. */
+export interface Pad { at: Vec3, height: number, flat: number, blend: number }
 
 export interface MountainParams {
   amplitude: number      // m, height of the first ridged octave
@@ -87,6 +99,8 @@ export interface Terrain {
   albedoAt(x: number, y: number, z: number): number
   /** How fresh (unweathered) the surface is along a direction, 0..1: fresh material is brighter and less red. */
   freshnessAt(x: number, y: number, z: number): number
+  /** How much a direction belongs to a massif of water-ice blocks (relief.ts), 0..1. */
+  massifAt(x: number, y: number, z: number): number
   /**
    * What the surface is made of along a direction (with `ices`); null on a
    * plain regolith body. Pass the height above the mean radius if known, to
@@ -105,19 +119,22 @@ export interface Terrain {
 export function createTerrain(radius: number, params: TerrainParams): Terrain {
   const { seed, roughness, octaves, lacunarity, gain } = params
   const f0 = params.baseFrequency ?? 1
-  const noise3D = createNoise3D(seedRandom(seed))
+  const field = (name: string) => (params.smooth ? createNoise(name) : createNoise3D(seedRandom(name)))
+  const noise3D = field(seed)
   const mtn = params.mountains
-  const noiseRidge = createNoise3D(seedRandom(`${seed}:ridges`))
-  const noiseMask = createNoise3D(seedRandom(`${seed}:ranges`))
-  const noiseIce = createNoise3D(seedRandom(`${seed}:ices`))
+  const noiseRidge = field(`${seed}:ridges`)
+  const noiseMask = field(`${seed}:ranges`)
+  const noiseIce = field(`${seed}:ices`)
 
+  const relief = params.relief ? createRelief(radius, seed, params.relief) : null
+  const pads = (params.pads ?? []).map(p => ({ ...p, cos: Math.cos(p.blend / radius) }))
   const craters = params.craters ? createCraters(radius, seed, params.craters) : null
   // |fbm| <= sum of octave amplitudes; ridges add at most theirs; craters add at most their bounded rims.
   const ridgeMax = mtn ? (mtn.amplitude * (1 - mtn.gain ** mtn.octaves)) / (1 - mtn.gain) : 0
-  const maxHeight = roughness * (1 - gain ** octaves) / (1 - gain) + ridgeMax + (craters?.maxRise ?? 0)
+  const maxHeight = roughness * (1 - gain ** octaves) / (1 - gain) + ridgeMax + (craters?.maxRise ?? 0) + (relief?.maxRise ?? 0)
   const albedo = params.albedo ?? 0.2
   // A second, independent noise field for slow variations in composition.
-  const noiseAlbedo = createNoise3D(seedRandom(`${seed}:albedo`))
+  const noiseAlbedo = field(`${seed}:albedo`)
 
   // Noise varies on scales of about 1/frequency in unit-sphere coordinates,
   // i.e. radius/frequency metres; octaves finer than `resolution` are skipped.
@@ -163,7 +180,15 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
 
   /** Height above the mean radius along a unit direction. */
   function heightAt(ux: number, uy: number, uz: number, resolution = 0): number {
-    return roughness * fbm(ux, uy, uz, resolution) + ridges(ux, uy, uz, resolution) + (craters ? craters.height(ux, uy, uz) : 0)
+    let h = roughness * fbm(ux, uy, uz, resolution) + ridges(ux, uy, uz, resolution) + (craters ? craters.height(ux, uy, uz) : 0)
+      + (relief ? relief.height(ux, uy, uz, resolution) : 0)
+    for (const p of pads) {
+      const [px, py, pz] = p.at
+      if (ux * px + uy * py + uz * pz < p.cos) continue
+      const d = radius * Math.hypot(ux - px, uy - py, uz - pz)
+      h += (p.height - h) * (1 - smooth(p.flat, p.blend, d))
+    }
+    return h
   }
 
   function radiusAt(x: number, y: number, z: number, resolution = 0): number {
@@ -194,6 +219,12 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     const belt = 1 - smooth(ices.tholinBelt * 0.7, ices.tholinBelt * 1.3, Math.abs(lat) + 15 * noiseIce(2 * ux + 7, 2 * uy, 2 * uz))
     const tholin = rest * (0.45 + 0.55 * belt)
     return { tholin, nitrogen, methane: methane + rest - tholin, water }
+  }
+
+  const massifAt = (x: number, y: number, z: number) => {
+    if (!relief) return 0
+    const len = Math.hypot(x, y, z)
+    return relief.massif(x / len, y / len, z / len)
   }
 
   function freshnessAt(x: number, y: number, z: number): number {
@@ -246,5 +277,5 @@ export function createTerrain(radius: number, params: TerrainParams): Terrain {
     return target
   }
 
-  return { radius, maxHeight, radiusAt, surfacePoint, normalAt, albedoAt, freshnessAt, compositionAt }
+  return { radius, maxHeight, radiusAt, surfacePoint, normalAt, albedoAt, freshnessAt, massifAt, compositionAt }
 }

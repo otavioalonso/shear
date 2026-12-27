@@ -10,7 +10,7 @@ import { PLAYER_PARAMS } from './player'
 import { seedRandom } from './random'
 import { sphereDome, sphereRing } from './solids'
 import {
-  altitudeAt, applyCommand, atTelescope, deserializeWorld, pointingOf, roomOf, stepWorld, worldTime, WORLD_SCHEMA, type WorldState,
+  altitudeAt, applyCommand, atTelescope, bodyOf, deserializeWorld, pointingOf, roomOf, stepWorld, worldTime, WORLD_SCHEMA, type WorldState,
 } from './world'
 import { load, store, type Vec3 } from './vec'
 
@@ -76,7 +76,7 @@ describe('the observatory', () => {
     expect(l.z).toBeGreaterThan(O.outer + 8)
     expect(roomOf(w, s, 'me')).toBe(null)
     const me = toBodyFixed(HOME, worldTime(w), load(w.players.me.pos))
-    expect(me.length() - HOME.terrain.radiusAt(me.x, me.y, me.z)).toBeCloseTo(PLAYER_PARAMS.radius, 1)
+    expect(me.length() - bodyOf(w, 'home').terrain.radiusAt(me.x, me.y, me.z)).toBeCloseTo(PLAYER_PARAMS.radius, 1)
     walk(w, along(w, b, 'z', -1), 5)
     expect(roomOf(w, s, 'me')).toBe('control')
   })

@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
 import { corotatingVelocity, getBody, ground, toBodyFixed, toInertial, type Body, type BodyParams } from './body'
+import { HOME_TERRAIN } from './home-terrain'
 import { ASTEROID_PARAMS, UNIVERSE_DEFAULTS } from './asteroid'
 import { radecToVector } from './astro/frames'
 import { DAY, DEG } from './astro/constants'
@@ -171,7 +172,7 @@ export type Command =
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 6
+export const WORLD_SCHEMA = 7
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -701,6 +702,43 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
       if (id) j.instrumentId = id
     }
     return { ...w, schema: 6 }
+  },
+  // 6 → 7: the home world gets its ground at the scale of a walk: block
+  // mountains, small craters, hummocks (relief.ts), and no more steps in it
+  // (noise.ts). What stands on it goes up or down with it, each building on a
+  // site graded level; so do the people.
+  6: (w) => {
+    const bodies = w.bodies as Record<string, BodyParams>
+    const old = bodies.home
+    if (old && !old.terrain.relief) {
+      const t = worldTime(w as unknown as WorldState)
+      const structures = Object.values(w.structures as Record<string, Structure>).filter(s => s.bodyId === 'home' && s.building)
+      const fresh = { ...HOME_TERRAIN, seed: old.terrain.seed }
+      const natural = getBody({ ...old, terrain: fresh }), up = new Vector3()
+      const players = Object.values(w.players as Record<string, PlayerState>).filter(p => p.bodyId === 'home')
+      const inside = new Map(players.map(p => [p, structures.find(s => roomAt(s.building!, toBodyFixed(natural, t, load(p.pos))))]))
+      const rise = new Map<Structure, number>()
+      const pads = structures.map(s => {
+        const at = load(s.site), r = outerRadius(s.building!)
+        up.copy(at).normalize()
+        const height = +(natural.terrain.radiusAt(up.x, up.y, up.z) - old.radius).toFixed(3)
+        rise.set(s, old.radius + height - at.length())
+        const lift = (p: Vec3): Vec3 => store(load(p).addScaledVector(up, rise.get(s)!), [0, 0, 0])
+        s.site = lift(s.site)
+        s.building!.origin = lift(s.building!.origin)
+        return { at: [up.x, up.y, up.z] as Vec3, height, flat: r + 6, blend: r + 31 }
+      })
+      bodies.home = { ...old, terrain: { ...fresh, ...(pads.length ? { pads } : {}) } }
+      const before = getBody(old), body = getBody(bodies.home)
+      for (const p of players) {
+        const pos = load(p.pos), home = inside.get(p)
+        // Indoors: up or down with the building. Outside: as high above the new ground as above the old.
+        const gap = pos.length() - ground.radiusAt(before, t, pos)
+        store(pos.setLength(home ? pos.length() + rise.get(home)! : ground.radiusAt(body, t, pos) + Math.max(PLAYER_PARAMS.radius, gap)), p.pos)
+        if (p.grounded) store(corotatingVelocity(body, pos), p.vel)
+      }
+    }
+    return { ...w, schema: 7 }
   },
 }
 

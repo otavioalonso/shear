@@ -2,6 +2,7 @@ import { Vector3 } from 'three'
 import { getBody, muFromDensity, toBodyFixed, type Body, type BodyParams } from './body'
 import { sunDirection } from './astro/sun'
 import { placeDerelict } from './derelict'
+import { HOME_TERRAIN } from './home-terrain'
 import { addPlayer, createWorld, worldTime, type Universe, type WorldState } from './world'
 
 const radius = 1.1e6 // m
@@ -22,8 +23,8 @@ const radius = 1.1e6 // m
  *   about 10 Pa (ten times Pluto's), kept for billions of years because the
  *   escape speed is over six times the molecules' thermal speed (tested).
  *   A thin blue haze of organic aerosols, as over Pluto.
- * - Relief: rolling hills, ridged water-ice mountain ranges up to a few
- *   kilometres, large craters (simple below 10 km, complex above), nitrogen
+ * - Relief (home-terrain.ts): rolling hills, block mountains of water ice up to a few
+ *   kilometres high, large craters (simple below 10 km, complex above), nitrogen
  *   ice in the basins, methane frost on the peaks, red-brown tholins in the
  *   equatorial belt.
  */
@@ -31,13 +32,7 @@ export const HOME_PARAMS: BodyParams = {
   id: 'home',
   radius,
   mu: muFromDensity(radius, 2000),
-  terrain: {
-    seed: 'home',
-    roughness: 260, baseFrequency: 24, octaves: 17, lacunarity: 2, gain: 0.5,
-    mountains: { amplitude: 1400, baseFrequency: 10, octaves: 8, gain: 0.5, coverage: 0.4 },
-    craters: { density: 0.003, minDiameter: 1500, maxDiameter: 120000, transitionDiameter: 10000 },
-    ices: { nitrogenBelow: -500, methaneAbove: 1600, tholinBelt: 30 },
-  },
+  terrain: HOME_TERRAIN,
   spin: { period: 9.5 * 3600, phase0: 0, poleRa: 132.99, poleDec: -6.16 },
   orbit: { a: 34.6, e: 0.09, i: 11.2, node: 112.4, peri: 41.0, M0: 32.0, epochJD: 2451545.0 },
   atmosphere: {

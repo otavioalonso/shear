@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
 import { corotatingVelocity, ground, gravityAccel, toBodyFixed, toInertial, type Body } from './body'
 import { propagate } from './kepler'
-import { toFixed, toLocal, type Building } from './observatory'
+import { outerRadius, toFixed, toLocal, type Building } from './observatory'
 import { eachContact } from './solids'
 import { load, store, isFiniteVec3, type Vec3 } from './vec'
 
@@ -16,6 +16,8 @@ export const PLAYER_PARAMS = {
   jetAccel: 50 / ((4 / 3) * Math.PI), // m/s², ≈ 11.9 (old Rapier force 50 on the unit ball)
   maxClimbSpeed: 5,    // m/s, jetpack stops pushing above this vertical speed
   airAccel: 25 / ((4 / 3) * Math.PI), // m/s², ≈ 6.0, lateral jetpack thrust (only while the jetpack fires)
+  gripSpeed: 6,        // m/s, over the ground: up to this the suit holds your boots to it (its jets press down as you walk)
+  gripReach: 0.4,      // m: how far down a bent knee and those jets find the ground again within one step
   contactTolerance: 0.05, // m, gap that still counts as staying on the ground (for traction and the HUD)
 }
 
@@ -232,10 +234,18 @@ function resolveContact(
     const vn = vel.dot(_n) - _u.dot(_n)
     if (vn < 0) vel.addScaledVector(_n, -vn)
     state.grounded = !jetting
+  } else if (wasGrounded && !jetting && gap < params.gripReach && !atBuilding(pos, body, t, buildings) && gripped(pos, vel, body, t, params)) {
+    // On foot, you keep your footing. Left to gravity alone (0.6 m/s²) a
+    // walker would sail off every bump with v²κ > g, a crest of 40 m radius;
+    // knees and the suit's jets press you down, on ground no steeper than 45°.
+    pos.multiplyScalar(contactR / r)
+    corotatingVelocity(body, pos, _u)
+    vel.addScaledVector(_n, -(vel.dot(_n) - _u.dot(_n)))
+    state.grounded = true
   } else {
-    // No snapping: if the ground falls away faster than gravity pulls you
-    // down (a crest taken fast), you really do leave it. The tolerance only
-    // keeps you grounded; landing needs real contact.
+    // Any faster and nothing holds you: if the ground falls away faster than
+    // gravity pulls you down (a crest taken at a run), you really do leave it.
+    // The tolerance only keeps you grounded; landing needs real contact.
     state.grounded = wasGrounded && gap < params.contactTolerance
   }
 
@@ -249,6 +259,24 @@ function resolveContact(
 
   store(pos, state.pos)
   store(vel, state.vel)
+}
+
+/** At a building's foot, where steps and floors carry you (keepFooting) and the ground is graded level. */
+function atBuilding(pos: Vector3, body: Body, t: number, buildings: readonly Building[]): boolean {
+  if (!buildings.length) return false
+  toBodyFixed(body, t, pos, _fixed)
+  return buildings.some(b => {
+    toLocal(b, _fixed, _local)
+    return _local.x * _local.x + _local.z * _local.z < (outerRadius(b) + 5) ** 2
+  })
+}
+
+/** Slow enough, on ground level enough, to keep your feet on it? Leaves the ground's normal in _n. */
+function gripped(pos: Vector3, vel: Vector3, body: Body, t: number, params: PlayerParams): boolean {
+  corotatingVelocity(body, pos, _u)
+  if (_vRel.copy(vel).sub(_u).lengthSq() > params.gripSpeed ** 2) return false
+  ground.normalAt(body, t, pos, _n)
+  return _n.dot(_up) > Math.SQRT1_2
 }
 
 // --- Buildings ---------------------------------------------------------------
