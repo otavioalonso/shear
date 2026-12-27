@@ -242,8 +242,11 @@ the work grows:
    outdoors at the telescope, and is where First Light's first stages run.
    It is the "NERSC is down, use your laptop" fallback for the whole game.
 2. **The control room** of the old observatory (done), on the ground floor
-   under a 4-metre telescope in its dome, after the Mayall and the Blanco: restore its power at the breaker and sit at a console (E). The
-   analysis is then on its two monitors, in the room: your data and the
+   under a 4-metre telescope in its dome, after the Mayall and the Blanco: restore its power at the breaker and sit at a console (E). Its
+   two monitors, in the room, drive the telescope (the sky over the dome and
+   a finder to point with on the left, the camera, focuser and programmes on
+   the right); this is the only place to observe from. Or they do the
+   analysis: your data and the
    product you pick on the left, the stage you run (inputs, parameters,
    diagnostics, plots) on the right; turn between them with ←/→ or a click.
    The other consoles' monitors show your telescope, your objectives, your
@@ -641,7 +644,7 @@ What exists:
    carbon-dioxide snow (C), and find focus by hand (frames at several
    focuser settings, a focus curve on the workbench). It is the one
    instrument: a prime-focus camera at f/2.95 (1024² CCD, 7.2′ field, 0.42″
-   pixels) observing through validated commands (O): bias, flat,
+   pixels) driven from the control room's consoles: bias, flat,
    dark and science frames, with a horizon limit and a 30° Sun-avoidance
    limit.
 3. Raw frames synthesised physically: stars to V = 25 and galaxies to

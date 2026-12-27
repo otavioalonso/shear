@@ -12,13 +12,12 @@ import Menus from './Menus'
 import { openPhoto } from './photo'
 import PhotoMode from './PhotoMode'
 import Objectives from './Objectives'
-import ObserveDialog from './ObserveDialog'
 import WaitDialog from './WaitDialog'
 import Workbench from './Workbench'
 import { useTick, useUi } from './useUi'
 import './Overlay.css'
 
-/** Sit at the console in front of you: its monitors become your workbench. */
+/** Sit at the console in front of you: its monitors drive your telescope, and are your workbench. */
 function sit(seat: { structureId: string, consoleId: string }) {
   ui.seat = { ...seat, focus: 0 }
   if (document.pointerLockElement) document.exitPointerLock()
@@ -30,9 +29,8 @@ function stand() {
   uiChanged()
 }
 
-function setOverlay(which: 'workbench' | 'observe' | 'wait' | null) {
+function setOverlay(which: 'workbench' | 'wait' | null) {
   ui.workbench = which === 'workbench'
-  ui.observe = which === 'observe'
   ui.wait = which === 'wait'
   if (which && document.pointerLockElement) document.exitPointerLock()
   uiChanged()
@@ -76,12 +74,11 @@ export default function Overlay() {
         return
       }
       if (e.code === 'Escape') {
-        if (ui.workbench || ui.observe || ui.wait) setOverlay(null)
+        if (ui.workbench || ui.wait) setOverlay(null)
         else { ui.menu = 'pause'; uiChanged() }
       }
       else if (e.code === 'KeyB') setOverlay(ui.workbench ? null : 'workbench')
       else if (ui.blocking) return
-      else if (e.code === 'KeyO') setOverlay('observe')
       else if (e.code === 'KeyE') { const seat = interact(); if (seat) sit(seat) }
       else if (e.code === 'KeyF') claimNearby()
       else if (e.code === 'KeyC') cleanNearby()
@@ -109,7 +106,7 @@ export default function Overlay() {
     <div className="overlay">
       {settings.showFps && <div className="fps">{renderer.fps.toFixed(0)} fps · {Math.round(100 * renderer.scale)} %</div>}
       {!ui.seat && !ui.menu && <Objectives />}
-      {exposing && (
+      {exposing && !(ui.seat && ui.screen === 'telescope') && (
         <div className="panel status">
           {world!.tick < exposing.startTick
             ? `Turning the telescope and dome to the target: ${((exposing.startTick - world!.tick) * SIM_DT).toFixed(0)} s`
@@ -122,7 +119,6 @@ export default function Overlay() {
       <div className="toasts">
         {ui.toasts.map(t => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}
       </div>
-      {ui.observe && <ObserveDialog onClose={() => setOverlay(null)} />}
       {ui.wait && <WaitDialog onClose={() => setOverlay(null)} />}
       {ui.workbench && <Workbench onClose={() => setOverlay(null)} />}
       {ui.seat && <ConsoleSeat onStand={stand} />}

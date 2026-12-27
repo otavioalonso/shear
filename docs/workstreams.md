@@ -245,6 +245,8 @@ playable end to end. Everything below builds on it.
   accent; a compass across the top with the beacon on it; a small
   position card, flight data only in flight; objectives as the current step
   with progress (J for all); controls behind H.
+- **Done:** all observing is at the consoles (`src/ui/TelescopePanel.tsx`,
+  `src/ui/SkyChart.tsx`; state in `src/ui/observing.ts`): no dialogs over the view.
 - **Plan:** more of the redesign (the workbench's layout, the dialogs); a first-minute tutorial; explanations behind every
   diagnostic; plots that read like a scientist's notebook; accessibility.
   The image view's ~100 ms redraw (I3's report) belongs here too.

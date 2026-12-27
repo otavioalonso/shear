@@ -56,7 +56,7 @@ export const campaign: Campaign = {
       title: 'Take bias frames',
       description:
         'A zero-second exposure records only the detector\'s electronic offset and read noise. Take at least three.',
-      hint: 'Press O anywhere in the observatory, choose Bias.',
+      hint: 'In the control room, sit at a console (press E). On its Telescope screens, choose Bias and expose.',
       done: ctx => frames(ctx, 'bias') >= 3,
     },
     {
@@ -65,7 +65,7 @@ export const campaign: Campaign = {
       description:
         'Uniform light from the calibration lamp shows how each pixel responds, and how the optics darken the corners. '
         + 'Take at least three.',
-      hint: 'Press O, choose Flat.',
+      hint: 'At the console: Telescope, Flat.',
       done: ctx => frames(ctx, 'flat') >= 3,
     },
     {
@@ -74,7 +74,7 @@ export const campaign: Campaign = {
       description:
         'The focuser has slipped and the stars are blurred. Photograph stars at several focuser settings, '
         + 'on both sides of focus, measure where they are smallest, and set the focuser there.',
-      hint: 'Press O: change the focuser in steps of 0.2 mm or so, take 5 s Science frames, at least four settings. '
+      hint: 'At the console, Telescope: click some stars on the sky chart, then change the focuser in steps of 0.2 mm or so, take 5 s Science frames, at least four settings. '
         + 'Workbench: Focus curve. Then set the focuser to its best value.',
       done: ctx => focusCurves(ctx).some(c => telescopes(ctx).some(s =>
         s.id === c.structureId && s.condition !== undefined && inFocus(s.condition.focuser, c))),
@@ -85,7 +85,7 @@ export const campaign: Campaign = {
       description:
         'Now in focus, photograph the sky, away from the Sun and above the horizon. In half a minute this telescope '
         + 'sees ten million times fainter than your eyes: most of the small smudges are galaxies.',
-      hint: 'Look at a dark patch between the bright stars, press O, choose Science, 30 s. A star you can see with your eyes floods the detector.',
+      hint: 'At the console, Telescope: click a dark patch between the bright stars of the sky chart, choose Science, 30 s. A star you can see with your eyes floods the detector.',
       done: ctx => images(ctx).some(i => i.header.frame === 'science' && i.unit === 'ADU'
         && (i.header.focuser === undefined
           || focusCurves(ctx).some(c => c.structureId === i.header.structureId && inFocus(i.header.focuser!, c)))),
@@ -94,7 +94,7 @@ export const campaign: Campaign = {
       id: 'masters',
       title: 'Build master calibration frames',
       description: 'Combine your bias frames, then your flats, into master frames.',
-      hint: 'Press B for the workbench: Master bias, then Master flat.',
+      hint: 'At the console, Analysis (or B, your laptop): Master bias, then Master flat.',
       done: ctx => images(ctx).some(i => i.header.frame === 'master-bias')
         && images(ctx).some(i => i.header.frame === 'master-flat'),
     },

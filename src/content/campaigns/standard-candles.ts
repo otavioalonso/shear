@@ -52,7 +52,7 @@ export const campaign: Campaign = {
       description:
         'Every detector has its own offset and its own blemishes. Take three bias frames and three flats with the small '
         + 'telescope and build its master frames. From then on its images are reduced for you.',
-      hint: 'O: choose the 0.9 m, Bias, then Flat. Then B: Master bias, Master flat.',
+      hint: 'At a console, Telescope: the 0.9 m, Bias, then Flat. Then Analysis: Master bias, Master flat.',
       done: ctx => smallScopes(ctx).some(s => mastersOf(ctx.products.list(KIND.IMAGE), s.id) !== null),
     },
     {
@@ -61,7 +61,7 @@ export const campaign: Campaign = {
       description:
         'One picture says nothing about a star that changes. Give the telescope a programme: a list of Cepheids to come '
         + 'back to, night after night, by itself. Choose some that beat fast and some that beat slowly.',
-      hint: 'O: Programme. Choose at least six Cepheids, 30 visits, 2 days apart. Then press Z to let time pass, or go and use the big telescope.',
+      hint: 'At a console, Telescope: Programme. Choose at least six Cepheids, 30 visits, 2 days apart. Then stand up and press Z to let time pass, or go and use the big telescope.',
       done: ctx => smallScopes(ctx).some(s => {
         const names = new Set(ctx.products.list(KIND.CALIBRATED_CATALOG).map(p => (p.data as CalibratedCatalog).header)
           .filter(h => h.structureId === s.id && h.target).map(h => h.target))
@@ -102,7 +102,7 @@ export const campaign: Campaign = {
       description:
         'IC 1613 is a small galaxy, close enough for the great telescope to see its brightest stars one by one. Set it to '
         + 'come back 30 times or so, and look for the ones that beat.',
-      hint: 'O: the 4 m, Programme, IC 1613. Then B: Light curves (frames of the 4 m), Period search. '
+      hint: 'At a console, Telescope: the 4 m, Programme, IC 1613. Then Analysis: Light curves (frames of the 4 m), Period search. '
         + `Find at least ${MIN_GALAXY_CEPHEIDS} with periods.`,
       done: ctx => passed<VariableCatalog>(ctx, KIND.VARIABLE_CATALOG)
         .some(c => c.stars.filter(s => !s.charted).length >= MIN_GALAXY_CEPHEIDS),

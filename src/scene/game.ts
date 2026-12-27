@@ -90,13 +90,14 @@ export const ui = {
     null | 'title' | 'pause',
   /** Photo mode (P): the world stands still and the interface is hidden. */
   photo: false,
-  observe: false,
+  /** What a console's monitors are for: driving the telescope, or the analysis. */
+  screen: 'telescope' as 'telescope' | 'analysis',
   /** Which of the campaigns under way the objectives show (counted round). */
   campaign: 0,
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.workbench || ui.observe || ui.wait || ui.seat !== null || ui.menu !== null || ui.photo },
+  get blocking() { return ui.workbench || ui.wait || ui.seat !== null || ui.menu !== null || ui.photo },
 }
 
 const listeners = new Set<() => void>()

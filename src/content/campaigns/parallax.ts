@@ -56,7 +56,7 @@ export const campaign: Campaign = {
         'The stars you see with your eyes flood this telescope at once. The nearest ones it can measure are faint red '
         + 'dwarfs. Take a short exposure of one: it must not saturate, or its centre is lost. Then find where every '
         + 'star is, to a hundredth of a pixel.',
-      hint: 'O: choose a nearby star; the dialog suggests an exposure. Then B: Detrend, Source extraction, Precise astrometry.',
+      hint: 'At a console, Telescope: point at a nearby star; it suggests an exposure. Then Analysis: Detrend, Source extraction, Precise astrometry.',
       done: ctx => astrometry(ctx).some(c => c.known.some(Boolean)),
     },
     {

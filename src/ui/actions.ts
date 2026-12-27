@@ -1,4 +1,4 @@
-import { NOBODY, atSite, atTelescope, bodyOf, canOperate, isIndoors, structurePosition, worldTime } from '../sim/world'
+import { NOBODY, atSite, atTelescope, bodyOf, isIndoors, structurePosition, worldTime } from '../sim/world'
 import { instruments } from '../content/registry'
 import { toInertial } from '../sim/body'
 import { MOSAIC_REQUIRES } from '../sim/derelict'
@@ -26,16 +26,6 @@ export function nearestTelescope() {
     if (!best || d < best.dist) best = { id: s.id, dist: d }
   }
   return best?.id ?? null
-}
-
-/** Every telescope of yours you can use from here, the one you are at first: from a control desk, all on the site. */
-export function telescopesHere(): string[] {
-  const world = game.runner?.world
-  if (!world) return []
-  const first = nearestTelescope()
-  const rest = Object.values(world.structures)
-    .filter(s => s.id !== first && s.kind === 'telescope' && s.owner === game.localId && canOperate(world, s, game.localId)).map(s => s.id)
-  return first ? [first, ...rest] : rest
 }
 
 /** The nearest structure within reach that nobody owns, if any. */

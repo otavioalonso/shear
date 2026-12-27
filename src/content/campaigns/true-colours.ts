@@ -42,7 +42,7 @@ export const campaign: Campaign = {
       description:
         'You know bias and flats by hand now, so this camera takes its own: five of each for every detector. Each filter needs '
         + 'its own flats, since a pixel answers differently to each colour.',
-      hint: 'O: the 4 m, Calibration, all four filters. It takes a minute or two to read out 17 million pixels so many times.',
+      hint: 'At a console, Telescope: the 4 m, Calibration, all four filters. It takes a minute or two to read out 17 million pixels so many times.',
       done: ctx => mosaicScopes(ctx).some(s => FILTERS.every(f => mosaicCalibration(ctx.products.list(KIND.MOSAIC_CALIBRATION), s.id, f))),
     },
     {
@@ -51,7 +51,7 @@ export const campaign: Campaign = {
       description:
         'Some patches of sky were chosen by astronomers on Earth because almost nothing stands in front of them: a few '
         + 'stars, and behind them galaxies as far as one can see. Photograph one through all four filters.',
-      hint: 'O: Science, one of the named fields, all four filters, 120 s each. If none is up, press Z and wait for one.',
+      hint: 'At a console, Telescope: Science, one of the named fields, all four filters, 120 s each. If none is up, stand up, press Z and wait for one.',
       done: ctx => {
         const seen = new Map<string, Set<string>>()
         for (const { header: h } of passed<MosaicExposure>(ctx, KIND.MOSAIC_EXPOSURE)) {

@@ -15,7 +15,7 @@ import { useTick } from './useUi'
  * how many times, and it does the rest; or see how the one it is running
  * gets on.
  */
-export default function ProgrammePanel({ scope, onClose }: { scope: string, onClose: () => void }) {
+export default function ProgrammePanel({ scope }: { scope: string }) {
   useTick(500)
   const runner = game.runner!, world = runner.world
   const s = world.structures[scope]
@@ -38,7 +38,7 @@ export default function ProgrammePanel({ scope, onClose }: { scope: string, onCl
       <>
         <p className="note">
           Under way: every {(running.interval / DAY).toFixed(1)} days on average.{' '}
-          {next && (wait > 60 ? `Next, ${running.targets[next.target].name} in ${duration(wait)}. Press Z to let time pass.` : `Now: ${running.targets[next.target].name}.`)}
+          {next && (wait > 60 ? `Next, ${running.targets[next.target].name} in ${duration(wait)}. Stand up and press Z to let time pass.` : `Now: ${running.targets[next.target].name}.`)}
         </p>
         {needMasters}
         <ul className="programme">
@@ -49,7 +49,6 @@ export default function ProgrammePanel({ scope, onClose }: { scope: string, onCl
         <div className="row">
           <button onClick={() => submit(runner, { type: 'stop-programme', player: game.localId, id: running.id },
             r => toast(r.ok ? 'Programme ended. The frames it took are yours to keep.' : `Cannot stop it: ${r.error}`, r.ok ? 'info' : 'bad'))}>End it now</button>
-          <button className="primary" onClick={onClose}>Close</button>
         </div>
       </>
     )
@@ -60,7 +59,6 @@ export default function ProgrammePanel({ scope, onClose }: { scope: string, onCl
     submit(runner, {
       type: 'programme', player: game.localId, id: `${game.localId}:p${world.tick}`, structureId: scope, targets, visits, interval: interval * DAY,
     }, r => toast(r.ok ? 'Programme started. The telescope will see to it.' : `Cannot start it: ${r.error}`, r.ok ? 'good' : 'bad'))
-    onClose()
   }
   const days = visits * interval
   return (
@@ -82,9 +80,8 @@ export default function ProgrammePanel({ scope, onClose }: { scope: string, onCl
       <label>Days apart, on average <input type="number" min={0.1} max={100} step={0.5} value={interval}
         onChange={e => setEvery(Math.max(0.1, Math.min(100, Number(e.target.value) || 0.1)))} /></label>
       <p className="note">About {days.toFixed(0)} days in all: long enough for beats of up to {(days / 1.5).toFixed(0)} days.</p>
-      <div className="row">
+      <div className="row expose">
         <button className="primary" disabled={!chosen.length} onClick={start}>Start</button>
-        <button onClick={onClose}>Cancel</button>
       </div>
     </>
   )

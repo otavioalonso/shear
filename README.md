@@ -35,9 +35,8 @@ npm run build
 | W A S D | walk on the ground; lateral thrust in the air |
 | Space | jetpack |
 | M | toggle the map view (drag to rotate, scroll to zoom) |
-| E, F, C | use what is in front of you; claim a telescope; clean its mirror |
+| E, F, C | use what is in front of you (at a console: observe, and analyse); claim a telescope; clean its mirror |
 | X | change the great telescope's camera, at its foot |
-| O | observe with a telescope in reach |
 | B | open the workbench: data products, viewer, analysis stages |
 | L | headlamp |
 | P | photo mode: time stops, S saves, F and the wheel set the lens |

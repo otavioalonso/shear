@@ -16,7 +16,7 @@ export function ProductsPanel({ wb }: { wb: WorkbenchState }) {
   return (
     <section className="products">
       <h3>Data products</h3>
-      {products.length === 0 && <p className="note">Nothing yet. Take some frames with your camera (<kbd>O</kbd>).</p>}
+      {products.length === 0 && <p className="note">Nothing yet. Take some frames: sit at a console in the control room, Telescope.</p>}
       <ul>
         {nights.map(n => (
           <li key={n.key} className={n.newest.id === viewing ? 'on' : ''} onClick={() => setViewing(n.newest.id)}>
