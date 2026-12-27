@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
 import { corotatingVelocity, ground, gravityAccel, toBodyFixed, toInertial, type Body } from './body'
+import { bouldersNear, type Boulder } from './boulders'
 import { propagate } from './kepler'
 import { outerRadius, toFixed, toLocal, type Building } from './observatory'
 import { eachContact } from './solids'
@@ -257,9 +258,56 @@ function resolveContact(
     state.grounded = true
   }
 
+  if (gap < BOULDER_REACH && collideBoulders(pos, vel, body, t, params)) state.grounded = !jetting
+
   store(pos, state.pos)
   store(vel, state.vel)
 }
+
+/** Higher than this over the ground no boulder reaches you, m. */
+const BOULDER_REACH = 4
+/** m: a boulder's top this far above your feet is a step, not a wall. */
+const STEP_UP = 0.3
+const _boulders: Boulder[] = []
+const _to = new Vector3()
+
+/**
+ * Keep the player out of boulders (boulders.ts). From the side one only ever
+ * pushes level: it stops you, or you slide round it; it never tips you
+ * upwards, which in this gravity would send you flying. From above, or with
+ * its top within a step, it holds you up. Returns whether one does.
+ */
+function collideBoulders(pos: Vector3, vel: Vector3, body: Body, t: number, params: PlayerParams): boolean {
+  if (!body.params.terrain.boulders) return false
+  toBodyFixed(body, t, pos, _fixed)
+  let held = false, moved = false
+  for (const b of bouldersNear(body, _fixed, 1, _boulders)) {
+    _to.copy(_fixed).sub(b.p)
+    const h = _to.dot(b.up), feet = h - params.radius
+    const side = _to.addScaledVector(b.up, -h).length()
+    if (feet >= b.height + params.contactTolerance || side >= b.radius + BODY_RADIUS) continue
+    if (feet > b.height - STEP_UP) {
+      // On top, if you are over it and not just brushing past.
+      if (side > b.radius) continue
+      if (feet < b.height) _fixed.addScaledVector(b.up, b.height - feet)
+      _nl.copy(b.up)
+      held = true
+    } else {
+      if (side < 1e-6) _to.set(b.up.y, b.up.z, b.up.x).addScaledVector(b.up, -_to.dot(b.up))
+      _nl.copy(_to).normalize()
+      _fixed.addScaledVector(_nl, b.radius + BODY_RADIUS - side)
+    }
+    moved = true
+    toInertial(body, t, _nl, _nI)
+    corotatingVelocity(body, pos, _u)
+    const vn = vel.dot(_nI) - _u.dot(_nI)
+    if (vn < 0) vel.addScaledVector(_nI, -vn)
+  }
+  if (moved) toInertial(body, t, _fixed, pos)
+  return held
+}
+/** Half your width in the suit, m: how near a boulder's side you can stand. */
+const BODY_RADIUS = 0.4
 
 /** At a building's foot, where steps and floors carry you (keepFooting) and the ground is graded level. */
 function atBuilding(pos: Vector3, body: Body, t: number, buildings: readonly Building[]): boolean {

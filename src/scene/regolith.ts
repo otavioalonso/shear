@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { chartAt, type Chart } from '../sim/relief'
 import { LAYERS, SLOPE_RANGE } from './groundTextures'
+import { game } from './game'
 import { patchLit } from './render/lit'
 import { settings } from './settings'
 import { style } from './style'
@@ -48,6 +49,8 @@ export const groundUniforms = {
   uLookX: { value: LOOKS.map(() => new THREE.Vector4()) },
   uLookY: { value: LOOKS.map(() => new THREE.Vector4()) },
   uSaturation: { value: 1 },
+  /** Colour of the ground about you, for the dust on rocks. */
+  uGroundAlbedo: { value: game.groundColor },
 }
 
 function flatTexture(): THREE.DataArrayTexture {
@@ -133,6 +136,7 @@ uniform highp sampler2DArray uGroundMap;
 uniform vec4 uLookX[ LOOKS ];
 uniform vec4 uLookY[ LOOKS ];
 uniform float uSaturation;
+uniform vec3 uGroundAlbedo;
 float groundOpen;    // how much of the sky the fine relief leaves open here
 float groundShade;   // how much of the sunlight its hollows let in
 vec4 lookAt( int k, float tile, float layer, vec3 p ) {
@@ -244,6 +248,9 @@ export function createRockMaterial(): THREE.MeshStandardMaterial {
         // Two sizes of the bedrock's texture, centimetres and decimetres.
         vec4 t = texture( uGroundMap, vec3( at / 1.7, 2.0 ) ), u = texture( uGroundMap, vec3( at / 0.9, 0.0 ) );
         diffuseColor.rgb = saturateBy( diffuseColor.rgb, uSaturation ) * ( t.w * 2.0 ) * ( u.w * 2.0 );
+        // Dust lies on what faces up: the ground's own colour, which is redder than the ice.
+        float dust = smoothstep( 0.35, 0.95, dot( nonPerturbedNormal, uUp ) + 0.5 * ( t.w - 0.5 ) );
+        diffuseColor.rgb = mix( diffuseColor.rgb, uGroundAlbedo, 0.8 * dust );
         vec2 s = ( ( t.xy * 2.0 - 1.0 ) * 0.5 + ( u.xy * 2.0 - 1.0 ) * 0.7 ) * ${SLOPE_RANGE.toFixed(2)};
         vec3 dx = - dFdx( vViewPosition ), dy = - dFdy( vViewPosition );
         vec2 ux = dFdx( at ), uy = dFdy( at );

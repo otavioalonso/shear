@@ -25,4 +25,6 @@ export const HOME_TERRAIN: TerrainParams = {
     craters: { density: 0.02, minDiameter: 4, maxDiameter: 1500 },
     hummocks: { amplitude: 0.5, wavelength: 24, octaves: 6, gain: 0.5 },
   },
+  // One over 6 cm in every 20 m² of plain, and the 2.5 power law up from there.
+  boulders: { min: 0.6, max: 6, density: 0.05 * 0.06 ** 2.5 },
 }

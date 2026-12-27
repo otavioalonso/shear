@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
 import { toBodyFixed, type Body } from '../sim/body'
+import { bouldersNear, type Boulder } from '../sim/boulders'
 import { seedRandom } from '../sim/random'
 import { toLocal, type Building } from '../sim/observatory'
 import { buildingsOn } from '../sim/world'
@@ -16,7 +17,8 @@ import { quality } from './settings'
  * Loose rocks on the ground near you, from pebbles to 35 cm: scenery, not
  * physics. They are smaller than your body's 1 m collision radius, so
  * walking over them is what the physics would do anyway (rocks large enough
- * to stop you would have to be in the simulation).
+ * to stop you are in the simulation: sim/boulders.ts, drawn by Boulders
+ * below in the same shapes).
  *
  * Their numbers follow the size distribution measured for boulders on small
  * bodies and the Moon, N(>D) ∝ D^−2.5 (e.g. Michikami et al. 2008 on
@@ -40,8 +42,8 @@ const SHAPES = 3
  *   F(x) = (Σ max(0, n·x / d)^p)^(1/p) = 1,
  * whose gradient is the surface's normal.
  */
-function blockGeometry(detail: number, seed: string): THREE.BufferGeometry {
-  const rng = seedRandom(seed), P = 14
+function blockGeometry(detail: number, seed: string, P = 14): THREE.BufferGeometry {
+  const rng = seedRandom(seed)
   const planes = Array.from({ length: 13 }, (_, i) => {
     const z = 1 - (2 * i + 1) / 13, a = 2.399963 * i + 1.2 * rng(), s = Math.sqrt(1 - z * z)
     return { n: new THREE.Vector3(s * Math.cos(a), z + 0.5 * (rng() - 0.5), s * Math.sin(a)).normalize(), d: 0.3 + 0.2 * rng() }
@@ -63,6 +65,59 @@ function blockGeometry(detail: number, seed: string): THREE.BufferGeometry {
     nor.setXYZ(i, n.x, n.y, n.z)
   }
   return g
+}
+
+const _boulders: Boulder[] = []
+/** Boulders are drawn this many cells out, those within NEAR m in full detail. */
+const BOULDER_CELLS = 6, NEAR = 50
+const MAX_BOULDERS = 1500
+
+/** The simulation's boulders around you. */
+function Boulders({ body }: { body: Body }) {
+  const group = useRef<THREE.Group>(null)
+  const meshes = useMemo(() => {
+    const material = createRockMaterial()
+    return [6, 2].flatMap(detail => Array.from({ length: SHAPES }, (_, s) => {
+      const m = new THREE.InstancedMesh(blockGeometry(detail, `boulder:${s}`, 34), material, MAX_BOULDERS)
+      m.setColorAt(0, new THREE.Color(1, 1, 1))
+      m.count = 0
+      m.castShadow = true
+      m.frustumCulled = false
+      return m
+    }))
+  }, [])
+  useEffect(() => {
+    const g = group.current!
+    g.add(...meshes)
+    return () => { g.remove(...meshes); for (const m of meshes) { m.geometry.dispose(); m.dispose() } }
+  }, [meshes])
+  const last = useRef(new THREE.Vector3())
+  useFrame(() => {
+    const surface = game.view.mode === 'surface'
+    if (group.current) group.current.visible = surface
+    if (!surface) return
+    toBodyFixed(body, game.renderTime, game.renderPos, _here)
+    if (_here.distanceTo(last.current) < 12) return
+    last.current.copy(_here)
+    const count = meshes.map(() => 0), rgb = [0, 0, 0]
+    _up.copy(_here).normalize()
+    const origin = body.terrain.surfacePoint(_up.x, _up.y, _up.z)
+    for (const m of meshes) m.position.copy(origin)
+    for (const b of bouldersNear(body, _here, BOULDER_CELLS, _boulders)) {
+      const shape = Math.floor(b.shape * SHAPES), k = shape + (b.p.distanceTo(_here) < NEAR + 3 * b.size ? 0 : SHAPES)
+      if (count[k] >= MAX_BOULDERS) continue
+      // Its middle a little above the ground, so that its mean radius and top are those of what stops you.
+      _q.setFromUnitVectors(Y, b.up).multiply(_t.setFromAxisAngle(Y, b.turn)).multiply(_t.setFromAxisAngle(_s.set(1, 0, 0), 0.5 * (b.shape * 7 % 1) - 0.25))
+      _p.copy(b.p).addScaledVector(b.up, 0.06 * b.size).sub(origin)
+      _s.set(b.size, 0.9 * b.size, b.size)
+      meshes[k].setMatrixAt(count[k], _m.compose(_p, _q, _s))
+      surfaceColor(body.terrain, b.up.x, b.up.y, b.up.z, b.p.length() - body.radius, 0.15 + 0.35 * (b.shape * 13 % 1), rgb)
+      meshes[k].setColorAt(count[k]++, _c.setRGB(rgb[0], rgb[1], rgb[2]))
+    }
+    meshes.forEach((m, i) => { m.count = count[i]; m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true })
+    renderer.shadowsChanged(false)
+  })
+  return <group ref={group} />
 }
 
 interface RockClass { of: typeof CLASSES[number], meshes: THREE.InstancedMesh[], anchor: string }
@@ -101,7 +156,7 @@ export default function Rocks({ body }: { body: Body }) {
     // One class a frame: scattering takes about a millisecond.
     for (const c of classes) if (scatter(c, body)) break
   })
-  return <group ref={group} />
+  return <><group ref={group} /><Boulders body={body} /></>
 }
 
 const _here = new THREE.Vector3(), _up = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _t = new THREE.Quaternion()
@@ -148,7 +203,7 @@ function scatter(cls: RockClass, body: Body): boolean {
         _dir.setComponent(ui, U).setComponent(vi, V).setComponent(k, sign * Math.sqrt(Math.max(0, R2 - U * U - V * V))).normalize()
         body.terrain.surfacePoint(_dir.x, _dir.y, _dir.z, _p)
         if (buildings.some(bd => onFootprint(bd, _p))) continue
-        surfaceColor(body.terrain, _dir.x, _dir.y, _dir.z, _p.length() - body.radius, 0.7 * bare, rgb)
+        surfaceColor(body.terrain, _dir.x, _dir.y, _dir.z, _p.length() - body.radius, 0.4 * bare, rgb)
         _q.setFromUnitVectors(Y, _dir).multiply(_t.setFromAxisAngle(Y, turn)).multiply(_t.setFromAxisAngle(_s.set(1, 0, 0), tilt))
         _s.set(D * wide, D * flat, D * deep)
         // A third of it sunk in the ground.

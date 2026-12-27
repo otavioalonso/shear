@@ -1,3 +1,4 @@
+import type { BoulderParams } from './boulders'
 import { Vector3 } from 'three'
 import { createNoise3D } from 'simplex-noise'
 import { seedRandom } from './random'
@@ -24,6 +25,8 @@ export interface TerrainParams {
   smooth?: true
   /** Block mountains, small craters and hummocks: the ground at the scale of a walk (relief.ts); none if absent. */
   relief?: ReliefParams
+  /** Boulders lying about (boulders.ts); none if absent. */
+  boulders?: BoulderParams
   /** Ground levelled for building on. */
   pads?: Pad[]
   /** Mean normal albedo of the weathered surface (Bond-like, 0..1); 0.2 if absent. */
