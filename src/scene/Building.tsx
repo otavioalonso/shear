@@ -100,6 +100,7 @@ export default function Building({ structure }: { structure: Structure }) {
             faces.current.set(f.id, list)
           }} />
       ))}
+      {!small && b.rings.filter(r => r.part === 'glass').map((r, i) => <WindowLight key={i} ring={r} powered={powered} />)}
       <DoorLamp y={floor + (small ? 3 : 5.25)} z={(small ? SMALL_DOME : OBSERVATORY).outer + (small ? 0.12 : 0.35)} size={small ? 0.5 : 1} powered={powered} />
     </group>
   )
@@ -367,6 +368,26 @@ function Spot({ p, aim, candela, on, angle, reach }: {
     at: at.current!, candela: () => (lit.current() ? candela : 0), color: new THREE.Color('#ffe7c8'), angle, penumbra: 0.5, zone: 'dome', shadows: reach,
   }), [candela, angle, reach])
   return <group ref={at} position={p} />
+}
+
+/**
+ * What a lit control room sends out through one of its windows: an area A of
+ * glass in front of walls and ceiling of luminance L about 90 cd/m² (300 lux
+ * on surfaces of albedo 0.7, and the panels themselves now and then in view)
+ * shines like a lamp of L A candela, straight out. It is put a few metres
+ * inside, as a window is not a point: near the wall its light does not grow
+ * without end.
+ */
+function WindowLight({ ring, powered }: { ring: Ring, powered: boolean }) {
+  const at = useRef<THREE.Group>(null), on = useRef(powered)
+  useEffect(() => { on.current = powered })
+  const a = (ring.a0! + ring.a1!) / 2, width = 2 * ring.r1 * Math.sin((ring.a1! - ring.a0!) / 2), y = (ring.y0 + ring.y1) / 2
+  const candela = 90 * width * (ring.y1 - ring.y0)
+  useLayoutEffect(() => { at.current!.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a + Math.PI) }, [a])
+  useEffect(() => addLamp({
+    at: at.current!, candela: () => (on.current && game.sunAltitude < 3 ? candela : 0), color: new THREE.Color(1, 0.86, 0.68), angle: 1.3, penumbra: 0.6, zone: 'outdoors',
+  }), [candela])
+  return <group ref={at} position={[(ring.r1 - 4) * Math.sin(a), y, (ring.r1 - 4) * Math.cos(a)]} />
 }
 
 /** A ceiling panel, 3.6 m by 1.2: four of them light the control room (roomLight.ts). */

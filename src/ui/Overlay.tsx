@@ -2,11 +2,14 @@ import { useEffect } from 'react'
 import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
+import { renderer } from '../scene/render/state'
+import { settings } from '../scene/settings'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
 import { claimNearby, cleanNearby, swapCamera, interact, interactPrompt } from './actions'
 import { processFinishedJobs, readoutStatus, reduceMosaics, reduceProgrammes } from './jobs'
 import ConsoleSeat from './ConsoleSeat'
 import Menus from './Menus'
+import PhotoMode, { openPhoto } from './PhotoMode'
 import Objectives from './Objectives'
 import ObserveDialog from './ObserveDialog'
 import WaitDialog from './WaitDialog'
@@ -56,6 +59,7 @@ export default function Overlay() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || (e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'SELECT') return
+      if (ui.photo) return // its own keys (PhotoMode.tsx)
       // Menus: Esc resumes from the pause menu (the title screen stays until you choose).
       if (ui.menu) {
         if (e.code === 'Escape' && ui.menu === 'pause') { ui.menu = null; uiChanged() }
@@ -82,6 +86,7 @@ export default function Overlay() {
       else if (e.code === 'KeyC') cleanNearby()
       else if (e.code === 'KeyX') swapCamera()
       else if (e.code === 'KeyZ') setOverlay('wait')
+      else if (e.code === 'KeyP' && game.view.mode === 'surface') openPhoto()
     }
     window.addEventListener('keydown', onKey)
     // Losing the mouse (the browser takes Esc to release it) pauses, unless something here asked for it.
@@ -98,8 +103,10 @@ export default function Overlay() {
   const world = game.runner?.world
   const exposing = world && Object.values(world.jobs).find(j => j.owner === game.localId && j.endTick > world.tick)
 
+  if (ui.photo) return <PhotoMode />
   return (
     <div className="overlay">
+      {settings.showFps && <div className="fps">{renderer.fps.toFixed(0)} fps · {Math.round(100 * renderer.scale)} %</div>}
       {!ui.seat && !ui.menu && <Objectives />}
       {exposing && (
         <div className="panel status">

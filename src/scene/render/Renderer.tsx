@@ -74,13 +74,13 @@ export default function Renderer({ body }: { body: Body }) {
     // From far off, the ground's own shape says where it is day.
     LIT.uSunColor.value.copy(SUN_COLOR).multiplyScalar(SUN_INTENSITY * (surface ? day : 1))
     t.up.copy(camera.position).normalize()
-    // Light off the plain around: radiance A E sin(altitude) / π. From the sky: starlight, about 0.1 lux as drawn
-    // (more than the real thousandth, or nights would be black on a screen), and what the haze scatters down,
+    LIT.uFrame.value = settings.antialiasing ? (LIT.uFrame.value + 1) % 64 : -1
+    // Light off the plain around: radiance A E sin(altitude) / π. From the sky: starlight (style.ts), and what the haze scatters down,
     // about half of the E ω τ it takes from the beam.
     const e = SUN_INTENSITY * Math.max(0, Math.sin(alt * DEG)) * day
     LIT.uGroundLight.value.copy(game.groundColor).multiplyScalar(e / Math.PI)
     const beta = LIT.uHazeBeta.value, H = 1 / Math.max(LIT.uHazeInvH.value, 1e-9), aerial = style().aerialPerspective
-    LIT.uSkyLight.value.setRGB(beta.x, beta.y, beta.z).multiplyScalar((0.5 * H * LIT.uHazeSun.value.r) / aerial / Math.PI).addScalar(0.003 / Math.PI)
+    LIT.uSkyLight.value.setRGB(beta.x, beta.y, beta.z).multiplyScalar((0.5 * H * LIT.uHazeSun.value.r) / aerial / Math.PI).addScalar((style().nightLight * (1 - 0.8 * day)) / Math.PI)
 
     // What the mirror shows, a face at a time.
     if (surface && dome.radius > 0) {
@@ -103,9 +103,10 @@ export default function Renderer({ body }: { body: Body }) {
     pipeline.render(gl, scene, camera, {
       scale: renderer.scale, temporal: settings.antialiasing || renderer.still > 0, occlusion: quality().occlusion || renderer.still > 0,
       bloom: settings.bloom ? s.bloom : 0, filmic: settings.filmic ? 1 : 0, saturation: s.gradeSaturation, contrast: s.gradeContrast,
-      exposure: Math.max(gl.toneMappingExposure, 1e-3), toFixed: t.fixed, average: renderer.still, cut: jumped,
+      lens: renderer.lens, exposure: Math.max(gl.toneMappingExposure, 1e-3), toFixed: t.fixed, average: renderer.still, cut: jumped,
     })
     if (renderer.still) renderer.still++
+    if (renderer.onFrame) { renderer.onFrame(gl.domElement); renderer.onFrame = null }
   }, 1)
   return null
 }

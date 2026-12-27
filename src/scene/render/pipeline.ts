@@ -23,6 +23,8 @@ export interface FrameOptions {
   toFixed: THREE.Matrix4
   /** Over 0: a still, the average of this many frames so far with nothing moving. */
   average: number
+  /** The still's lens: f-number (0: a pinhole) and distance in focus, m. */
+  lens: { stop: number, focus: number }
   /** Everything before is to be forgotten (a jump, a new view). */
   cut: boolean
 }
@@ -41,7 +43,7 @@ export function createPipeline() {
   let frame = 0, fresh = true
   const out = new THREE.Vector2()
   const previous = { view: new THREE.Matrix4(), viewFixed: new THREE.Matrix4(), projection: new THREE.Matrix4() }
-  const _m = new THREE.Matrix4()
+  const _m = new THREE.Matrix4(), _view = new THREE.Matrix4(), _eye = new THREE.Matrix4()
 
   const target = (w: number, h: number, type: THREE.TextureDataType, format: THREE.PixelFormat, filter: THREE.MagnificationTextureFilter = THREE.LinearFilter) =>
     new THREE.WebGLRenderTarget(Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(h)), { type, format, minFilter: filter, magFilter: filter, depthBuffer: false, generateMipmaps: false })
@@ -80,14 +82,28 @@ export function createPipeline() {
       const jx = o.temporal ? halton((frame % n) + 1, 2) - 0.5 : 0, jy = o.temporal ? halton((frame % n) + 1, 3) - 0.5 : 0
       P[8] = p8 - (2 * jx) / w
       P[9] = p9 - (2 * jy) / h
+      // A real lens gathers light over its whole width: each frame of a still looks from another place on it, sheared
+      // so that what is in focus stays put. 35 mm wide open at f/1.4 is 25 mm across.
+      const lens = o.average > 0 && o.lens.stop > 0
+      _view.copy(camera.matrixWorldInverse); _eye.copy(camera.matrixWorld)
+      if (lens) {
+        const r = (0.0175 / o.lens.stop) * Math.sqrt(halton((frame % 1024) + 1, 5)), a = 2 * Math.PI * halton((frame % 1024) + 1, 7)
+        const x = r * Math.cos(a), y = r * Math.sin(a), f = o.lens.focus
+        camera.matrixWorld.multiply(_m.makeTranslation(x, y, 0))
+        camera.matrixWorldInverse.copy(camera.matrixWorld).invert()
+        if (Number.isFinite(f)) { P[8] -= (P[0] * x) / f; P[9] -= (P[5] * y) / f }
+      }
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
       const s = scene!
       s.viewport.set(0, 0, w, h)
       s.scissor.set(0, 0, w, h)
       gl.setRenderTarget(s)
       gl.clear(true, true, false)
+      camera.matrixWorldAutoUpdate = false
       gl.render(world, camera)
+      camera.matrixWorldAutoUpdate = true
       P[8] = p8; P[9] = p9
+      camera.matrixWorldInverse.copy(_view); camera.matrixWorld.copy(_eye)
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
 
       const proj = new THREE.Vector4(P[0], P[5], P[10], P[14])

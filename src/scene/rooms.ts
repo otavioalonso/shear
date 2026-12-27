@@ -7,6 +7,7 @@ import { game } from './game'
 import { SUN_INTENSITY, luxToIntensity, nitsToRadiance } from './light'
 import { LIT } from './render/lit'
 import { renderer } from './render/state'
+import { style } from './style'
 import { PANEL_HALF, roomPlan, type RoomLight } from './roomLight'
 
 /** Luminance of the control room's ceiling panels, cd/m²: that of office lighting, and about 300 lux on the floor (roomLight.test.ts). */
@@ -96,7 +97,7 @@ export function lightRooms(world: WorldState, s: Structure | null): void {
     const inPlane = Math.hypot(Math.sin(up), Math.cos(up) * Math.cos(az - slit)), facing = Math.max(0, Math.cos(az - slit)) * Math.cos(up) + Math.sin(up)
     sun = SUN_INTENSITY * 2 * b.dome.slit * R * inPlane * Math.min(1, facing)
   }
-  LIT.uDomeLight.value.setRGB(1, 0.93, 0.85).multiplyScalar(lamps).add(_c.setRGB(sun, sun, sun)).multiplyScalar(DOME_ALBEDO / (area * (1 - DOME_ALBEDO))).addScalar(0.003)
+  LIT.uDomeLight.value.setRGB(1, 0.93, 0.85).multiplyScalar(lamps).add(_c.setRGB(sun, sun, sun)).multiplyScalar(DOME_ALBEDO / (area * (1 - DOME_ALBEDO))).addScalar(style().nightLight * 0.3)
 }
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _o = new THREE.Vector3()
 const _sun = new THREE.Vector3(), _a = new THREE.Vector3(), _c = new THREE.Color()

@@ -17,7 +17,7 @@ export function createGovernor() {
     scale(delta: number): number {
       const ms = delta * 1000
       // A hidden tab or a long hitch says nothing about the card.
-      if (ms > 250) { times = []; return STEPS[step] }
+      if (ms > 1000) { times = []; return STEPS[step] }
       smoothed += (ms - smoothed) * 0.05
       if (wait > 0) { wait--; return STEPS[step] }
       times.push(ms)

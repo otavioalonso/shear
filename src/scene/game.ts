@@ -88,13 +88,15 @@ export const ui = {
    */
   menu: (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('play') ? null : 'title') as
     null | 'title' | 'pause',
+  /** Photo mode (P): the world stands still and the interface is hidden. */
+  photo: false,
   observe: false,
   /** Which of the campaigns under way the objectives show (counted round). */
   campaign: 0,
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.workbench || ui.observe || ui.wait || ui.seat !== null || ui.menu !== null },
+  get blocking() { return ui.workbench || ui.observe || ui.wait || ui.seat !== null || ui.menu !== null || ui.photo },
 }
 
 const listeners = new Set<() => void>()

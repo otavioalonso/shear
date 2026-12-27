@@ -9,4 +9,8 @@ export const renderer = {
   tiles: 0,
   /** Fraction of the width drawn now. */
   scale: 1,
+  /** The still's lens: f-number of a 35 mm lens (0: a pinhole) and the distance in focus, m. */
+  lens: { stop: 0, focus: Infinity },
+  /** Called once, with the canvas, after the next frame is drawn. */
+  onFrame: null as null | ((canvas: HTMLCanvasElement) => void),
 }

@@ -33,6 +33,7 @@ export const LIT = {
   uShadowMat: { value: mats(CASCADES) },
   /** Size of a shadow texel on the ground, m. */
   uShadowTexel: { value: new Array<number>(CASCADES).fill(1) },
+  uTileTexel: { value: 1 / 2048 },
   uAtlasScale: { value: new THREE.Vector4(1 / 3, 2 / 5, 1 / 6, 1 / 5) },
 
   uLampCount: { value: 0 },
@@ -56,6 +57,9 @@ export const LIT = {
   uPanelHalf: { value: new THREE.Vector2(1, 1) },
   uPanelColor: { value: new THREE.Color() }, // radiance
 
+  /** Counts frames, to move the shadow lookups about from one to the next; −1: keep them still. */
+  uFrame: { value: -1 },
+
   uUp: { value: new THREE.Vector3(0, 1, 0) },
   /** Radiance of the ground around, and of the sky (starlight, haze), as seen by things outdoors. */
   uGroundLight: { value: new THREE.Color() },
@@ -76,7 +80,9 @@ uniform highp sampler2DShadow uShadowAtlas;
 uniform mat4 uShadowMat[ ${CASCADES} ];
 uniform float uShadowTexel[ ${CASCADES} ];
 uniform vec4 uAtlasScale;
+uniform float uTileTexel;
 uniform int uLampCount;
+uniform float uFrame;
 uniform vec4 uLampPos[ ${MAX_LAMPS} ];
 uniform vec4 uLampDir[ ${MAX_LAMPS} ];
 uniform vec4 uLampColor[ ${MAX_LAMPS} ];
@@ -102,15 +108,23 @@ uniform vec2 uPanelHalf;
 uniform vec3 uPanelColor;
 #endif
 
+/** A place within a texel or so for this pixel and frame: the temporal filter averages many, and edges come out smooth. */
+vec2 shake() {
+  if ( uFrame < 0.0 ) return vec2( 0.0 );
+  float a = fract( 52.9829189 * fract( dot( gl_FragCoord.xy + 5.588238 * uFrame, vec2( 0.06711056, 0.00583715 ) ) ) );
+  return vec2( a, fract( a * 57.31 + 0.61803399 * uFrame ) ) - 0.5;
+}
+
 /** 1 in sunlight, 0 in shadow: the finest cascade that holds the point. The Sun is a minute of arc across from here, so edges are sharp. */
 float sunSeen( vec3 p, vec3 n ) {
   if ( dot( n, uSunDir ) <= 0.0 ) return 0.0;
+  vec2 off = shake() * 2.0;
   for ( int i = 0; i < ${CASCADES}; i ++ ) {
     // Off the surface by a texel and a half, so it does not shadow itself.
     vec3 c = ( uShadowMat[ i ] * vec4( p + n * ( 1.5 * uShadowTexel[ i ] + 0.004 ), 1.0 ) ).xyz;
     if ( max( abs( c.x - 0.5 ), abs( c.y - 0.5 ) ) < 0.496 && c.z < 1.0 && c.z > 0.0 ) {
       vec2 tile = vec2( float( i % 3 ), float( i / 3 ) );
-      return textureLod( uShadowAtlas, vec3( ( tile + c.xy ) * uAtlasScale.xy, c.z ), 0.0 );
+      return textureLod( uShadowAtlas, vec3( ( tile + clamp( c.xy + off * uTileTexel, 0.001, 0.999 ) ) * uAtlasScale.xy, c.z ), 0.0 );
     }
   }
   return 1.0;
@@ -122,7 +136,8 @@ float lampSeen( int tile, vec3 p, vec3 n ) {
   if ( max( abs( c.x - 0.5 ), abs( c.y - 0.5 ) ) > 0.495 || c.z > 1.0 ) return 0.0;
   // The lamp has a size: four looks a little apart soften its shadows' edges.
   vec2 base = vec2( float( tile ) * uAtlasScale.z, 2.0 * uAtlasScale.y );
-  float e = 0.0016, s = 0.0;
+  float e = 0.0022, s = 0.0;
+  c.xy += shake() * 0.0035;
   for ( int k = 0; k < 4; k ++ ) {
     vec2 o = vec2( float( k & 1 ), float( k >> 1 ) ) * 2.0 - 1.0;
     s += textureLod( uShadowAtlas, vec3( base + clamp( c.xy + o * e, 0.004, 0.996 ) * uAtlasScale.zw, c.z - 0.0004 ), 0.0 );
@@ -218,6 +233,8 @@ vec3 clearcoatRadiance = vec3( 0.0 );
 float upness = dot( geometryNormal, uUp );
 vec3 irradiance = PI * uSkyLight * ( 0.5 + 0.5 * upness );
 #ifdef GROUND
+  // A slope sees the ground opposite, ( 1 − cos ) / 2 of its view; the floor of a hollow its sides, about half of them sunlit.
+  irradiance += PI * uGroundLight * ( 0.5 - 0.5 * upness + 0.5 * ( 1.0 - groundOpen ) );
   vec3 radiance = vec3( 0.0 );
 #else
   vec3 mirrored = reflect( - geometryViewDir, geometryNormal );

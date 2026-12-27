@@ -219,7 +219,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     input.down = !!k.down
     store(h, input.heading)
     // A menu stops the clock (single player; a shared world would keep running).
-    const alpha = advance(runner, ui.menu ? 0 : delta, () => ({ [localId]: input }))
+    const alpha = advance(runner, ui.menu || ui.photo ? 0 : delta, () => ({ [localId]: input }))
     // The jetpack sounds whenever it pushes: up, down, or steering in flight.
     setJetpackSound(input.jet || (!me.grounded && (input.down === true || (me.flying === true && (input.forward !== 0 || input.right !== 0)))))
 
@@ -267,7 +267,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       const { lat, lon } = latLon(toBodyFixed(body, game.renderTime, renderPos, t.fixed))
       const sunAlt = Math.asin(Math.max(-1, Math.min(1, game.sunDir.dot(t.up)))) / DEG
       const stats: HudStats = {
-        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp, seated: ui.seat !== null || ui.menu !== null,
+        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp, seated: ui.seat !== null || ui.menu !== null || ui.photo,
       }
       // Heading for the compass: clockwise from north, where north is towards the spin pole (+y)
       // along the ground and east is the way the ground turns (north × up).

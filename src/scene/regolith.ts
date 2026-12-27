@@ -175,7 +175,7 @@ const SURFACE = /* glsl */ `
   float rock = smoothstep( 0.35, 0.65, vRock + ( ground.w - 0.5 ) * 0.8 + ( soil.z - 0.85 ) * 0.4 );
   if ( vRock > 0.02 ) {
     vec4 near = lookAt( 3, ${LAYERS[2].toFixed(2)}, 2.0, p ), far = lookAt( 4, ${(LAYERS[2] * 6.3).toFixed(2)}, 2.0, p );
-    slope = mix( slope, slopeOf( 3, near ) * 0.8 + slopeOf( 4, far ) * 0.6, rock );
+    slope = mix( slope, slopeOf( 3, near ) * 0.65 + slopeOf( 4, far ) * 0.45 + slopeOf( 0, soil ) * 0.4, rock );
     open = mix( open, near.z * mix( 1.0, far.z, 0.6 ), rock );
     tone = mix( tone, near.w * 2.0 * far.w * 2.0, rock );
   }

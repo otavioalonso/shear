@@ -75,6 +75,7 @@ export function createShadows() {
     for (const t of [...suns, ...lamps]) { t.dirty = true; t.drawn = false }
     LIT.uShadowAtlas.value = d
     LIT.uAtlasScale.value.set(1 / 3, 1 / 2.5, 1 / 6, 0.5 / 2.5)
+    LIT.uTileTexel.value = 1 / tile
     HALF.forEach((half, i) => { LIT.uShadowTexel.value[i] = (2 * half) / tile })
   }
 

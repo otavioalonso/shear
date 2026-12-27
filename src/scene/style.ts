@@ -14,6 +14,11 @@ export interface Style {
   hazeBoost: number
   /** Haze between you and the land: how many times the real one's extinction (1 = as it is, about 2 % over the whole sky). */
   aerialPerspective: number
+  /**
+   * Light of the night on the land, as irradiance in scene units (the Sun's is 3): what the dark-adapted eye makes
+   * of starlight, which is really a hundred-thousandth of sunlight and would be black on any screen.
+   */
+  nightLight: number
   /** Light scattered in the lens and eye: the share that goes into the glow. */
   bloom: number
   /** Brightness of the Milky Way, as perceived (see MilkyWay.tsx). */
@@ -24,8 +29,8 @@ export interface Style {
 }
 const STYLES: Record<'natural' | 'vivid', Style> = {
   // The film curve (AgX) greys what is bright and flattens contrast; the grade gives back what it took.
-  natural: { saturation: 1, hazeBoost: 1, aerialPerspective: 1, bloom: 0.035, milkyWay: 1, gradeSaturation: 1.18, gradeContrast: 1.12 },
-  vivid: { saturation: 1.75, hazeBoost: 4, aerialPerspective: 40, bloom: 0.08, milkyWay: 1.6, gradeSaturation: 1.45, gradeContrast: 1.15 },
+  natural: { saturation: 1, hazeBoost: 1, aerialPerspective: 1, nightLight: 0.08, bloom: 0.035, milkyWay: 1, gradeSaturation: 1.18, gradeContrast: 1.12 },
+  vivid: { saturation: 1.75, hazeBoost: 4, aerialPerspective: 40, nightLight: 0.1, bloom: 0.08, milkyWay: 1.6, gradeSaturation: 1.45, gradeContrast: 1.15 },
 }
 export const style = (): Style => STYLES[settings.look]
 

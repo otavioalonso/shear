@@ -9,7 +9,7 @@ import { domeLit } from './buildingMaterials'
 import { buildingsOn } from '../sim/world'
 import { DEG } from '../sim/astro/constants'
 import { game, toast, ui } from './game'
-import { DOME_LUX, INTERIOR_LUX, SUN_INTENSITY, SUN_LUX_1AU } from './light'
+import { DOME_LUX, INTERIOR_LUX, SUN_INTENSITY, SUN_LUX_1AU, luxToIntensity } from './light'
 import { addLamp } from './render/lamps'
 
 const DISTANCE = 80000
@@ -57,15 +57,18 @@ export default function Sun({ body }: { body: Body }) {
     const up = game.renderPos.clone().normalize()
     const sunAlt = Math.asin(Math.max(-1, Math.min(1, sun.direction.dot(up)))) / DEG
     game.sunAltitude = sunAlt
-    // Indoors with the lights on, the eye adapts to the room; in a dark room
-    // lit only through its windows, it opens up a few times.
-    const outdoors = THREE.MathUtils.lerp(12, 1, THREE.MathUtils.smoothstep(sunAlt, -4, 2))
+    // By day as a photographer meters the light ("duplex"): so that a grey card of albedo 0.18, half facing the
+    // Sun and half lying level, comes out middle grey, π / E. Indoors with the lights on, the eye adapts to the
+    // room, whose walls get about half the light its floor does; in a dark room lit only through its windows, it
+    // opens up a few times.
+    const day = Math.PI / (SUN_INTENSITY * (0.5 + 0.5 * Math.sin(Math.max(0, sunAlt) * DEG)))
+    const outdoors = THREE.MathUtils.lerp(12, day, THREE.MathUtils.smoothstep(sunAlt, -4, 2))
     // Near a lit building at night the eye adapts partly to its windows (they fill much of the view).
     const nearLit = game.runner ? buildingsOn(game.runner.world, body.id).some(b => b.powered
       && toBodyFixed(body, game.renderTime, game.renderPos).distanceTo(new THREE.Vector3(...b.origin)) < 120) : false
     const target = game.view.mode !== 'surface' ? 1
-      : game.indoors ? (game.indoors.lux ? game.sunLux / game.indoors.lux : Math.max(4, outdoors))
-        : nearLit ? Math.min(outdoors, 2.5) : outdoors
+      : game.indoors ? (game.indoors.lux ? Math.PI / (0.75 * game.indoors.lux * luxToIntensity()) : Math.max(4, outdoors))
+        : nearLit ? Math.min(outdoors, 4) : outdoors
     exposure.current += (target - exposure.current) * Math.min(1, delta * 0.8)
     gl.toneMappingExposure = exposure.current
     if (disk.current && material.current) {

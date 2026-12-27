@@ -8,7 +8,8 @@ import { patchLit } from './lit'
  * walls below every edge, scuffed smoother where people pass, and red dust
  * lies on what faces up outdoors. The patterns are taken from the ground's
  * textures (groundTextures.ts), laid on each part along its own axes, so
- * they turn with it. WEAR says how much, BUMP how uneven.
+ * they turn with it. WEAR says how much, BUMP how uneven. TILE is the side
+ * of the slabs or panels a floor or ceiling is laid in, m (0: none).
  */
 export function patchBuilding(shader: THREE.WebGLProgramParametersWithUniforms): void {
   patchLit(shader)
@@ -36,6 +37,14 @@ export function patchBuilding(shader: THREE.WebGLProgramParametersWithUniforms):
         float dirt = clamp( 0.35 * stain + 0.9 * wall * max( streak, 0.0 ) * 2.0 + 0.06, 0.0, 1.0 ) * WEAR;
         diffuseColor.rgb *= 1.0 - 0.5 * dirt;
         diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.0, 0.9, 0.78 ), min( 1.0, 1.5 * dirt ) );
+        // Joints between slabs, 6 mm wide, no thinner than a pixel; and each slab a little lighter or darker.
+        if ( TILE > 0.0 && q.y > 0.7 ) {
+          vec2 slab = at / TILE, edge = abs( fract( slab ) - 0.5 ) * TILE, w = max( fwidth( at ), vec2( 1e-4 ) );
+          vec2 in_ = smoothstep( 0.5 * TILE - 0.003 - w, vec2( 0.5 * TILE - 0.003 ) + 0.2 * w, edge ) * min( vec2( 1.0 ), 0.006 / w + 0.15 );
+          float fade = 1.0 - smoothstep( 0.1, 0.5, max( w.x, w.y ) / TILE );
+          diffuseColor.rgb *= 1.0 + fade * 0.07 * ( fract( sin( dot( floor( slab ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) - 0.5 );
+          diffuseColor.rgb *= 1.0 - 0.75 * fade * max( in_.x, in_.y );
+        }
         roughnessFactor = clamp( roughnessFactor * ( 1.0 + WEAR * ( 0.7 * stain + 0.5 * ( fine.w - 0.5 ) ) ), 0.05, 1.0 );
         // Dust, on what faces up (view space, so as it stands now).
         float flat_ = smoothstep( 0.55, 0.95, dot( nonPerturbedNormal, uUp ) );

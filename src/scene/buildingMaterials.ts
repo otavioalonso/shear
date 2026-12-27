@@ -5,11 +5,11 @@ import { patchBuilding } from './render/weather'
 
 /** Materials of the observatory. How they are lit is in render/lit.ts, how they have aged in render/weather.ts. */
 
-const std = (color: string, roughness: number, metalness = 0, more: THREE.MeshStandardMaterialParameters & { wear?: number, bump?: number } = {}) => {
-  const { wear = 0.5, bump = 0.15, ...rest } = more
+const std = (color: string, roughness: number, metalness = 0, more: THREE.MeshStandardMaterialParameters & { wear?: number, bump?: number, tile?: number } = {}) => {
+  const { wear = 0.5, bump = 0.15, tile = 0, ...rest } = more
   const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...rest })
   // How stained and streaked it is, and how uneven its surface (1: like the ground's texture).
-  Object.assign(m, { defines: { STANDARD: '', WEAR: wear.toFixed(2), BUMP: bump.toFixed(2) } })
+  Object.assign(m, { defines: { STANDARD: '', WEAR: wear.toFixed(2), BUMP: bump.toFixed(2), TILE: tile.toFixed(3) } })
   m.onBeforeCompile = patchBuilding
   return m
 }
@@ -44,7 +44,7 @@ function plates(): THREE.Texture | null {
 }
 
 export const MAT = {
-  concrete: std('#8b8175', 0.95, 0, { wear: 1, bump: 0.5 }),
+  concrete: std('#8b8175', 0.95, 0, { wear: 1, bump: 0.5, tile: 3 }),
   tower: std('#e4ddd0', 0.8, 0, { wear: 0.9, bump: 0.25 }),
   dome: std('#efede6', 0.45, 0, { map: plates(), wear: 0.6, bump: 0.06 }),
   domeEdge: std('#c9c6bd', 0.6),
@@ -54,9 +54,9 @@ export const MAT = {
   rail: std('#e0a63c', 0.45),
   grating: std('#8d9198', 0.6, 0.7),
   // The control room.
-  floor: std('#6f7884', 0.32, 0, { wear: 0.35, bump: 0.05 }),
+  floor: std('#6f7884', 0.32, 0, { wear: 0.35, bump: 0.05, tile: 0.9 }),
   lining: std('#d9d2c4', 0.85, 0, { wear: 0.35, bump: 0.12 }),
-  ceiling: std('#f1eee8', 0.9, 0, { wear: 0.25, bump: 0.1 }),
+  ceiling: std('#f1eee8', 0.9, 0, { wear: 0.25, bump: 0.1, tile: 0.6 }),
   stair: std('#8f8a80', 0.85),
   pier: std('#a39a8b', 0.95, 0, { wear: 0.8, bump: 0.4 }),
   desk: std('#46505f', 0.45, 0, { wear: 0.25, bump: 0.05 }),
@@ -66,7 +66,7 @@ export const MAT = {
   }),
   // Under the dome: grey, so little light is thrown about (many real domes are painted dark or bare inside for it).
   domeInside: std('#9aa0a6', 0.9),
-  observingFloor: std('#59606a', 0.55, 0, { wear: 0.8, bump: 0.12 }),
+  observingFloor: std('#59606a', 0.55, 0, { wear: 0.8, bump: 0.12, tile: 1.5 }),
   mount: std('#2f628f', 0.38, 0, { wear: 0.5, bump: 0.05 }),
   tube: std('#ece7dc', 0.42, 0, { wear: 0.4, bump: 0.05 }),
   cage: std('#d9603b', 0.45),
