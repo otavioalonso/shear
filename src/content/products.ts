@@ -32,6 +32,10 @@ export const KIND = {
   SHEAR_CORRELATIONS: 'shear-correlations',
   COSMOLOGY_FIT: 'cosmology-fit',
   COSMOLOGY: 'cosmology',
+  NEW_LIGHTS: 'new-lights',
+  FOLLOW_UP_FRAME: 'follow-up-frame',
+  SUPERNOVA_CURVE: 'supernova-curve',
+  SUPERNOVA_FIT: 'supernova-fit',
 } as const
 
 /** Detections on one image, in pixel coordinates (instrumental). */
@@ -572,3 +576,84 @@ export const imageOf = (p: DataProduct): Image => p.data as Image
 export const isFrame = (frame: ImageHeader['frame']) => (p: DataProduct) =>
   p.kind === KIND.IMAGE && imageOf(p).header.frame === frame && imageOf(p).unit !== 'e-'
 export const isCalibratedImage = (p: DataProduct) => p.kind === KIND.IMAGE && imageOf(p).unit === 'e-'
+
+/** What was not there before: two exposures of a field through the same filter, one taken from the other. */
+export interface NewLights {
+  field: string
+  filter: string
+  structureId: string
+  /** Julian dates of the two exposures. */
+  before: number
+  after: number
+  /** nJy: 5σ for a star on empty sky. */
+  limit: number
+  /** Pixels on a side of the cut-outs. */
+  size: number
+  pixelScale: number            // arcsec
+  lights: {
+    /** a, b, c...: brightest first. */
+    name: string
+    ra: number                  // deg
+    dec: number
+    flux: number                // nJy more than before
+    err: number
+    /** The nearest galaxy that it may belong to, if there is one: how far from it, and its redshift, if it is on record. */
+    host?: { ra: number, dec: number, mag: number, arcsec: number, redshift?: number }
+    /** Before, after, difference; nJy a pixel, row by row. */
+    cutouts: [Float32Array, Float32Array, Float32Array]
+  }[]
+}
+
+/** A small window around one target, reduced (content/mosaic.ts, reduceWindow). */
+export interface FollowUpFrame {
+  header: MosaicHeader
+  /** Of the cut-out's pixels. */
+  wcs: Wcs
+  size: number
+  /** nJy a pixel, sky subtracted; the target near the middle. */
+  pixels: Float32Array
+  /** Star images: σ, pixels. */
+  sigma: number
+  /** nJy a pixel: noise on empty sky, the sky's own level, and what one electron is. */
+  noise: number
+  sky: number
+  perElectron: number
+  /** Everything clear in the whole window: where, and its light (nJy, lightAt in sim/pipeline/subtract.ts). */
+  stars: { ra: Float64Array, dec: Float64Array, light: Float32Array }
+}
+
+/** How a supernova's light rose and faded. */
+export interface SupernovaCurve {
+  name: string
+  field: string
+  ra: number                    // deg, measured
+  dec: number
+  /** One entry for each frame: middle of the exposure (JD), filter, nJy and its error. */
+  jd: Float64Array
+  filter: string[]
+  flux: Float32Array
+  err: Float32Array
+  /** Its galaxy's redshift, if it is on record. */
+  redshift?: number
+  /** How well it was measured, for each filter: seconds exposed, error of a source too faint to add noise (nJy), how well frames are scaled to each other (relative), and the noise of the earlier picture, common to all (nJy). */
+  quality: Record<string, { exposure: number, noise: number, floor: number, reference: number }>
+}
+
+/** The SALT3 model laid through one light curve. */
+export interface SupernovaFit {
+  name: string
+  redshift: number
+  /** 0: from its galaxy's spectrum. */
+  redshiftErr: number
+  t0: number                    // JD of the peak
+  mB: number                    // its peak in B, as it would look without redshift
+  x1: number
+  c: number
+  /** Covariance of mB, x1, c. */
+  cov: number[][]
+  chi2: number
+  dof: number
+  /** Is it one, and measured well enough? */
+  typeIa: boolean
+  quality: SupernovaCurve['quality']
+}

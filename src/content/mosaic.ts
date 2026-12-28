@@ -1,7 +1,7 @@
 import type { Body } from '../sim/body'
 import { withOptics } from '../sim/optics/condition'
 import { withFilter, type Instrument } from '../sim/optics/instrument'
-import { synthesize } from '../sim/optics/synthesize'
+import { cropMiddle, synthesize } from '../sim/optics/synthesize'
 import { MASK, type Image } from '../sim/pipeline/image'
 import { backgroundMap, median, robustStats, stackMedian } from '../sim/pipeline/imageops'
 import { STAMP } from '../sim/pipeline/shapes'
@@ -11,9 +11,11 @@ import type { seedRandom } from '../sim/random'
 import type { SkyModel } from '../sim/sky/model'
 import { CALIBRATION_FRAMES, SPLITS, type Job, type Universe } from '../sim/world'
 import {
-  AB_NJY, FLAT_STEP, KIND, imageOf, type CalibratedCatalog, type MosaicCalibration, type MosaicChip, type MosaicExposure,
+  AB_NJY, FLAT_STEP, KIND, imageOf, type FollowUpFrame, type CalibratedCatalog, type MosaicCalibration, type MosaicChip, type MosaicExposure,
   type MosaicHeader, type SourceCatalog,
 } from './products'
+import { lightAt } from '../sim/pipeline/subtract'
+import { wcsFrame } from './supernovae'
 import { EXTRACTION } from './reduce'
 import { stages } from './registry'
 import { localBackground, momentSigma, spreadModel } from './stages/astrometry'
@@ -25,7 +27,7 @@ import { localBackground, momentSigma, spreadModel } from './stages/astrometry'
  * What the player did by hand for the one-chip camera, the data system does
  * for every chip and filter, with the same stages.
  */
-const VERSION = '2'
+const VERSION = '3' // 3: the sky has supernovae
 
 /** Pixels on a side added up for the picture of a chip. */
 const BINNING = 2
@@ -187,6 +189,85 @@ export function combineSplits(parts: Image[], bias: Float32Array): Image {
   }
 }
 
+type Run = (id: string, inputs: Record<string, DataProduct[]>, params?: Record<string, number | boolean>) => ReturnType<typeof runStage>
+
+/** The parts of an exposure read out, cosmic rays taken out, and detrended with the camera's master frames: one chip, or the window of a windowed job. */
+function detrendChip({ universe, body, job, sky }: Site, inst: Instrument, cal: MosaicCalibration, chip: number, run: Run, meta: Meta): DataProduct {
+  const n = job.request.window, crop = <T extends Float32Array | Uint16Array>(a: T) => (n ? cropMiddle(a, cal.width, cal.height, n) : a)
+  const flat = crop(cal.chips[chip].flat), all = cal.chips[chip].bias, bias = n ? all.slice((cal.width - n) / 2, (cal.width + n) / 2) : all
+  const nx = n ?? cal.width, ny = n ?? cal.height
+  const raw = combineSplits(Array.from({ length: SPLITS }, (_, index) => synthesize({
+    universe, body, structureId: job.structureId, job, instrument: inst, sky, chip, repeat: { frame: 'science', index, of: SPLITS },
+  }).image), bias)
+  const biasImage = new Float32Array(nx * ny), flatImage = new Float32Array(nx * ny)
+  for (let i = 0; i < flatImage.length; i++) { biasImage[i] = bias[i % nx]; flatImage[i] = flat[i] * FLAT_STEP }
+  const wrap = (data: Image) => makeProduct(KIND.IMAGE, data, { stage: { name: 'mosaic-chip', version: VERSION, params: {} }, ...meta })
+  const master = (frame: 'master-bias' | 'master-flat', pixels: Float32Array) =>
+    wrap({ width: nx, height: ny, unit: frame === 'master-bias' ? 'ADU' : 'relative', pixels, header: { ...raw.header, frame } })
+  return run('detrend', { science: [wrap(raw)], bias: [master('master-bias', biasImage)], flat: [master('master-flat', flatImage)] }, { maskCosmics: false }).products[0]
+}
+
+/** The camera as it was for a job: its filter, and what dust and focus did. */
+function cameraFor({ job, instrument }: Site): Instrument {
+  const clean = withFilter(instrument, job.request.filter)
+  return job.optics ? withOptics(clean, job.optics) : clean
+}
+
+/** One chip of an exposure again (StageContext.reread). `chip` counts those that the exposure kept. */
+export function rereadChip(site: Site, calibration: MosaicCalibration, exposure: MosaicExposure, chip: number, ctx: Context): Image {
+  const inst = cameraFor(site), { at } = exposure.chips[chip], meta = { createdBy: '', createdTick: 0 }
+  const k = inst.chips!.findIndex(c => c.x === at.x && c.y === at.y)
+  return imageOf(detrendChip(site, inst, calibration, k, (id, inputs, params = {}) => runStage(stages.get(id)!, inputs, params, ctx, meta), meta))
+}
+
+/** Pixels on a side of the cut-out that is kept of a follow-up frame. */
+const CUT = 48
+
+/**
+ * A follow-up frame: a small window around one target. Reduced like the
+ * large ones, but only what measuring the target takes is kept: its
+ * surroundings, and the brightness of everything else in the window, to
+ * compare with an earlier exposure.
+ */
+export function reduceWindow(site: Site, calibration: DataProduct<MosaicCalibration>, ctx: Context, meta: Meta): DataProduct<FollowUpFrame> | null {
+  const { job } = site, inst = cameraFor(site), run: Run = (id, inputs, params = {}) => runStage(stages.get(id)!, inputs, params, ctx, meta)
+  if (calibration.data.header.filter !== inst.filter.name) throw new Error('those master frames are of another filter')
+  const detrended = detrendChip(site, inst, calibration.data, 0, run, meta), img = imageOf(detrended), { width: w, height: h } = img
+  const found = run('source-extraction', { image: [detrended] }, EXTRACTION).products[0]
+  // A window holds few known stars: five that fit are enough, for the pattern is only looked for near where the mount says.
+  const solved = run('calibrate', { sources: [found] }, { minMatches: 4, searchRadius: 0.04 }).products[0]
+  if (!solved?.qa?.passed) return null
+  const src = found.data as SourceCatalog, sky2 = solved.data as CalibratedCatalog, r = job.request
+  const scale = 10 ** (-0.4 * (sky2.zeroPoint - AB_NJY)) / r.exposure
+  const sky = backgroundMap(img.pixels, w, h, 128, img.mask), pixels = Float32Array.from(img.pixels, (v, i) => (v - sky[i]) * scale)
+  const [x, y] = wcsFrame(sky2.wcs).toPixel(r.ra, r.dec), x0 = Math.round(x) - CUT / 2, y0 = Math.round(y) - CUT / 2
+  if (!(x0 >= 0 && y0 >= 0 && x0 + CUT <= w && y0 + CUT <= h)) return null
+  const cut = new Float32Array(CUT * CUT)
+  for (let j = 0; j < CUT; j++) cut.set(pixels.subarray((y0 + j) * w + x0, (y0 + j) * w + x0 + CUT), j * CUT)
+  const sigma = starWidth(img, src)
+  const light = src.x.map((_, i) => lightAt(pixels, w, h, src.x[i], src.y[i], sigma))
+  const clean = src.x.map((_, i) => i).filter(i => light[i] && !(src.flags[i] & (MASK.SATURATED | MASK.EDGE)) && src.flux[i] > 10 * src.fluxErr[i])
+  return makeProduct<FollowUpFrame>(KIND.FOLLOW_UP_FRAME, {
+    header: headerOf(job, inst, img.header.startJD), wcs: { ...sky2.wcs, crpix: [sky2.wcs.crpix[0] - x0, sky2.wcs.crpix[1] - y0] },
+    size: CUT, pixels: cut, sigma, noise: src.noise * scale, sky: src.background * scale, perElectron: scale,
+    stars: { ra: Float64Array.from(clean, i => sky2.ra[i]), dec: Float64Array.from(clean, i => sky2.dec[i]), light: Float32Array.from(clean, i => light[i]!) },
+  }, { stage: stageOf('reduce-window', job, inst), inputs: [calibration.id], qa: { passed: true, diagnostics: [
+    { type: 'value', label: 'Known stars', value: sky2.match.filter(Boolean).length },
+    { type: 'value', label: 'Star image size (FWHM)', value: +(2.3548 * sigma * img.header.pixelScale).toFixed(2), unit: '″' },
+  ] }, ...meta })
+}
+
+/** σ of star images, pixels: the lowest quarter of the widths of bright sources (galaxies are wider). */
+function starWidth(img: Image, src: SourceCatalog): number {
+  const { width: nx, height: ny } = img
+  const bright = src.x.map((_, i) => i)
+    .filter(i => !(src.flags[i] & (MASK.SATURATED | MASK.EDGE | MASK.COSMIC | MASK.BLENDED)) && src.flux[i] > 50 * src.fluxErr[i])
+    .sort((a, b) => src.flux[b] - src.flux[a]).slice(0, 100)
+  const sigmas = bright.map(i => momentSigma(img.pixels, nx, ny, src.x[i], src.y[i], 6,
+    localBackground(img.pixels, nx, ny, src.x[i], src.y[i], 8, 14, img.mask))).filter(Number.isFinite).sort((a, b) => a - b)
+  return sigmas.length ? sigmas[Math.floor(sigmas.length / 4)] : src.apertureRadius / 2.3548
+}
+
 /**
  * A science exposure, reduced: every chip detrended, its sources found and
  * measured and tied to the sky by the stars it holds. Throws if the master
@@ -195,15 +276,13 @@ export function combineSplits(parts: Image[], bias: Float32Array): Image {
 export function reduceMosaic(
   { universe, body, job, instrument, sky }: Site, calibration: DataProduct<MosaicCalibration>, ctx: Context, meta: Meta,
 ): DataProduct<MosaicExposure> {
-  const clean = withFilter(instrument, job.request.filter)
-  const inst = job.optics ? withOptics(clean, job.optics) : clean
+  const site = { universe, body, job, instrument, sky }, inst = cameraFor(site)
   const cal = calibration.data
   const { nx, ny } = inst.detector
   if (cal.header.filter !== inst.filter.name || cal.header.structureId !== job.structureId || cal.header.instrumentId !== inst.id) {
     throw new Error('those master frames are of another camera or filter')
   }
-  const run = (id: string, inputs: Record<string, DataProduct[]>, params = {}) => runStage(stages.get(id)!, inputs, params, ctx, meta)
-  const wrap = (data: Image) => makeProduct(KIND.IMAGE, data, { stage: { name: 'mosaic-chip', version: VERSION, params: {} }, ...meta })
+  const run: Run = (id, inputs, params = {}) => runStage(stages.get(id)!, inputs, params, ctx, meta)
 
   const cols = { chip: [] as number[], x: [] as number[], y: [] as number[], ra: [] as number[], dec: [] as number[],
     flux: [] as number[], fluxErr: [] as number[], spread: [] as number[], spreadErr: [] as number[], flags: [] as number[] }
@@ -212,17 +291,8 @@ export function reduceMosaic(
   const chips: MosaicChip[] = []
   const lost: number[] = []
   inst.chips!.forEach((at, chip) => {
-    const { bias, flat } = cal.chips[chip]
-    const raw = combineSplits(Array.from({ length: SPLITS }, (_, index) => synthesize({
-      universe, body, structureId: job.structureId, job, instrument: inst, sky, chip, repeat: { frame: 'science', index, of: SPLITS },
-    }).image), bias)
-    startJD = raw.header.startJD
-    pixelScale = raw.header.pixelScale
-    const biasImage = new Float32Array(nx * ny), flatImage = new Float32Array(nx * ny)
-    for (let i = 0; i < flatImage.length; i++) { biasImage[i] = bias[i % nx]; flatImage[i] = flat[i] * FLAT_STEP }
-    const master = (frame: 'master-bias' | 'master-flat', pixels: Float32Array) =>
-      wrap({ width: nx, height: ny, unit: frame === 'master-bias' ? 'ADU' : 'relative', pixels, header: { ...raw.header, frame } })
-    const detrended = run('detrend', { science: [wrap(raw)], bias: [master('master-bias', biasImage)], flat: [master('master-flat', flatImage)] }, { maskCosmics: false }).products[0]
+    const detrended = detrendChip(site, inst, cal, chip, run, meta)
+    ;({ startJD, pixelScale } = imageOf(detrended).header)
     const found = run('source-extraction', { image: [detrended] }, EXTRACTION).products[0]
     const solved = run('calibrate', { sources: [found] }).products[0]
     if (!solved?.qa?.passed) { lost.push(chip + 1); return }
@@ -231,12 +301,7 @@ export function reduceMosaic(
     aperture = src.apertureRadius
 
     // How wide stars are here, then how much wider each source is (as the precise-astrometry stage does).
-    const bright = src.x.map((_, i) => i)
-      .filter(i => !(src.flags[i] & (MASK.SATURATED | MASK.EDGE | MASK.COSMIC | MASK.BLENDED)) && src.flux[i] > 50 * src.fluxErr[i])
-      .sort((a, b) => src.flux[b] - src.flux[a]).slice(0, 100)
-    const sigmas = bright.map(i => momentSigma(img.pixels, nx, ny, src.x[i], src.y[i], 6,
-      localBackground(img.pixels, nx, ny, src.x[i], src.y[i], 8, 14, img.mask))).filter(Number.isFinite).sort((a, b) => a - b)
-    const sigma = sigmas.length ? sigmas[Math.floor(sigmas.length / 4)] : aperture / 2.3548
+    const sigma = starWidth(img, src)
     const smooth = backgroundMap(img.pixels, nx, ny, PREVIEW_MESH, img.mask)
     if (SHAPE_FILTERS.includes(inst.filter.name)) cutOut(img, src, smooth, cols.x.length, stamps)
     const scale = 10 ** (-0.4 * (sky2.zeroPoint - AB_NJY)) / job.request.exposure // nJy per electron

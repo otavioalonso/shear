@@ -10,6 +10,7 @@ import { hiddenUniverse, shearMaps, type HiddenUniverse, type ShearMap, type Sou
 import { resolvedNear, resolvedStars, type ResolvedGalaxy } from './resolved'
 import { DEEP_DEPTH, SYNTHETIC_BRIGHT, deepStarsInCone, syntheticStarsInCone } from './synthetic'
 import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './tiles'
+import { nearbySupernovae, supernovaeIn, type PublishedSupernova, type Supernova, type SupernovaQuery } from './supernovae'
 import { asSkyStar, type VariableStar } from './variables'
 
 /**
@@ -72,6 +73,10 @@ export interface SkyModel {
   matterShear?(sources: SourcePlane[]): ShearMap[]
   /** The cosmology this sky was made with. No stage but the unblinding may ask. */
   truth?(): HiddenUniverse
+  /** Supernovae in a cone that shine at some time between two Julian dates. */
+  supernovae?(q: SupernovaQuery): Supernova[]
+  /** The nearby ones that Earth's surveys published, as measured. */
+  nearbySupernovae?(): PublishedSupernova[]
   /** Galaxies near enough to come apart into stars that reach into this cone; their stars are in `stars`. */
   resolved(q: ConeQuery): ResolvedGalaxy[]
   /**
@@ -180,6 +185,8 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
     redshifts: q => surveyRedshifts(seed, q.ra, q.dec, q.radius),
     matterShear: sources => shearMaps(seed, sources),
     truth: () => hiddenUniverse(seed),
+    supernovae: q => supernovaeIn(seed, q),
+    nearbySupernovae: () => nearbySupernovae(seed),
     resolved: q => resolvedNear(radecToVector(q.ra, q.dec), q.radius),
     pending: q => tilesIn(q).pending,
     stars(q) {

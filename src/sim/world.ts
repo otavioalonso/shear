@@ -124,6 +124,8 @@ export interface ObservationRequest {
   target?: string
   /** The filter in the beam, for a camera with a filter wheel. */
   filter?: string
+  /** Only so many pixels on a side, in the middle of a mosaic's first chip, are read out; ra and dec are of the middle of those. */
+  window?: number
 }
 
 /** Bias frames, and flats, in a calibration set. */

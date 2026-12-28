@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { gaussian, seedRandom } from '../random'
-import { apertureSum, centroid, deblend, findComponents, robustStats, skyLevel } from './imageops'
+import { apertureSum, centroid, deblend, findComponents, median, robustStats, skyLevel } from './imageops'
 
 const W = 48, H = 48, NOISE = 3
 
@@ -67,5 +67,15 @@ describe('the sky level', () => {
     }
     expect(worst).toBeLessThan(0.15)
     expect(worstMedian).toBeGreaterThan(0.4)
+  })
+})
+
+describe('median', () => {
+  it('is what sorting gives, for any length, with ties, order or infinities', () => {
+    const rng = seedRandom('median')
+    for (let n = 1; n < 400; n += 7) for (const f of [() => rng(), () => Math.floor(5 * rng()), (_: unknown, i: number) => i, () => (rng() < 0.1 ? Infinity : rng())]) {
+      const v = Array.from({ length: n }, f), s = [...v].sort((a, b) => a - b)
+      expect(median(v)).toBe(n % 2 ? s[(n - 1) / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]))
+    }
   })
 })

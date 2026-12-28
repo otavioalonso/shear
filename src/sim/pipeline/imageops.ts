@@ -5,10 +5,34 @@
 
 /** Median of a numeric array (copies it). */
 export function median(values: ArrayLike<number>): number {
-  const a = Float64Array.from(values).sort()
-  const n = a.length
+  const n = values.length
   if (n === 0) return NaN
-  return n % 2 ? a[(n - 1) / 2] : 0.5 * (a[n / 2 - 1] + a[n / 2])
+  const a = new Float64Array(n)
+  for (let i = 0; i < n; i++) if (Number.isNaN(a[i] = values[i])) return sortedMedian(Float64Array.from(values).sort())
+  if (n < 64) return sortedMedian(a.sort())
+  const k = n >> 1, upper = select(a, k)
+  if (n % 2) return upper
+  let lower = -Infinity
+  for (let i = 0; i < k; i++) if (a[i] > lower) lower = a[i]
+  return 0.5 * (lower + upper)
+}
+const sortedMedian = (a: Float64Array) => (a.length % 2 ? a[(a.length - 1) / 2] : 0.5 * (a[a.length / 2 - 1] + a[a.length / 2]))
+
+/** The k-th smallest value (Hoare's quickselect); smaller ones end up before it. The same as sorting, in a fraction of the time. */
+function select(a: Float64Array, k: number): number {
+  let lo = 0, hi = a.length - 1
+  while (lo < hi) {
+    // The middle of three as pivot: neither sorted nor constant data slow it down.
+    const x = a[lo], y = a[(lo + hi) >> 1], z = a[hi], p = Math.max(Math.min(x, y), Math.min(Math.max(x, y), z))
+    let i = lo, j = hi
+    while (i <= j) {
+      while (a[i] < p) i++
+      while (a[j] > p) j--
+      if (i <= j) { const t = a[i]; a[i++] = a[j]; a[j--] = t }
+    }
+    if (k <= j) hi = j; else if (k >= i) lo = i; else return a[k]
+  }
+  return a[k]
 }
 
 /**
@@ -17,17 +41,19 @@ export function median(values: ArrayLike<number>): number {
  */
 export function robustStats(values: ArrayLike<number>, maxSamples = 200000): { median: number, sigma: number } {
   const step = Math.max(1, Math.floor(values.length / maxSamples))
-  const sample: number[] = []
-  for (let i = 0; i < values.length; i += step) {
-    const v = values[i]
-    if (Number.isFinite(v)) sample.push(v)
+  const sample = new Float64Array(Math.ceil(values.length / step)), off = new Float64Array(sample.length)
+  let n = 0
+  for (let i = 0; i < values.length; i += step) if (Number.isFinite(values[i])) sample[n++] = values[i]
+  const spread = (of: Float64Array, count: number, m: number) => {
+    for (let i = 0; i < count; i++) off[i] = Math.abs(of[i] - m)
+    return 1.4826 * median(off.subarray(0, count))
   }
-  let m = median(sample)
-  let s = 1.4826 * median(sample.map(v => Math.abs(v - m)))
-  const kept = sample.filter(v => Math.abs(v - m) < 3 * s + 1e-12)
-  if (kept.length > 10) {
-    m = median(kept)
-    s = 1.4826 * median(kept.map(v => Math.abs(v - m)))
+  let m = median(sample.subarray(0, n))
+  let s = spread(sample, n, m), kept = 0
+  for (let i = 0; i < n; i++) if (Math.abs(sample[i] - m) < 3 * s + 1e-12) sample[kept++] = sample[i]
+  if (kept > 10) {
+    m = median(sample.subarray(0, kept))
+    s = spread(sample, kept, m)
   }
   return { median: m, sigma: s }
 }
