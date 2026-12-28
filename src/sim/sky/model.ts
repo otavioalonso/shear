@@ -6,6 +6,7 @@ import { surveyRedshifts, type SurveyRedshift } from './fields'
 import type { SkyGalaxy } from './galaxies'
 import { maxPixelRadius, pixToVec, queryCone, vecToPix } from './healpix'
 import { galaxiesSeen } from './lensing'
+import { hiddenUniverse, shearMaps, type HiddenUniverse, type ShearMap, type SourcePlane } from './structure'
 import { resolvedNear, resolvedStars, type ResolvedGalaxy } from './resolved'
 import { DEEP_DEPTH, SYNTHETIC_BRIGHT, deepStarsInCone, syntheticStarsInCone } from './synthetic'
 import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './tiles'
@@ -67,6 +68,10 @@ export interface SkyModel {
   variables(): readonly VariableStar[]
   /** Redshifts measured long ago with spectrographs, in the deep fields only (sky/fields.ts). */
   redshifts?(q: Pick<ConeQuery, 'ra' | 'dec' | 'radius'>): SurveyRedshift[]
+  /** What all the matter in front of the survey's patch (sky/patch.ts) does to galaxies behind it, averaged over each set of redshifts. Seconds of work. */
+  matterShear?(sources: SourcePlane[]): ShearMap[]
+  /** The cosmology this sky was made with. No stage but the unblinding may ask. */
+  truth?(): HiddenUniverse
   /** Galaxies near enough to come apart into stars that reach into this cone; their stars are in `stars`. */
   resolved(q: ConeQuery): ResolvedGalaxy[]
   /**
@@ -173,6 +178,8 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
     },
     variables: () => variables,
     redshifts: q => surveyRedshifts(seed, q.ra, q.dec, q.radius),
+    matterShear: sources => shearMaps(seed, sources),
+    truth: () => hiddenUniverse(seed),
     resolved: q => resolvedNear(radecToVector(q.ra, q.dec), q.radius),
     pending: q => tilesIn(q).pending,
     stars(q) {

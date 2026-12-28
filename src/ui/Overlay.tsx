@@ -6,13 +6,14 @@ import { renderer } from '../scene/render/state'
 import { settings } from '../scene/settings'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
 import { claimNearby, cleanNearby, swapCamera, interact, interactPrompt } from './actions'
-import { processFinishedJobs, readoutStatus, reduceMosaics, reduceProgrammes } from './jobs'
+import { processFinishedJobs, readoutStatus, reduceMosaics, reduceProgrammes, collectSurveys } from './jobs'
 import ConsoleSeat from './ConsoleSeat'
 import Menus from './Menus'
 import { openPhoto } from './photo'
 import PhotoMode from './PhotoMode'
 import Objectives from './Objectives'
 import WaitDialog from './WaitDialog'
+import { surveyStatus } from './observing'
 import { useTick, useUi } from './useUi'
 import './Overlay.css'
 
@@ -49,7 +50,7 @@ export default function Overlay() {
   }, [])
 
   useEffect(() => {
-    const id = window.setInterval(() => { processFinishedJobs(); reduceMosaics(); reduceProgrammes() }, 250)
+    const id = window.setInterval(() => { processFinishedJobs(); reduceMosaics(); reduceProgrammes(); collectSurveys() }, 250)
     return () => window.clearInterval(id)
   }, [])
 
@@ -105,7 +106,7 @@ export default function Overlay() {
       {!ui.seat && !ui.menu && <Objectives />}
       {exposing && !(ui.seat && ui.screen === 'telescope') && (
         <div className="panel status">
-          {world!.tick < exposing.startTick
+          {exposing.survey ? surveyStatus(world!, world!.surveys[exposing.survey]) : world!.tick < exposing.startTick
             ? `Turning the telescope and dome to the target: ${((exposing.startTick - world!.tick) * SIM_DT).toFixed(0)} s`
             : `Exposing ${exposing.request.frame}: ${((exposing.endTick - world!.tick) * SIM_DT).toFixed(1)} s left`}
         </div>

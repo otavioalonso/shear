@@ -7,7 +7,9 @@ import { contentHash } from '../hash'
 import { gaussian, poisson, seedRandom } from '../random'
 import { LENS_CLUSTERS, haloOf, type LensCluster } from './clusters'
 import { GALAXY_DEPTH, galaxiesInCone, galaxyMagnitude, morphology, type SkyGalaxy } from './galaxies'
+import { inPatch } from './patch'
 import { galaxyColour } from './photometry'
+import { matterLens } from './structure'
 
 /**
  * Galaxies as they are seen: with the rich clusters among them, and
@@ -20,6 +22,9 @@ import { galaxyColour } from './photometry'
  * γ = κ̄ − κ, along the circle; shapes change by the reduced shear
  * g = γ / (1 − κ), and brightness by 1 / ((1 − κ)² − γ²), since a surface
  * looks as bright as before but larger.
+ *
+ * In the survey's patch of the sky all the matter on the way does the same,
+ * weakly (structure.ts); elsewhere that is left out: 1 % of stretch, at random.
  *
  * Left out: the second, inner images (within the Einstein radius, half an
  * arcminute, where the cluster's own galaxies outshine them); arcs are
@@ -183,10 +188,23 @@ export function clusterMembers(seed: string, cluster: LensCluster): SkyGalaxy[] 
   return out
 }
 
+/** A galaxy as all the matter in front of it, not only the clusters, shows it. That it is also moved, by an arcminute or so along with all its neighbours, is left out. */
+function weaklyLensed(seed: string, g: SkyGalaxy, u: Vector3): SkyGalaxy {
+  const m = matterLens(seed, radecToVector(g.ra, g.dec, u), g.redshift)
+  if (!m) return g
+  const { kappa, g1, g2 } = m
+  return distort(g, g1 / (1 - kappa), g2 / (1 - kappa), 1 / ((1 - kappa) ** 2 - g1 * g1 - g2 * g2))
+}
+
 /** Galaxies as seen within `radius` (rad) of `centre`, brighter than magLimit in the filter. */
 export function galaxiesSeen(seed: string, centre: Vector3, radius: number, magLimit: number, filter = 'V'): SkyGalaxy[] {
   const near = lenses.filter(l => l.unit.angleTo(centre) < radius + REACH + SHIFT)
-  if (!near.length) return galaxiesInCone(seed, centre, radius, magLimit, filter)
+  if (!near.length) {
+    if (!inPatch(centre, radius)) return galaxiesInCone(seed, centre, radius, magLimit, filter)
+    const u = new Vector3()
+    // Magnification here is a few per cent at most.
+    return galaxiesInCone(seed, centre, radius, magLimit + 0.3, filter).map(g => weaklyLensed(seed, g, u)).filter(g => galaxyMagnitude(g, filter) < magLimit)
+  }
   const cosR = Math.cos(radius), u = new Vector3()
   // Magnification lifts galaxies over the limit, and moves some into the cone.
   const all = galaxiesInCone(seed, centre, radius + SHIFT, magLimit + 2.5 * Math.log10(MOST), filter)

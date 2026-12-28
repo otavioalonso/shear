@@ -43,17 +43,18 @@ playable end to end. Everything below builds on it.
   survey (`fields.ts`). Ten real clusters of galaxies with their published
   masses (`clusters.ts`, from Sereno's LC² compilation) bend, stretch and
   magnify everything behind them (`lensing.ts`, NFW halos in
-  `cosmology/nfw.ts`). Not yet: clustering, cosmic shear and the hidden
-  cosmology (clusters use a fixed H0 = 70, Ωm = 0.3, that of their published
-  masses), spiral arms, and the bright named galaxies from a real catalog
-  (OpenNGC).
-- **Plan:** luminosity function and n(z); Sérsic profiles with size–magnitude
-  relations; intrinsic ellipticities; a lognormal convergence field with the
-  power spectrum of the hidden cosmology (w₀, wₐ, Ωₘ, σ₈ drawn per universe);
-  render through `optics/synthesize.ts` (profile ⊗ PSF).
-- **Done when:** tests check the number counts per magnitude against
-  published deep counts, the shear power spectrum of a big patch against
-  theory, and that lensing is reproducible per seed.
+  `cosmology/nfw.ts`).
+- **Done (the hidden universe):** every universe has its own Ωm, S8, h, w0,
+  wa and intrinsic alignment, from its seed (`sky/structure.ts`). Matter in
+  26 lognormal shells shears every galaxy in one patch of 28° × 28° in
+  Fornax (`sky/patch.ts`), in the player's own pictures and in the survey
+  alike. The theory (`cosmology/power.ts`, `shear.ts`: Eisenstein & Hu,
+  halofit, Limber) agrees with CAMB within 3 to 5 % in matter power and 1 to
+  3 % in shear power, and the maps with the theory within 2 %.
+- **Not yet:** clustering (galaxies do not gather where the matter is), shear
+  outside the patch, spiral arms, and the bright named galaxies from a real
+  catalog (OpenNGC). Clusters use a fixed H0 = 70, Ωm = 0.3, that of their
+  published masses.
 
 ### S3. Solar system
 - **Goal:** planets (seen from 35 AU, the giants are bright points and the
@@ -167,16 +168,29 @@ playable end to end. Everything below builds on it.
   simulated sky; the masses of three clusters within 1.4σ of the true ones,
   with errors of 20 to 40 %.
 - **Next:** neighbours modelled and subtracted instead of dropped, ρ-statistics
-  and leakage tests for many fields, tomographic binning, detection inside
+  and leakage tests for many fields, detection inside
   metacalibration (Sheldon et al. 2020), which should take out what crowding
   leaves.
 - **Done when:** on image simulations with known shear, |m| < 1 % and the
   contract tests pass.
 
 ### A3. Two-point statistics and inference
-- **Depends on:** A2 (can start on mock catalogs).
-- **Plan:** ξ± with a tree code, covariance from mocks, an emulated theory,
-  a sampler, blinding and the unblinding step.
+- **Done:** the campaign The Shape of Everything (`cosmic-shear.ts`):
+  `redshift-slices` (tomography, calibrated on spectra), `survey-shear`
+  (every field of the survey, taken to do as well as the deep field did),
+  `shear-correlations` (ξ± by Fourier transform, B-modes by COSEBIs:
+  `src/sim/pipeline/correlations.ts`), `cosmology-fit` (sealed; a new theory
+  for every step, `pipeline/sampler.ts`) and `unblinding`. Checked on
+  simulated surveys of 760 square degrees: χ² of the correlations about
+  theory 131.5 for 130 (120 surveys of one universe); S8 off by 0.96 of its own error, r.m.s.,
+  over 32 universes with w = −1; errors 2 to 4 % in S8, by the recipe. Two
+  things to know: the mean of the posterior lies a third of its error below
+  the best fit (a projection effect; the unblinding shows both), and a fit
+  with Λ in a universe of w = −0.65 puts S8 two errors low with no misfit to show for it.
+- **Next:** survey fields that differ (depth, star images, stars in the way)
+  and what that does to the B-modes; the player's own choice of covariance; w0 and wa together with supernovae and
+  sound waves; galaxy clustering (3×2 point); a facility that makes the
+  survey's pictures for real.
 
 ## World and play
 
@@ -312,8 +326,11 @@ playable end to end. Everything below builds on it.
   (`src/content/mosaic.ts`, in the workers) reduces every frame with the
   First Light stages; raw frames, 17 million pixels each, are not kept. An
   exposure takes about a minute of one core, a calibration set half that.
-- **Next:** programmes for the mosaic (a survey: many fields, many visits).
-  Reflections in the mirror. Closing the dome; a lift; the data centre (racks that need power and
+- **Done (the survey):** the mosaic camera tiles up to 57 × 57 fields by
+  itself (`src/sim/survey.ts`, schema 9, `World.surveys`), the field that sets
+  first always first; stop it and go on as you like. One record in the world,
+  not thousands of jobs.
+- **Next:** Reflections in the mirror. Closing the dome; a lift; the data centre (racks that need power and
   cooling, where heavy stages run); more building plans, from content files.
 
 ### A0. Hands-on calibration

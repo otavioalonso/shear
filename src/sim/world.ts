@@ -12,6 +12,7 @@ import { planSlew, pointingAt, type Pointing, type Slew } from './mount'
 import { DERELICT_CAMERAS, DERELICT_ID, MOSAIC_INSTRUMENT, MOSAIC_REQUIRES, placeSmallDome } from './derelict'
 import { FIXTURE_REACH, TELESCOPE_REACH, buildObservatory, cameraCrate, outerRadius, roomAt, toFixed, type Building } from './observatory'
 import { MAX_TARGETS, MAX_VISITS, SUN_AVOIDANCE, clearOfSun, gapAfter, nextUp, nextVisit, type Programme, type ProgrammeTarget } from './programme'
+import { SURVEY_SIZES, SURVEY_SLEW, fieldPointing, nextField, type Survey } from './survey'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -36,6 +37,8 @@ export interface WorldState {
   jobs: Record<string, Job>
   /** Observing programmes under way (programme.ts). */
   programmes: Record<string, Programme>
+  /** Great surveys, under way, stopped or done (survey.ts). */
+  surveys: Record<string, Survey>
   /** Campaign steps each player has completed: player → campaign → step ids. */
   progress: Record<string, Record<string, string[]>>
   /** Knowledge each player holds (ids of the knowledge graph). */
@@ -101,6 +104,8 @@ export interface Job {
   slew?: Slew
   /** The programme it belongs to, if any. */
   programme?: string
+  /** The survey whose present field this is, all filters in one: it only shows what the telescope is doing. */
+  survey?: string
 }
 
 /**
@@ -169,10 +174,14 @@ export type Command =
   }
   /** End a programme early; exposures already started are kept. */
   | { type: 'stop-programme', player: string, id: string }
+  /** Set the mosaic camera to survey a square of the patch, `across` fields on a side; or, with the id of a survey of yours, go on with that one. */
+  | { type: 'survey', player: string, id: string, structureId: string, filters: string[], exposure: number, across: number }
+  /** Stop a survey; the fields taken are kept, and it can be taken up again. */
+  | { type: 'stop-survey', player: string, id: string }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 8
+export const WORLD_SCHEMA = 9
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -186,6 +195,7 @@ export function createWorld(bodies: BodyParams[], universe: Universe = UNIVERSE_
     structures: {},
     jobs: {},
     programmes: {},
+    surveys: {},
     progress: {},
     knowledge: {},
   }
@@ -227,6 +237,7 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
       buildingsOn(world, player.bodyId), b => domeSlit(world, b))
   }
   runProgrammes(world, world.tick + 1)
+  runSurveys(world, world.tick + 1)
   world.tick++
   return results
 }
@@ -334,6 +345,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
         if (filters && altitudeAt(body, last, s.site, r.ra, r.dec) < 5) return fail('it sets before the last filter')
         if (!clearOfSun(body, world.universe.epochJD, t, r.ra, r.dec)) return fail(`too close to the Sun (keep ${SUN_AVOIDANCE}° away)`)
       }
+      if (surveying(world, s)) return fail('it is at work on the survey: stop that first')
       // Only one exposure at a time per telescope.
       for (const j of Object.values(world.jobs)) {
         if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
@@ -382,6 +394,49 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       delete world.programmes[cmd.id]
       return { ok: true }
     }
+    case 'survey': {
+      if (!ID_RE.test(cmd.id) || cmd.id.length > 60) return fail('bad id')
+      const s = world.structures[cmd.structureId]
+      if (!s || s.kind !== 'telescope') return fail('no such telescope')
+      if (s.owner !== cmd.player) return fail('not your telescope')
+      if (s.building && !s.building.powered) return fail('no power: throw the main breaker')
+      if (s.instrumentId !== MOSAIC_INSTRUMENT) return fail('a survey needs the mosaic camera')
+      if (surveying(world, s)) return fail('it is at work on a survey already')
+      if (Object.values(world.programmes).some(p => p.structureId === s.id)) return fail('it is running a programme')
+      if (Object.values(world.jobs).some(j => j.structureId === s.id && j.endTick > world.tick)) return fail('telescope busy')
+      const old = world.surveys[cmd.id]
+      if (old) {
+        if (old.owner !== cmd.player || old.structureId !== s.id) return fail('not yours')
+        if (old.done.length >= old.across ** 2) return fail('it is done')
+        old.running = true; old.wake = world.tick
+        return { ok: true }
+      }
+      const { filters, exposure, across } = cmd
+      if (!Array.isArray(filters) || !filters.length || filters.length > MAX_FILTERS || new Set(filters).size !== filters.length
+        || !filters.every(f => typeof f === 'string' && ID_RE.test(f))) return fail('bad filters')
+      if (!(exposure >= 60 && exposure <= 1800)) return fail('expose for 60 to 1800 s')
+      if (!(SURVEY_SIZES as readonly number[]).includes(across)) return fail('bad size')
+      const middle = fieldPointing(1, 0)
+      // The Sun creeps past the patch by a degree or two an Earth year: near enough to look once.
+      if (!clearOfSun(bodyOf(world, s.bodyId), world.universe.epochJD, t, middle.ra, middle.dec)) return fail('the Sun is too close to that part of the sky')
+      world.surveys[cmd.id] = { id: cmd.id, owner: cmd.player, structureId: s.id, instrumentId: s.instrumentId, filters: [...filters], exposure, across, done: [], running: true, wake: world.tick }
+      return { ok: true }
+    }
+    case 'stop-survey': {
+      const v = world.surveys[cmd.id]
+      if (!v) return fail('no such survey')
+      if (v.owner !== cmd.player) return fail('not yours')
+      if (!v.running) return fail('it is not under way')
+      v.running = false
+      // The field it is in the middle of is not kept.
+      const now = world.jobs[`${v.id}.now`]
+      if (now && now.endTick > world.tick) {
+        v.done.pop()
+        now.startTick = Math.min(now.startTick, world.tick)
+        now.endTick = world.tick
+      }
+      return { ok: true }
+    }
     case 'power': {
       const s = world.structures[cmd.structureId]
       const breaker = s?.building?.fixtures.find(f => f.kind === 'breaker')
@@ -406,6 +461,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       }
       if (Object.values(world.jobs).some(j => j.structureId === s.id && j.endTick > world.tick)) return fail('telescope busy')
       if (Object.values(world.programmes).some(p => p.structureId === s.id)) return fail('it is running a programme')
+      if (surveying(world, s)) return fail('it is at work on the survey: stop that first')
       s.instrumentId = cmd.instrumentId
       return { ok: true }
     }
@@ -428,6 +484,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       }
       if (s.owner !== cmd.player) return fail('not yours')
       if (!s.condition) return fail('nothing to adjust')
+      if (surveying(world, s)) return fail('it is at work on the survey: stop that first')
       for (const j of Object.values(world.jobs)) {
         if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
       }
@@ -521,6 +578,45 @@ function runProgrammes(world: WorldState, until: number): void {
   }
 }
 
+/** The survey a telescope is at work on, if any. */
+export const surveying = (world: WorldState, s: Structure): Survey | undefined =>
+  Object.values(world.surveys).find(v => v.structureId === s.id && v.running)
+
+/** Seconds a survey spends on one field, turning to it included. */
+export const fieldTime = (v: Pick<Survey, 'filters' | 'exposure'>) => SURVEY_SLEW + v.filters.length * (v.exposure + SPLITS * READOUT)
+
+/** Fields a survey has finished (the last on its list may be under way). */
+export const fieldsTaken = (world: WorldState, v: Survey): number =>
+  v.done.length - (v.running && (world.jobs[`${v.id}.now`]?.endTick ?? 0) > world.tick ? 1 : 0)
+
+/** Take every survey's fields that begin before tick `until`; as runProgrammes, the same however the time passes. */
+function runSurveys(world: WorldState, until: number): void {
+  for (const id of Object.keys(world.surveys).sort()) {
+    const v = world.surveys[id]
+    if (!v.running || v.wake >= until) continue
+    const s = world.structures[v.structureId]
+    if (!s || s.owner !== v.owner) { v.running = false; continue }
+    const body = bodyOf(world, s.bodyId), taken = new Set(v.done), seconds = fieldTime(v), key = `${id}.now`
+    while (v.wake < until) {
+      const next = nextField(body, s.site, v, taken, v.wake, seconds)
+      if (!next) { v.running = false; break }
+      v.wake = next.tick
+      if (next.tick >= until) break
+      const at = fieldPointing(v.across, next.field), t = next.tick * SIM_DT
+      const from = s.building?.dome ? pointingOf(world, s, t)!.dir : null
+      taken.add(next.field); v.done.push(next.field)
+      const startTick = next.tick + Math.round(SURVEY_SLEW / SIM_DT), endTick = next.tick + Math.round(seconds / SIM_DT)
+      world.jobs[key] = {
+        id: key, kind: 'observation', owner: v.owner, structureId: s.id, instrumentId: v.instrumentId, survey: id, startTick, endTick,
+        request: { frame: 'science', exposure: seconds - SURVEY_SLEW, ...at, target: `field ${next.field + 1}` },
+        // It turns there in the time allowed, whatever way it has to go (at most a quarter of a minute, but for the first).
+        ...(from ? { slew: { from, seconds: Math.min(SURVEY_SLEW, planSlew(body, s.building!, from, at.ra, at.dec, t).seconds) } } : {}),
+      }
+      v.wake = endTick
+    }
+  }
+}
+
 // --- Skipping ahead ------------------------------------------------------------
 
 /** Longest single wait, s: a bit over one Earth year (the asteroid's year is about 4.3). */
@@ -571,6 +667,7 @@ export function skipAhead(world: WorldState, ticks: number): CommandResult {
   if (why) return { ok: false, error: `cannot skip ahead: ${why}` }
   const t0 = worldTime(world)
   runProgrammes(world, world.tick + ticks)
+  runSurveys(world, world.tick + ticks)
   world.tick += ticks
   const t1 = worldTime(world)
   const pos = new Vector3(), rel = new Vector3(), heading = new Vector3(), spin = new Vector3()
@@ -761,6 +858,8 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
     }
     return { ...w, schema: 8 }
   },
+  // 8 → 9: surveys.
+  8: (w) => ({ ...w, schema: 9, surveys: {} }),
 }
 
 export function serializeWorld(world: WorldState): string {
@@ -798,7 +897,7 @@ function validateWorld(w: Record<string, unknown>): void {
     if (p?.id !== id || !bodies![p.bodyId] || !isFiniteVec3(p.pos) || !isFiniteVec3(p.vel)
       || !isFiniteVec3(p.heading) || typeof p.grounded !== 'boolean') fail(`player ${id}`)
   }
-  for (const key of ['structures', 'jobs', 'programmes', 'progress', 'knowledge']) {
+  for (const key of ['structures', 'jobs', 'programmes', 'surveys', 'progress', 'knowledge']) {
     if (!isObj(w[key])) fail(key)
   }
   for (const [id, s] of Object.entries(w.structures as Record<string, Structure>)) {

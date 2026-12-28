@@ -193,9 +193,21 @@ its dark matter and its mass, as Tyson, Valdes & Wenk first did in 1990 with
 4 m telescopes. Every method of the survey that follows is learned here, on a
 signal large enough to see in one field.
 
-You build a survey and measure cosmic shear. This is the DES chain, stage by
-stage (section 7). It ends with unblinding a constraint on w₀ and wₐ (and
-S₈, Ωₘ).
+Then you build a survey and measure cosmic shear (the campaign The Shape of
+Everything, playable): the DES chain, stage by stage (section 7). Prove your
+method on one deep field, set the 4 m to photograph up to 755 square degrees
+in Fornax by itself, slice the galaxies by distance, correlate them, fit, and
+break the seal. It ends with S₈ to 2 to 4 % and Ωₘ to a quarter of its value; let w vary, and it
+comes out to ± 0.4. That is what lensing alone can say, here as in reality:
+to tell a changing dark energy from Einstein's constant you will need
+supernovae and the sound waves of the young universe as well (campaigns to
+come), all in the same hidden universe.
+
+**What stands in for what.** The pictures of the survey's thousands of
+fields are not made: they would take a browser days. The player's own deep
+field is photographed and measured pixel by pixel, and every survey field is
+taken to do as well as it did (`src/content/stages/survey-shear.ts` says what
+that leaves out). A real player-run facility (section 12) could make them.
 
 The ending is the result. A biased or overconfident answer is a valid,
 playable ending (the game tells you after unblinding, the way reality
@@ -220,10 +232,10 @@ would use, until unblinding.
 | Shape measurement | fit galaxy shapes; noise and model bias appear | shear vs PSF ellipticity (leakage) | ngmix |
 | Metacalibration (playable) | shear each image by ±1 %, measure the response R, add the selection response from your cuts | multiplicative bias m and additive c on image simulations with injected shear | Huff & Mandelbaum; Sheldon & Huff; DES Y3 |
 | Photometric redshifts | multi-band photometry, tomographic bins, calibrate with your spectroscopic sample | n(z) mean shifts against spec-z; colour outliers | SOMPZ, clustering redshifts |
-| Two-point functions | ξ± per bin pair, angular binning, scale cuts | B-modes, PSF cross-correlations | TreeCorr |
-| Covariance | jackknife, or mocks at compute cost | covariance convergence, χ² of nulls | mock-based covariances |
-| Inference | model space (ΛCDM, wCDM, w₀wₐ), priors, intrinsic alignments, sampler | posterior predictive checks, parameter-shift tests | CosmoSIS, emulators |
-| **Unblinding** | an irreversible ritual once the null tests pass | the truth | DES blinding procedure |
+| Two-point functions (playable) | ξ± per bin pair, angular binning, scale cuts | B-modes (COSEBIs, playable); later PSF cross-correlations | TreeCorr |
+| Covariance (now worked out from the best universe, not yet a stage) | jackknife, or mocks at compute cost | covariance convergence, χ² of nulls | mock-based covariances |
+| Inference (playable: Λ or w) | model space (ΛCDM, wCDM, w₀wₐ), priors, intrinsic alignments, sampler | posterior predictive checks, parameter-shift tests | CosmoSIS, emulators |
+| **Unblinding** (playable) | an irreversible ritual once the null tests pass | the truth | DES blinding procedure |
 
 Design rules for the workbenches:
 
@@ -308,7 +320,8 @@ The simulated sky, until then:
 - **Lensing**: a convergence and shear field computed from a lognormal
   realisation with the save's true cosmology, lensing every background
   galaxy.
-- **A hidden true cosmology** for the simulated universe, drawn from a
+- **A hidden true cosmology** for the simulated universe
+  (`src/sim/sky/structure.ts`), drawn from a
   prior wide enough to include evolving dark energy (current data, DESI BAO
   combined with supernovae including DES-SN5YR, show a mild preference for
   it).

@@ -5,6 +5,7 @@ import { radecToVector, vectorToRadec } from '../sim/astro/frames'
 import { toInertial } from '../sim/body'
 import { SUN_AVOIDANCE } from '../sim/programme'
 import { AllSky } from '../sim/sky/allsky'
+import { PATCH, fromPlane } from '../sim/sky/patch'
 import { fromStandard, tangentPlane, toStandard } from '../sim/sky/projection'
 import { bodyOf, pointingOf, worldTime } from '../sim/world'
 import { game } from '../scene/game'
@@ -90,6 +91,22 @@ function WholeSky({ obs }: { obs: Observing }) {
     g.stroke(); g.setLineDash([])
     const sp = chart.project(sun)
     if (sp.alt > 0) { g.fillStyle = '#fff2c8'; g.beginPath(); g.arc(...px(sp), 8, 0, 2 * Math.PI); g.fill(); g.fillStyle = RED; g.fillText('SUN', px(sp)[0], px(sp)[1] + 22) }
+    // The patch of sky kept for the survey: its outline, as the chart bends it.
+    if (obs.instrument?.chips && (world.knowledge[game.localId] ?? []).includes('weak-lensing')) {
+      const h = (PATCH.side / 2) * DEG
+      g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath()
+      let on = false
+      for (let i = 0; i <= 80; i++) {
+        const side = Math.floor(i / 20) % 4, f = -h + ((i % 20) / 10) * h
+        const p = chart.project(fromPlane(...([[f, -h], [h, f], [-f, h], [-h, -f]] as [number, number][])[side]).applyMatrix3(body.icrsToInertial))
+        if (p.alt < 0) { on = false; continue }
+        if (on) g.lineTo(...px(p)); else g.moveTo(...px(p))
+        on = true
+      }
+      g.stroke()
+      const p = chart.projectRadec(PATCH.ra, PATCH.dec)
+      if (p.alt > 0) { g.fillStyle = INK; g.fillText('SURVEY', ...px(p)) }
+    }
     // Targets by name.
     g.strokeStyle = AMBER; g.lineWidth = 1.5
     for (const m of marks) {

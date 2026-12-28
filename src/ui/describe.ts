@@ -1,11 +1,12 @@
 import type {
-  ColourCatalog, ColourImage, MassMap, PsfModel, ShapeCatalog, ShearTest, MosaicCalibration, MosaicExposure, PhotometricRedshifts,
+  CosmologyFit, CosmologyResult, GalaxySlices, ShearCorrelations, ShearFields, SurveyData, ColourCatalog, ColourImage, MassMap, PsfModel, ShapeCatalog, ShearTest, MosaicCalibration, MosaicExposure, PhotometricRedshifts,
   AstrometricCatalog, CalibratedCatalog, FocusCurve, GalaxyDistance, LightCurves, ParallaxSolution, PeriodLuminosity, SourceCatalog, VariableCatalog,
 } from '../content/products'
 import { KIND, fieldName, imageOf } from '../content/products'
 import { instruments } from '../content/registry'
 import { game } from '../scene/game'
 import type { DataProduct } from '../sim/products'
+import { surveyArea } from '../sim/survey'
 
 /** A short human label for a data product. */
 export function describe(p: DataProduct): string {
@@ -71,6 +72,18 @@ export function describe(p: DataProduct): string {
     return `test of shapes, ${t.field}: ${t.m < 0 ? '−' : '+'}${Math.abs(100 * t.m).toFixed(1)} ± ${(100 * t.mErr).toFixed(1)} %`
   }
   if (p.kind === KIND.MASS_MAP) return `dark matter of ${(p.data as MassMap).cluster}: ${(p.data as MassMap).m200.toFixed(0)} × 10¹⁴ Suns`
+  if (p.kind === KIND.GALAXY_SLICES) {
+    const s = p.data as GalaxySlices
+    return `${s.slices.length} slices by distance, ${s.field}, ${Object.values(s.exposures)[0]} s`
+  }
+  if (p.kind === KIND.SURVEY) {
+    const v = p.data as SurveyData
+    return `survey, ${surveyArea(v.fields.length).toFixed(0)} square degrees, ${v.filters.join(' ')} ${v.exposure} s`
+  }
+  if (p.kind === KIND.SHEAR_FIELDS) return `matter over ${(p.data as ShearFields).area.toFixed(0)} square degrees`
+  if (p.kind === KIND.SHEAR_CORRELATIONS) return `shear correlations of ${(p.data as ShearCorrelations).recipe.slices.length} slices`
+  if (p.kind === KIND.COSMOLOGY_FIT) return `sealed fit, ${(p.data as CosmologyFit).model === 'w' ? 'dark energy free' : 'dark energy constant'}`
+  if (p.kind === KIND.COSMOLOGY) return `the universe: ${(p.data as CosmologyResult).values.map(v => `${v.name} = ${v.value.toFixed(2)} ± ${v.error.toFixed(2)}`).join(', ')}`
   return p.kind
 }
 

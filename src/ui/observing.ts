@@ -5,7 +5,8 @@ import { radecToVector } from '../sim/astro/frames'
 import { julianDate } from '../sim/astro/time'
 import { SIM_DT } from '../sim/player'
 import { fieldWidth } from '../sim/optics/instrument'
-import { altitudeAt, bodyOf, canOperate, worldTime, type WorldState } from '../sim/world'
+import type { Survey } from '../sim/survey'
+import { altitudeAt, bodyOf, canOperate, fieldsTaken, worldTime, type WorldState } from '../sim/world'
 import { game } from '../scene/game'
 import { mosaicFields, nearbyStars } from './targets'
 import { useTick } from './useUi'
@@ -42,6 +43,7 @@ export function telescopeStatus(world: WorldState, scope: string): { text: strin
   const j = jobs[0]
   if (!j) return { text: 'Ready.', busy: false }
   const more = jobs.length > 1 ? `, ${jobs.length - 1} more after it` : ''
+  if (j.survey) return { busy: true, text: surveyStatus(world, world.surveys[j.survey]) }
   const what = `${j.request.frame}${j.request.filter ? ` in ${j.request.filter}` : ''}`
   return {
     busy: true,
@@ -50,9 +52,16 @@ export function telescopeStatus(world: WorldState, scope: string): { text: strin
   }
 }
 
+/** How a survey gets on, for a status line. */
+export function surveyStatus(world: WorldState, v: Survey): string {
+  const job = world.jobs[`${v.id}.now`], all = v.across ** 2, n = fieldsTaken(world, v)
+  if (job && job.endTick > world.tick) return `Survey: field ${n + 1} of ${all}, ${hours((job.endTick - world.tick) * SIM_DT)} left on it.`
+  return v.running ? `Survey: ${n} of ${all} fields; the next ones rise in ${hours(Math.max(0, v.wake - world.tick) * SIM_DT)}.` : `Survey: ${n} of ${all} fields.`
+}
+
 /** Where this telescope last took a science frame, if that is still up: coming back to a field is the usual thing. */
 function lastAim(world: WorldState, scope: string): Aim | null {
-  const last = Object.values(world.jobs).filter(j => j.structureId === scope && j.request.frame === 'science')
+  const last = Object.values(world.jobs).filter(j => j.structureId === scope && !j.survey && j.request.frame === 'science')
     .sort((a, b) => b.startTick - a.startTick)[0]
   if (!last) return null
   const { ra, dec, target } = last.request, s = world.structures[scope]

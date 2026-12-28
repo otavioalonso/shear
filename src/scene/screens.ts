@@ -4,7 +4,7 @@ import { KIND, imageOf, type FocusCurve } from '../content/products'
 import { isColour, isPicture, pictureOf } from '../ui/picture'
 import { stepsDone } from '../sim/progress/campaign'
 import type { DataProduct } from '../sim/products'
-import { pointingOf, type Structure } from '../sim/world'
+import { fieldsTaken, pointingOf, surveying, type Structure } from '../sim/world'
 import { SIM_DT } from '../sim/player'
 import { describe, telescopeName } from '../ui/describe'
 import { game, ui } from './game'
@@ -69,7 +69,7 @@ function contentKey(kind: ScreenKind, s: Structure): string {
     const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
     const left = job && world ? Math.ceil((job.endTick - world.tick) * SIM_DT) : 0
     const at = world && pointingOf(world, s)
-    return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}|${at?.dir[1].toFixed(2)}|${at?.slit.toFixed(2)}|${programmeOf(s)?.targets.reduce((n, g) => n + g.done, 0)}`
+    return `${s.owner}|${s.condition?.dust}|${s.condition?.focuser}|${job?.id}|${left}|${at?.dir[1].toFixed(2)}|${at?.slit.toFixed(2)}|${programmeOf(s)?.targets.reduce((n, g) => n + g.done, 0)}|${world && surveying(world, s)?.done.length}`
   }
   if (kind === 'objectives') return `${n}|${ui.campaign}|${JSON.stringify(world?.progress[game.localId] ?? {})}`
   if (kind === 'image') return `${n}|${ui.viewing}`
@@ -160,6 +160,7 @@ function drawTelescope(g: CanvasRenderingContext2D, w: number, _h: number, s: St
   title(g, `TELESCOPE ${telescopeName(s.id)}`, w)
   const programme = programmeOf(s)
   const world = game.runner?.world
+  const survey = world && surveying(world, s)
   const job = world && Object.values(world.jobs).find(j => j.structureId === s.id && j.endTick > world.tick)
   const c = s.condition
   const at = world ? pointingOf(world, s) : null
@@ -172,6 +173,7 @@ function drawTelescope(g: CanvasRenderingContext2D, w: number, _h: number, s: St
       : world.tick < job.startTick ? `turning, ${Math.ceil((job.startTick - world.tick) * SIM_DT)} s to target`
         : `exposing ${job.request.frame}, ${Math.ceil((job.endTick - world.tick) * SIM_DT)} s`],
     ...(programme ? [['Programme', `${programme.targets.reduce((n, g) => n + g.done, 0)} of ${programme.targets.length * programme.visits} frames`]] as [string, string][] : []),
+    ...(survey ? [['Survey', `${fieldsTaken(world!, survey)} of ${survey.across ** 2} fields`]] as [string, string][] : []),
     ...(at ? [['Pointing', `alt ${deg(Math.asin(at.dir[1]))}°`], ['Dome', `slit at ${((deg(at.slit) % 360) + 360) % 360}°`]] as [string, string][] : []),
   ], 84)
 }

@@ -26,7 +26,7 @@ export default function Plot({ curve }: { curve: Curve }) {
   const fitY = curve.fit?.y ?? []
   const x0 = Math.min(...xs, ...fitX), x1 = Math.max(...xs, ...fitX)
   let y0 = Math.min(...curve.y, ...fitY), y1 = Math.max(...curve.y, ...fitY)
-  if (curve.magnitudes) {
+  if (curve.magnitudes || curve.tight) {
     const pad = 0.08 * (y1 - y0 || 0.1)
     y0 -= pad; y1 += pad
   } else { y0 = Math.min(0, y0); y1 = Math.max(1e-9, y1) }

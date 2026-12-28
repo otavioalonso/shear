@@ -1,19 +1,28 @@
 /**
- * Distances in an expanding universe, flat ΛCDM, after recombination
- * (radiation left out: under 0.1 % at these redshifts). H0 = 70 km/s/Mpc and
- * Ωm = 0.3 are the values with which the published masses of the lensing
- * clusters (sky/clusters.ts) were worked out, so they go together. The
- * universe's own, hidden cosmology will come with cosmic shear.
+ * Distances in an expanding universe, flat, after recombination (radiation
+ * left out: under 0.1 % at these redshifts). Dark energy's pressure over its
+ * density is w(a) = w0 + wa (1 − a) (Chevallier & Polarski 2001; Linder
+ * 2003); without them it is Einstein's constant, w = −1.
+ *
+ * H0 = 70 km/s/Mpc and Ωm = 0.3 are the values with which the published
+ * masses of the lensing clusters (sky/clusters.ts) were worked out, so they
+ * go together. The universe's own, hidden cosmology is in sky/structure.ts.
  */
-export interface Cosmology { h0: number, omegaM: number } // km/s/Mpc; the rest is Λ
+export interface Cosmology { h0: number, omegaM: number, w0?: number, wa?: number } // km/s/Mpc; the rest is dark energy
 export const FIDUCIAL: Cosmology = { h0: 70, omegaM: 0.3 }
 
 export const C_KMS = 299792.458
 /** G in Mpc (km/s)² per solar mass. */
 export const G_MPC = 4.30091e-9
 
+/** Dark energy's density over today's. */
+export function darkEnergy(z: number, c: Cosmology): number {
+  const w0 = c.w0 ?? -1, wa = c.wa ?? 0
+  return w0 === -1 && wa === 0 ? 1 : (1 + z) ** (3 * (1 + w0 + wa)) * Math.exp((-3 * wa * z) / (1 + z))
+}
+
 /** H(z), km/s/Mpc. */
-export const hubble = (z: number, c = FIDUCIAL) => c.h0 * Math.sqrt(c.omegaM * (1 + z) ** 3 + 1 - c.omegaM)
+export const hubble = (z: number, c = FIDUCIAL) => c.h0 * Math.sqrt(c.omegaM * (1 + z) ** 3 + (1 - c.omegaM) * darkEnergy(z, c))
 
 /** Comoving distance, Mpc: c ∫ dz / H(z), by Simpson's rule (good to 1e-7 to z = 5). */
 export function comovingDistance(z: number, c = FIDUCIAL): number {

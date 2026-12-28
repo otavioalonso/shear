@@ -2,6 +2,8 @@ import { instruments } from '../content/registry'
 import { KIND } from '../content/products'
 import { mosaicCalibration, mosaicJobs } from '../content/mosaic'
 import { mastersOf, reducedJobs } from '../content/reduce'
+import { surveyProduct } from '../content/survey'
+import { surveyArea } from '../sim/survey'
 import type { Job, WorldState } from '../sim/world'
 import { telescopeName } from './describe'
 import { game, productsLoaded, toast } from '../scene/game'
@@ -74,7 +76,7 @@ export function reduceMosaics(): void {
   if (!runner || !catalog || !productsLoaded || mosaics.size + reducing.size >= AT_ONCE) return
   const world = runner.world
   const due = Object.values(world.jobs)
-    .filter(j => isMosaic(j) && j.owner === game.localId && j.endTick <= world.tick && !done.has(j.id) && !mosaics.has(j.id))
+    .filter(j => isMosaic(j) && !j.survey && j.owner === game.localId && j.endTick <= world.tick && !done.has(j.id) && !mosaics.has(j.id))
   if (!due.length) { mosaicsWaiting = 0; return }
   const products = game.products.list()
   const have = mosaicJobs(products)
@@ -109,6 +111,25 @@ export function reduceMosaics(): void {
       })
       .catch(err => toast(`A mosaic frame in ${filter} could not be reduced: ${(err as Error).message}`, 'bad'))
       .finally(() => { done.add(job.id); mosaics.delete(job.id) })
+  }
+}
+
+const surveysTold = new Set<string>()
+/** What surveys have taken, once they are finished or stopped: ready to be measured. */
+export function collectSurveys(): void {
+  const { runner } = game
+  if (!runner || !productsLoaded) return
+  const world = runner.world
+  for (const v of Object.values(world.surveys)) {
+    // The last field of a finished one may be under way still.
+    if (v.owner !== game.localId || v.running || (world.jobs[`${v.id}.now`]?.endTick ?? 0) > world.tick) continue
+    const key = `${v.id}|${v.done.length}`
+    if (surveysTold.has(key)) continue
+    surveysTold.add(key)
+    const p = surveyProduct(world, v, { createdBy: game.localId, createdTick: world.tick })
+    if (!p || game.products.get(p.id)) continue
+    game.products.put(p)
+    toast(`Survey: ${surveyArea(v.done.length).toFixed(0)} square degrees are ready to be measured.`, 'good')
   }
 }
 

@@ -25,7 +25,7 @@ const MATCH = 0.8
  */
 export const stage: Stage = {
   id: 'galaxy-shapes',
-  version: '1',
+  version: '2',
   name: 'Galaxy shapes',
   description:
     'Undo the telescope\'s blur on every faint galaxy, measure how stretched it looks, then shear its picture a little '
@@ -111,6 +111,7 @@ export const stage: Stage = {
       e1: pick(s => s[0].e1), e2: pick(s => s[0].e2), r: pick(s => { const [a, b] = responseOf(s); return (a + b) / 2 }),
       w: pick(s => weightOf(s[0], cuts)), size: pick(s => s[0].size), snr: pick(s => s[0].snr),
       selection: mean.selection, area,
+      exposures: frames.reduce<Record<string, number>>((all, { e: { header: h } }) => ({ ...all, [h.filter]: (all[h.filter] ?? 0) + h.exposure }), {}),
       frame: {
         instrumentId: header.instrumentId, filter: header.filter,
         zeroElectrons: 10 ** (0.4 * c.c.zeroPoint) * header.exposure, noise: c.c.noise * Math.sqrt(deep.depth / together),

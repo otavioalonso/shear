@@ -26,6 +26,12 @@ export const KIND = {
   SHAPE_CATALOG: 'shape-catalog',
   SHEAR_TEST: 'shear-test',
   MASS_MAP: 'mass-map',
+  GALAXY_SLICES: 'galaxy-slices',
+  SURVEY: 'survey',
+  SHEAR_FIELDS: 'shear-fields',
+  SHEAR_CORRELATIONS: 'shear-correlations',
+  COSMOLOGY_FIT: 'cosmology-fit',
+  COSMOLOGY: 'cosmology',
 } as const
 
 /** Detections on one image, in pixel coordinates (instrumental). */
@@ -424,6 +430,8 @@ export interface ShapeCatalog {
   snr: Float32Array
   selection: number             // response of the selection
   area: number                  // square arcminutes
+  /** s they were exposed for, all together, by filter (not in results of version 1). */
+  exposures?: Record<string, number>
   /** One frame as deep as all of them together: what a simulation needs. */
   frame: { instrumentId: string, filter: string, zeroElectrons: number, noise: number }
 }
@@ -456,6 +464,92 @@ export interface MassMap {
   c200: number
   /** The map over the field's picture (or over black): R, G, B, row by row from the south. */
   picture: { width: number, height: number, rgb: Uint8Array }
+}
+
+/** Galaxies of one calibration field sorted by distance, and what each slice is good for: the recipe for a survey. */
+export interface GalaxySlices {
+  field: string
+  /** s, by filter, that shapes were measured in. */
+  exposures: Record<string, number>
+  /** Photometric redshifts between which each slice lies. */
+  edges: number[]
+  /** Width of the redshift intervals of `nz`. */
+  dz: number
+  slices: {
+    /** Galaxies per square arcminute of detector, as many as count (by weight). */
+    density: number
+    /** Scatter of one such galaxy's shear, per component. */
+    sigma: number
+    /** Share at each true redshift, from those measured with a spectrograph. */
+    nz: number[]
+    /** Error of each of these, from how few spectra there are: √Σu² / Σu over those in the interval, u their weights. */
+    nzErr: number[]
+    mean: number
+    meanErr: number
+    spectra: number
+  }[]
+  /** Of the shear test: measured = (1 + m) true. */
+  m: number
+  mErr: number
+  /** The galaxies themselves: slice, place (deg), weight. */
+  galaxies: { slice: Uint8Array, ra: Float64Array, dec: Float64Array, w: Float32Array }
+}
+
+/** What a survey (sim/survey.ts) brought home. */
+export interface SurveyData {
+  survey: string
+  structureId: string
+  instrumentId: string
+  filters: string[]
+  exposure: number              // s, in each filter
+  across: number                // fields on a side
+  fields: Uint16Array           // the numbers of those taken
+}
+
+/** Shear all over a survey: every galaxy's, averaged in pixels, by slice. */
+export interface ShearFields {
+  survey: string
+  /** Square degrees of the fields taken. */
+  area: number
+  size: number                  // pixels on a side; row by row from the south, x to the east
+  pixel: number                 // rad
+  slices: { count: Uint8Array, g1: Int16Array, g2: Int16Array }[]
+  /** Shear per unit of g1, g2 (position angle from the plane's north to its east). */
+  step: number
+  recipe: Omit<GalaxySlices, 'galaxies'>
+  /** The matter in front of all of them, smoothed: R, G, B, row by row from the south, east to the right. */
+  picture: { width: number, height: number, rgb: Uint8Array }
+}
+
+/** How alike the shears are, by distance apart and by slices. */
+export interface ShearCorrelations {
+  survey: string
+  area: number                  // sr on detectors
+  theta: number[]               // rad
+  separations: { r: number[], w: number[] }[]
+  plus: number[][]              // [pair of slices, 11 12 … 22 …][separation]
+  minus: number[][]
+  pairs: number[][]
+  recipe: Omit<GalaxySlices, 'galaxies'>
+}
+
+/** Universes that fit: samples of their probability. */
+export interface CosmologyFit {
+  survey: string
+  model: string
+  names: string[]
+  /** One after the other, `names.length` numbers each. */
+  samples: Float32Array
+  best: number[]
+  chi2: number
+  dof: number
+}
+
+/** What the fit says, once it was allowed to be seen. */
+export interface CosmologyResult {
+  survey: string
+  model: string
+  values: { name: string, value: number, error: number, truth: number }[]
 }
 
 /** nJy ↔ AB magnitude (Oke & Gunn 1983: 3631 Jy is magnitude 0). */
