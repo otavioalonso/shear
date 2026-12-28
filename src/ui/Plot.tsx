@@ -36,6 +36,8 @@ export default function Plot({ curve }: { curve: Curve }) {
     return curve.magnitudes ? T + f * (H - B - T) : H - B - f * (H - B - T)
   }
   const line = (x: number[], y: number[]) => x.map((v, i) => `${px(v).toFixed(1)},${py(y[i]).toFixed(1)}`).join(' ')
+  // Among hundreds of points, what is drawn under them is lost.
+  const crowd = xs.length > 200
   const xt = curve.logX ? ticks(x0, x1, 3).filter(Number.isInteger) : ticks(x0, x1, 4)
   const label = (v: number) => (curve.logX ? (v >= 3 ? `1e${v}` : `${10 ** v}`) : `${v}`)
   return (
@@ -51,12 +53,13 @@ export default function Plot({ curve }: { curve: Curve }) {
         <line x1={L} y1={H - B} x2={W - R} y2={H - B} className="axis" />
         {xt.map(v => <text key={v} x={px(v)} y={H - B + 12} className="tick middle">{label(v)}</text>)}
         {!curve.pointsOnly && <polyline points={line(xs, curve.y)} className="curve" />}
-        {curve.fit && <polyline className="curve fit" points={line(fitX, fitY)} />}
+        {curve.fit && !crowd && <polyline className="curve fit" points={line(fitX, fitY)} />}
         {xs.map((x, i) => (
           <circle key={i} cx={px(x)} cy={py(curve.y[i])} r={xs.length > 40 ? 2.5 : 3.5} className="dot">
             <title>{`${curve.xLabel} ${curve.x[i]}, ${curve.yLabel} ${curve.y[i]}`}</title>
           </circle>
         ))}
+        {curve.fit && crowd && <polyline className="curve fit" points={line(fitX, fitY)} />}
         <text x={(W + L) / 2} y={H - 3} className="tick middle">{curve.xLabel}</text>
       </svg>
       <div className="ylabel">{curve.yLabel}{curve.fit ? `, with ${curve.fitLabel ?? 'the model fitted to it'} (dashed)` : ''}</div>
