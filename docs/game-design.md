@@ -65,6 +65,42 @@ those is upgradeable and every upgrade has physical meaning.
 
 ## 4. Core loops
 
+### 4.0 What makes it a game and not a list
+
+Following steps in the expected order is not play. So:
+
+- **Goals, not steps.** You are told what is wanted, never how. The game
+  checks results, not methods, and there is more than one way.
+- **By hand once, then a machine does it.** What you have done with your
+  hands you may automate, by building the automaton.
+- **Mistakes make stories**, and never end the game: what you can break you
+  can put back.
+- **Things, not windows.** You work on objects in the world, with the world
+  around you.
+
+**Circuits.** The first of these systems is the jetpack's board
+(`src/sim/circuit.ts`). Take the pack off (G), kneel at it (E): sensors,
+knobs, amplifiers and jets, joined by cables that carry −10 to +10 volts and
+glow with it. Hovering is no rule of the game. It is one loop, wired three
+times: what the stick asks for, less what the speed sensor has, times fifty,
+to the jets. Pull the sensor's cable off and the jets no longer stop you:
+every second of thrust stays, and a minute of it is orbit. Nobody says so.
+Turn the gain too far and it shakes, as any loop does whose gain outruns its
+delay; two parts that feed each other blink. The factory layout is one
+button away, and whoever strands themselves in orbit is set down below.
+
+The same parts are to run other things later: crates, shutters, the
+telescope. The board is data in the world (`Pack`), so boards can be shared.
+
+**The opening (planned).** The ship that brought the observatory's camera was
+hit on its way down, and its cases lie along its track. Four chips, as the
+mosaic has: one near the door, on foot, and at once a first picture, three
+quarters black; one on a ledge, by jetpack; one frozen into nitrogen ice by
+the wreck, by thinking, and with it the wreck flies again; one on the far
+side of the world, by ship. The jetpack is quick and close to the ground; the
+ship is heavy and obeys only momentum. Orbit by jetpack stays, for those who
+find out how.
+
 ### 4.1 The minute-to-minute loop: explore and gather
 
 Walk, hop and fly over your world to find what you need:
@@ -79,10 +115,8 @@ Walk, hop and fly over your world to find what you need:
 | Power | a radioisotope generator, as on New Horizons (sunlight at 35 AU is 1/1,200 of Earth's) | everything; the budget, not day and night, limits you |
 
 Movement is physical (already implemented): Kepler orbits, real escape speed,
-ground contact that keeps momentum. The jetpack pushes up (Space) or down
-(Shift), and once it has fired, the movement keys steer it sideways: enough,
-with patience, to reach orbit. Propellant is finite, so leaving the
-ground has a cost and getting into orbit is an achievement.
+ground contact that keeps momentum. The jetpack answers at once and holds you
+where you let go, at any height, because a circuit in it does: see 4.0.
 
 ### 4.2 The session loop: observe → process → learn → build
 

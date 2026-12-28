@@ -3,9 +3,10 @@ import { createSkyModel } from '../sim/sky/model'
 import { SIM_DT } from '../sim/player'
 import { game, toast, ui, uiChanged } from '../scene/game'
 import { renderer } from '../scene/render/state'
+import { click } from '../scene/sound'
 import { settings } from '../scene/settings'
 import { loadStarCatalog, loadStarTiles } from '../scene/skyData'
-import { claimNearby, cleanNearby, swapCamera, interact, interactPrompt } from './actions'
+import { claimNearby, cleanNearby, swapCamera, interact, interactPrompt, nearestFixture, packNearby, swapPack } from './actions'
 import { processFinishedJobs, readoutStatus, reduceMosaics, reduceProgrammes, collectSurveys } from './jobs'
 import ConsoleSeat from './ConsoleSeat'
 import Menus from './Menus'
@@ -26,6 +27,13 @@ function sit(seat: { structureId: string, consoleId: string }) {
 
 function stand() {
   ui.seat = null
+  uiChanged()
+}
+
+/** Kneel at your jetpack, to work on its board; or get up again. */
+function kneel(on: boolean) {
+  ui.board = on
+  if (on && document.pointerLockElement) document.exitPointerLock()
   uiChanged()
 }
 
@@ -72,12 +80,21 @@ export default function Overlay() {
         }
         return
       }
+      if (e.code === 'KeyB') { ui.wrist = !ui.wrist; click(ui.wrist ? 1500 : 1100); toast(ui.wrist ? 'Wrist switch on: 10 V.' : 'Wrist switch off.', 'info'); return }
+      if (ui.board) {
+        // The movement keys move its sticks (Player.tsx).
+        if (e.code === 'Escape' || e.code === 'KeyE') kneel(false)
+        else if (e.code === 'KeyG') { kneel(false); swapPack() }
+        return
+      }
       if (e.code === 'Escape') {
         if (ui.wait) setWaiting(false)
         else { ui.menu = 'pause'; uiChanged() }
       }
       else if (ui.blocking) return
+      else if (e.code === 'KeyE' && packNearby() && !nearestFixture()) kneel(true)
       else if (e.code === 'KeyE') { const seat = interact(); if (seat) sit(seat) }
+      else if (e.code === 'KeyG') swapPack()
       else if (e.code === 'KeyF') claimNearby()
       else if (e.code === 'KeyC') cleanNearby()
       else if (e.code === 'KeyX') swapCamera()
@@ -103,7 +120,7 @@ export default function Overlay() {
   return (
     <div className="overlay">
       {settings.showFps && <div className="fps">{renderer.fps.toFixed(0)} fps · {Math.round(100 * renderer.scale)} %</div>}
-      {!ui.seat && !ui.menu && <Objectives />}
+      {!ui.seat && !ui.board && !ui.menu && <Objectives />}
       {exposing && !(ui.seat && ui.screen === 'telescope') && (
         <div className="panel status">
           {exposing.survey ? surveyStatus(world!, world!.surveys[exposing.survey]) : world!.tick < exposing.startTick
@@ -118,6 +135,7 @@ export default function Overlay() {
         {ui.toasts.map(t => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}
       </div>
       {ui.wait && <WaitDialog onClose={() => setWaiting(false)} />}
+      {ui.board && <div className="seat-hint">Drag sockets, knobs and parts · <b>W A S D</b>, <b>Space</b>, <b>Shift</b> move its sticks · <b>G</b> put it on · <b>E</b> stand up</div>}
       {ui.seat && <ConsoleSeat onStand={stand} />}
       {!ui.blocking && document.pointerLockElement && <div className="crosshair" />}
       <Menus />

@@ -25,7 +25,7 @@ const PX_PER_DEG = 3
 const COMPASS_WIDTH = 420
 
 const KEYS: [string, string][] = [
-  ['W A S D', 'walk; steer in flight'], ['Space', 'jetpack up'], ['Shift', 'jetpack down'], ['Mouse', 'look'], ['E', 'use'], ['F', 'claim'], ['C', 'clean the mirror'], ['X', 'change the camera'],
+  ['W A S D', 'walk; steer in flight'], ['Space', 'jetpack up'], ['Shift', 'jetpack down'], ['G', 'take the jetpack off, or put it on'], ['B', 'wrist switch'], ['Mouse', 'look'], ['E', 'use'], ['F', 'claim'], ['C', 'clean the mirror'], ['X', 'change the camera'],
   ['Z', 'wait'], ['M', 'map'], ['L', 'headlamp'],
   ['[ ]', 'time warp'], ['J', 'all steps'], ['K', 'next campaign'], ['H', 'this list'],
 ]

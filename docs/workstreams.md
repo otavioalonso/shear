@@ -202,6 +202,18 @@ playable end to end. Everything below builds on it.
 - **Done when:** the world tests cover mining and building, and a deposit
   cannot be mined twice.
 
+### W8. Circuits and the jetpack (first test built)
+- **Owns:** `src/sim/circuit.ts`, `src/sim/pack.ts`, `src/scene/Pack.tsx`,
+  `src/scene/boardLayout.ts`.
+- **Built:** the engine (thirteen kinds of part), a jetpack that flies by
+  nothing but its board, and the board itself, worked on by hand.
+- **Next, if it is fun:** the four-chip opening and the ship
+  (`docs/game-design.md`, 4.0), and boards in other things. Add a kind of
+  part to `PARTS` and `stepBoard`; the board draws whatever is in `PARTS`
+  and in `SPARES`.
+- **Left out:** the noise and offset of real amplifiers, and the current a
+  cable carries. Propellant is not counted yet (W1).
+
 ### W2. The facility (multiplayer)
 - **Owns:** `server/` (new, Node), `src/net/` (new).
 - **Plan:** a headless facility running `src/sim` with the world, a

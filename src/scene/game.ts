@@ -30,6 +30,7 @@ export const game = {
   indoors: null as null | { room: 'control' | 'dome', lux: number },
   lookDir: new Vector3(0, 0, -1),    // where the first-person camera looks, inertial
   prediction: null as Impact | null, // where the local player's coast ends, while airborne
+  coasting: true, // the jets are silent: you will go where `prediction` says
   view: { mode: 'surface' as ViewMode },
   /** Turn the first-person view to face this point (inertial) once; for tools, tests and cutscenes. */
   faceTo: null as Vector3 | null,
@@ -87,6 +88,10 @@ export const ui = {
    */
   menu: (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('play') ? null : 'title') as
     null | 'title' | 'pause',
+  /** Kneeling at your jetpack, its board before you (scene/Pack.tsx). */
+  board: false,
+  /** The switch on your wrist (B). */
+  wrist: false,
   /** Photo mode (P): the world stands still and the interface is hidden. */
   photo: false,
   /** What a console's monitors are for: driving the telescope, or the analysis. */
@@ -96,7 +101,7 @@ export const ui = {
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.wait || ui.seat !== null || ui.menu !== null || ui.photo },
+  get blocking() { return ui.wait || ui.seat !== null || ui.board || ui.menu !== null || ui.photo },
 }
 
 const listeners = new Set<() => void>()

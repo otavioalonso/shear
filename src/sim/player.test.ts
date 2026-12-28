@@ -7,6 +7,8 @@ import {
   PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer,
   type PlayerInput, type PlayerState,
 } from './player'
+import { newPack, type Pack } from './pack'
+import { orbitalElements } from './orbit'
 import { load, type Vec3 } from './vec'
 
 const P = PLAYER_PARAMS
@@ -19,6 +21,8 @@ const relVelOf = (s: PlayerState) => velOf(s).sub(corotatingVelocity(ASTEROID, p
 
 /** World clock shared by the helpers; each test starts a fresh player at t = 0. */
 let t = 0
+/** What the player wears: each test starts with one from the factory. */
+let pack: Pack = newPack()
 
 /** Unit vector tangent to the surface at the player, roughly along +X. */
 function headingAt(s: PlayerState): Vec3 {
@@ -32,7 +36,7 @@ function input(s: PlayerState, partial: Partial<PlayerInput> = {}): PlayerInput 
 }
 
 function step(s: PlayerState, partial: Partial<PlayerInput> = {}) {
-  stepPlayer(s, input(s, partial), ASTEROID, t)
+  stepPlayer(s, input(s, partial), ASTEROID, t, SIM_DT, P, [], undefined, pack)
   t += SIM_DT
 }
 
@@ -44,6 +48,7 @@ function run(s: PlayerState, partial: Partial<PlayerInput>, seconds: number): Pl
 
 function fresh(): PlayerState {
   t = 0
+  pack = newPack()
   return createPlayer('p', ASTEROID, dir, 0)
 }
 
@@ -141,13 +146,18 @@ describe('player on the ground', () => {
 })
 
 describe('leaving and returning to the ground', () => {
-  it('jetpack lifts off and caps the climb rate', () => {
+  it('jetpack lifts off, to the climb its board asks for; without one, you stay down', () => {
     const s = fresh()
-    run(s, { jet: true }, 2)
+    run(s, { jet: true }, 5)
     const up = posOf(s).normalize()
     expect(s.grounded).toBe(false)
-    expect(altitude(s)).toBeGreaterThan(3)
-    expect(velOf(s).dot(up)).toBeLessThan(P.maxClimbSpeed + 0.2)
+    expect(altitude(s)).toBeGreaterThan(50)
+    // 2 V: 20 m/s, less what it takes to hold you up: g / (jetAccel × 50 × 0.1 / 10).
+    expect(relVelOf(s).dot(up)).toBeCloseTo(20 - ASTEROID.mu / posOf(s).lengthSq() / (P.jetAccel / 2), 1)
+    const bare = fresh()
+    pack.down = { p: [0, 0, 0], facing: [1, 0, 0] }
+    run(bare, { jet: true }, 1)
+    expect(bare.grounded).toBe(true)
   })
 
   it('keeps along-ground momentum on landing', () => {
@@ -182,7 +192,8 @@ describe('leaving and returning to the ground', () => {
       expect((tick - t0) * SIM_DT).toBeLessThan(1.5 * v0 / P.groundAccel + 0.1)
       expect(s.landing).toBeUndefined()
       // And the jetpack still lifts off at once.
-      stepPlayer(s, input(s, { jet: true }), HOME, tick * SIM_DT)
+      const worn = newPack()
+      for (let i = 0; i < 6; i++) stepPlayer(s, input(s, { jet: true }), HOME, tick++ * SIM_DT, SIM_DT, P, [], undefined, worn)
       expect(s.grounded).toBe(false)
     }
   })
@@ -208,14 +219,43 @@ describe('flying the jetpack', () => {
     expect(Math.abs(along(s) - before)).toBeLessThan(0.05) // coasting: no push forward
   })
 
-  it('once the jetpack has fired, the movement keys steer it sideways at airAccel', () => {
-    const s = launched(5, 1, 0)
-    run(s, { jet: true }, 0.05)
-    const before = along(s)
-    run(s, { forward: 1 }, 1)
+  it('once the jetpack has fired, the keys steer it, and it stops when you let go', () => {
+    const s = launched(300, 0, 0)
+    run(s, { jet: true }, 0.2)
+    run(s, { forward: 1 }, 6)
     expect(s.flying).toBe(true)
-    expect(along(s) - before).toBeGreaterThan(0.9 * P.airAccel)
-    expect(along(s) - before).toBeLessThan(1.1 * P.airAccel)
+    expect(along(s)).toBeCloseTo(40, 0)
+    // From 40 m/s: 40 / 12 s of full thrust, and the last bit slowly.
+    run(s, {}, 40 / P.jetAccel + 1)
+    expect(relVelOf(s).length()).toBeLessThan(1)
+  })
+
+  it('with the wire from its forward speed cut, it goes on and on: into orbit', () => {
+    const site = morningSite(HOME, 2461041.5, 0, 30)
+    const s = createPlayer('p', HOME, [site.x, site.y, site.z], 0), worn = newPack()
+    worn.board.wires = worn.board.wires.filter(w => w.from !== 'speed-ahead')
+    let tick = 0
+    const fly = (partial: Partial<PlayerInput>, seconds: number) => {
+      for (let i = 0; i < seconds / SIM_DT; i++) {
+        const up = posOf(s).normalize(), east = new Vector3(0, 1, 0).cross(up).normalize()
+        stepPlayer(s, input(s, { heading: [east.x, east.y, east.z], ...partial }), HOME, tick++ * SIM_DT, SIM_DT, P, [], undefined, worn)
+      }
+    }
+    // The home world's mountains are some 3 km high.
+    fly({ jet: true }, 200)
+    const orbital = () => Math.sqrt(HOME.mu / posOf(s).length())
+    let seconds = 0
+    while (velOf(s).length() < orbital() && seconds < 100) { fly({ forward: 1 }, 1); seconds++ }
+    // Nearly weightless: the jets that held it up have fallen all but silent, with nobody telling them.
+    expect(Math.abs(worn.push.up)).toBeLessThan(0.004)
+    // The rest of it at v / a: the ground already carries you east.
+    const ground = corotatingVelocity(HOME, posOf(s)).length()
+    expect(seconds).toBeCloseTo((orbital() - ground) / P.jetAccel, -1)
+    const e = orbitalElements(posOf(s), velOf(s), HOME)
+    expect(e.period).toBeGreaterThan(3600)
+    expect(e.per).toBeGreaterThan(0)
+    fly({}, 5)
+    expect(velOf(s).length()).toBeGreaterThan(0.99 * orbital())
   })
 
   it('down-thrust brings a hop back to the ground far sooner than falling', () => {
@@ -227,7 +267,7 @@ describe('flying the jetpack', () => {
     while (!thrust.grounded && tDown < 60) { step(thrust, { down: true }); tDown += SIM_DT }
     expect(thrust.grounded).toBe(true)
     // From rest at height h: t = √(2h/a). Thrust adds jetAccel to gravity g, so the fall
-    // shortens by about √(g / (g + jetAccel)): 0.54 here (g ≈ 4.8), 0.22 on the home world.
+    // shortens by about √(g / (g + jetAccel)): 0.53 here (g ≈ 4.8), 0.22 on the home world.
     const g = ASTEROID.mu / ASTEROID.radius ** 2
     expect(tDown / tFall).toBeLessThan(1.1 * Math.sqrt(g / (g + P.jetAccel)))
     // Landed: flight is over, and the movement keys walk again.

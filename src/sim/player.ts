@@ -4,6 +4,7 @@ import { bouldersNear, type Boulder } from './boulders'
 import { propagate } from './kepler'
 import { outerRadius, toFixed, toLocal, type Building } from './observatory'
 import { eachContact } from './solids'
+import { readPack, type Pack } from './pack'
 import { load, store, isFiniteVec3, type Vec3 } from './vec'
 
 /** Fixed simulation step. Clients interpolate between steps for display. */
@@ -14,9 +15,7 @@ export const PLAYER_PARAMS = {
   eyeOffset: 0.7,      // camera height above the sphere centre: eyes 1.7 m above the ground
   walkSpeed: 5,        // m/s: a lope; much faster and low gravity throws you off every bump (v²κ > g)
   groundAccel: 30,     // m/s², traction: how fast walking velocity changes, and landing slide braking
-  jetAccel: 50 / ((4 / 3) * Math.PI), // m/s², ≈ 11.9 (old Rapier force 50 on the unit ball)
-  maxClimbSpeed: 5,    // m/s, jetpack stops pushing above this vertical speed
-  airAccel: 25 / ((4 / 3) * Math.PI), // m/s², ≈ 6.0, lateral jetpack thrust (only while the jetpack fires)
+  jetAccel: 12,        // m/s², what the jetpack's jets can do along each of its three axes (pack.ts)
   gripSpeed: 6,        // m/s, over the ground: up to this the suit holds your boots to it (its jets press down as you walk)
   gripReach: 0.4,      // m: how far down a bent knee and those jets find the ground again within one step
   landingReach: 3,     // m: thrown higher than this while skidding, the landing is off and you are in flight again
@@ -49,8 +48,9 @@ export interface PlayerState {
  * What a player controls in one tick. This is what a client sends; the
  * server sanitises it (sanitizeInput) before stepping.
  *
- * forward, right: in [-1, 1]. jet: jetpack up; down: jetpack down; in flight
- * the movement keys steer the jetpack sideways. heading: unit vector, roughly
+ * forward, right: in [-1, 1]. jet: jetpack up; down: jetpack down. On your
+ * feet they walk you; in flight they move the jetpack's sticks, and what
+ * that does is up to its board (pack.ts). heading: unit vector, roughly
  * tangent to the surface, that "forward" refers to.
  */
 export interface PlayerInput {
@@ -59,6 +59,10 @@ export interface PlayerInput {
   jet: boolean
   /** Jetpack thrust towards the ground (in the air only). */
   down?: boolean
+  /** The switch on your wrist, for a board that has a use for it. */
+  wrist?: boolean
+  /** Kneeling at the jetpack on the ground: you stay put, and your hands move its sticks. */
+  hold?: boolean
   heading: Vec3
 }
 
@@ -107,6 +111,8 @@ export function sanitizeInput(input: Partial<PlayerInput> | undefined, state: Pl
     right: clamp1(input?.right),
     jet: input?.jet === true,
     ...(input?.down === true ? { down: true } : {}),
+    ...(input?.wrist === true ? { wrist: true } : {}),
+    ...(input?.hold === true ? { hold: true } : {}),
     heading: usable ? [h[0], h[1], h[2]] : [...state.heading],
   }
 }
@@ -123,6 +129,7 @@ const _vT = new Vector3()
 const _dv = new Vector3()
 const _u = new Vector3()
 const _vRel = new Vector3()
+const _right = new Vector3()
 
 /**
  * Advance one player by one fixed step, in place, from world time t. The
@@ -133,7 +140,9 @@ const _vRel = new Vector3()
  * with the body's rotation (ω × r).
  *
  * Walking and thrusting share one integrator (semi-implicit Euler with
- * inverse-square gravity); coasting follows the exact Kepler orbit. Momentum
+ * inverse-square gravity); coasting follows the exact Kepler orbit. How the
+ * jets push is worked out by the board of the jetpack you wear, `pack`
+ * (without one you have only your legs). Momentum
  * carries across ground contact: landing keeps the along-ground velocity and
  * traction brakes it, and running over a crest fast enough leaves the ground.
  *
@@ -141,12 +150,12 @@ const _vRel = new Vector3()
  * 40 m/s is thrown by the first bump: a 10° slope turns it into 7 m/s
  * upwards, v² / 2g = 40 m high here. So from touchdown until you are slow
  * enough to walk, bent knees take up what the ground rises and falls, and
- * the jetpack presses you down (jetAccel, 20 times gravity) if it still
- * throws you off. Firing the jetpack upwards takes you out of it.
+ * the suit's own jets press you down (jetAccel, 20 times gravity) if it still
+ * throws you off. Taking off again takes you out of it.
  */
 export function stepPlayer(
   state: PlayerState, input: PlayerInput, body: Body, t: number, dt = SIM_DT, params = PLAYER_PARAMS,
-  buildings: readonly Building[] = [], slitOf: SlitOf = noSlit,
+  buildings: readonly Building[] = [], slitOf: SlitOf = noSlit, pack?: Pack,
 ): void {
   const pos = load(state.pos, _pos)
   const vel = load(state.vel, _vel)
@@ -162,24 +171,28 @@ export function stepPlayer(
 
   // Desired move direction.
   _left.crossVectors(_up, _heading).normalize()
+  _right.copy(_left).negate()
   _move.set(0, 0, 0)
-    .addScaledVector(_heading, input.forward)
-    .addScaledVector(_left, -input.right)
+  if (!input.hold) _move.addScaledVector(_heading, input.forward).addScaledVector(_right, input.right)
   const hasMove = _move.lengthSq() > 1e-12
   if (hasMove) _move.normalize()
 
-  const jetting = input.jet
+  const push = pack && !pack.down ? readPack(pack, input, body, t, dt, pos, vel, _heading, _right, _up) : null
+  gravityAccel(body, pos, _acc)
+  // A switch in the boots keeps the jets off while you stand, until you ask
+  // to go up and they can lift you. A hop off a bump is not flying either:
+  // there the keys do nothing (legs cannot push on air), so holding forward
+  // over rough ground does not run away with you.
+  const jetting = !!push && input.jet && !input.hold && push.up * params.jetAccel > _acc.length()
   if (jetting) delete state.landing
   const wasGrounded = state.grounded && !jetting
-  // Flying: the jetpack has fired since you left the ground. Then the
-  // movement keys steer its side thrusters too. A hop off a bump is not
-  // flying: there the movement keys do nothing (legs cannot push on air),
-  // so holding forward over rough ground does not run away with you.
   if (wasGrounded) state.flying = false
-  else if (jetting || input.down) state.flying = true
-  const sideThrust = !wasGrounded && hasMove && state.flying === true
-  const downThrust = !wasGrounded && (input.down || state.landing)
-  const thrusting = jetting || sideThrust || downThrust
+  else if (push && !state.landing && (jetting || input.down)) state.flying = true
+  const jets = !wasGrounded && state.flying === true && !state.landing ? push : null
+  if (pack && push && !jets) push.ahead = push.across = push.up = 0
+  const downThrust = !wasGrounded && !!state.landing
+  // Under a ten-thousandth of their force the valves are shut.
+  const thrusting = downThrust || (!!jets && Math.max(Math.abs(jets.ahead), Math.abs(jets.across), Math.abs(jets.up)) > 1e-4)
 
   if (!wasGrounded && !thrusting) {
     // Coasting (no thrust): follow the exact Kepler orbit, so long flights
@@ -190,12 +203,10 @@ export function stepPlayer(
   }
 
   // Forces.
-  gravityAccel(body, pos, _acc)
-  if (jetting && vel.dot(_up) < params.maxClimbSpeed) {
-    _acc.addScaledVector(_up, params.jetAccel)
+  if (jets) {
+    _acc.addScaledVector(_heading, jets.ahead * params.jetAccel).addScaledVector(_right, jets.across * params.jetAccel)
+      .addScaledVector(_up, jets.up * params.jetAccel)
   }
-  if (sideThrust) _acc.addScaledVector(_move, params.airAccel)
-  // Down: the same thrusters pointed the other way, back to the ground fast.
   if (downThrust) _acc.addScaledVector(_up, -params.jetAccel)
 
   vel.addScaledVector(_acc, dt)

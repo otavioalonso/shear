@@ -1,4 +1,5 @@
-import { NOBODY, atSite, atTelescope, bodyOf, isIndoors, structurePosition, worldTime } from '../sim/world'
+import { NOBODY, atSite, atTelescope, bodyOf, isIndoors, nearPack, structurePosition, worldTime } from '../sim/world'
+import { packPosition } from '../sim/pack'
 import { instruments } from '../content/registry'
 import { toInertial } from '../sim/body'
 import { MOSAIC_REQUIRES } from '../sim/derelict'
@@ -7,6 +8,7 @@ import { FIXTURE_REACH, toFixed, type Fixture } from '../sim/observatory'
 import { submit } from '../sim/runner'
 import { load } from '../sim/vec'
 import { game, toast, ui, uiChanged } from '../scene/game'
+import { clunk } from '../scene/sound'
 
 /**
  * The local player's telescope within reach, if any: next to it, or anywhere
@@ -112,9 +114,25 @@ export function nearestFixture(): { structureId: string, fixture: Fixture, power
   return best && { structureId: best.structureId, fixture: best.fixture, powered: best.powered }
 }
 
+/** Is your jetpack on the ground, within reach? */
+export const packNearby = (): boolean => !!game.runner && nearPack(game.runner.world, game.localId)
+
+/** G: put your jetpack down in front of you, or on your back again. */
+export function swapPack() {
+  const runner = game.runner, me = runner?.world.players[game.localId], pack = runner?.world.packs[game.localId]
+  if (!runner || !me || !pack) return
+  if (pack.down && !packNearby()) {
+    const body = bodyOf(runner.world, me.bodyId), d = packPosition(pack, body, worldTime(runner.world))!.distanceTo(load(me.pos))
+    toast(`Your jetpack stands ${d < 1000 ? `${d.toFixed(0)} m` : `${(d / 1000).toFixed(1)} km`} away. Look for its lamp.`, 'info')
+    return
+  }
+  submit(runner, { type: pack.down ? 'take-pack' : 'drop-pack', player: game.localId }, r => (r.ok ? clunk() : toast(r.error === 'stand on the ground first' ? 'Stand still on the ground to take it off.' : `Cannot: ${r.error}`, 'bad')))
+}
+
 /** What E would do here, for a prompt; null if nothing. */
 export function interactPrompt(): string | null {
   const near = nearestFixture()
+  if (!near && packNearby()) return 'E: work on its board   ·   G: put it on'
   if (!near) {
     const other = otherCamera()
     const known = (game.runner?.world.knowledge[game.localId] ?? [])

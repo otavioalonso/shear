@@ -13,6 +13,7 @@ import { DERELICT_ID, beaconSignal } from '../sim/derelict'
 import { load, store, type Vec3 } from '../sim/vec'
 import { setDepthRange } from './depthRange'
 import { Glide, seatView } from './seat'
+import { boardView } from './packPose'
 import { settings } from './settings'
 import { game, toast, ui } from './game'
 import { saveWorld } from './save'
@@ -30,7 +31,7 @@ const KEY_MAP: Record<string, string> = {
 }
 
 function useJetpackAudio() {
-  const audio = useRef<{ ctx: AudioContext, gainNode: GainNode, playing: boolean } | null>(null)
+  const audio = useRef<{ ctx: AudioContext, gainNode: GainNode, level: number } | null>(null)
   useEffect(() => {
     const ctx = new AudioContext()
     const bufferSize = 4096
@@ -48,7 +49,7 @@ function useJetpackAudio() {
     gainNode.gain.value = 0
     brownNode.connect(gainNode)
     gainNode.connect(ctx.destination)
-    audio.current = { ctx, gainNode, playing: false }
+    audio.current = { ctx, gainNode, level: 0 }
     return () => {
       brownNode.disconnect()
       gainNode.disconnect()
@@ -56,18 +57,13 @@ function useJetpackAudio() {
     }
   }, [])
 
-  return (on: boolean) => {
+  /** `push`: 0 to 1. Power goes as its square, so loudness (roughly) as itself. */
+  return (push: number) => {
     const a = audio.current
-    if (!a || a.playing === on) return
-    const { ctx, gainNode } = a
-    gainNode.gain.cancelScheduledValues(ctx.currentTime)
-    if (on) {
-      if (ctx.state === 'suspended') ctx.resume()
-      gainNode.gain.setValueAtTime(0.6, ctx.currentTime)
-    } else {
-      gainNode.gain.setTargetAtTime(0, ctx.currentTime, 0.15)
-    }
-    a.playing = on
+    if (!a || Math.abs(a.level - push) < 0.01) return
+    if (push > 0 && a.ctx.state === 'suspended') a.ctx.resume()
+    a.gainNode.gain.setTargetAtTime(0.6 * Math.min(1, push), a.ctx.currentTime, 0.04)
+    a.level = push
   }
 }
 
@@ -107,7 +103,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
   useEffect(() => {
     const dom = gl.domElement
     const onKey = (e: KeyboardEvent) => {
-      if (ui.blocking) { keys.current = {}; return }
+      if (ui.blocking && !ui.board) { keys.current = {}; return }
       const action = KEY_MAP[e.code]
       if (action) keys.current[action] = e.type === 'keydown'
       if (e.type === 'keydown' && !e.repeat && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
@@ -172,7 +168,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
   const input = useMemo<PlayerInput>(() => ({ forward: 0, right: 0, jet: false, heading: [0, 0, 0] }), [])
 
   useFrame((_, delta) => {
-    if (ui.blocking) keys.current = {}
+    if (ui.blocking && !ui.board) keys.current = {}
     const k = keys.current
     const t = tmp
     const surfaceView = game.view.mode === 'surface'
@@ -216,11 +212,14 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     input.right = (k.right ? 1 : 0) - (k.left ? 1 : 0)
     input.jet = !!k.up
     input.down = !!k.down
+    input.wrist = ui.wrist
+    input.hold = ui.board
     store(h, input.heading)
     // A menu stops the clock (single player; a shared world would keep running).
     const alpha = advance(runner, ui.menu || ui.photo ? 0 : delta, () => ({ [localId]: input }))
-    // The jetpack sounds whenever it pushes: up, down, or steering in flight.
-    setJetpackSound(input.jet || (!me.grounded && (input.down === true || (me.flying === true && (input.forward !== 0 || input.right !== 0)))))
+    // The jetpack sounds as loud as it pushes.
+    const pack = runner.world.packs[localId], pushing = pack ? Math.hypot(pack.push.ahead, pack.push.across, pack.push.up) : 0
+    setJetpackSound(ui.menu || ui.photo ? 0 : pack?.down && !ui.board ? 0.3 * pushing : pushing)
 
     const renderPos = load(displayPos(runner, localId, alpha, t.display), game.renderPos)
     game.renderTime = displayTime(runner, alpha)
@@ -231,7 +230,8 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
 
     // --- First-person camera (or, seated at a console, the view of its monitors) ---
     if (surfaceView) {
-      const seated = ui.seat !== null && seatView(ui.seat.focus, game.renderTime, t.seatEye, t.seatLook)
+      const seated = ui.seat !== null ? seatView(ui.seat.focus, game.renderTime, t.seatEye, t.seatLook)
+        : ui.board && boardView(runner.world.packs[localId], body, game.renderTime, t.seatEye, t.seatLook)
       if (seated) {
         // Glide over about a third of a second from where the eyes are when you stand.
         if (!glide.current) {
@@ -258,6 +258,8 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
     // --- Where does the current coast end? ---
     load(me.pos, t.pos)
     load(me.vel, t.vel)
+    // Where you go if the jets stop now. While they push that is no place to mark on the ground.
+    game.coasting = pushing < 2e-3
     game.prediction = me.grounded ? null : findImpact(t.pos, t.vel, body, {
       t0: worldTime(runner.world),
       contactRadius: params.radius,
@@ -269,7 +271,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
       const { lat, lon } = latLon(toBodyFixed(body, game.renderTime, renderPos, t.fixed))
       const sunAlt = Math.asin(Math.max(-1, Math.min(1, game.sunDir.dot(t.up)))) / DEG
       const stats: HudStats = {
-        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp, seated: ui.seat !== null || ui.menu !== null || ui.photo,
+        lat, lon, isGrounded: me.grounded, sun: sunAlt, warp: runner.warp, seated: ui.seat !== null || ui.board || ui.menu !== null || ui.photo,
       }
       // Heading for the compass: clockwise from north, where north is towards the spin pole (+y)
       // along the ground and east is the way the ground turns (north × up).
@@ -283,7 +285,7 @@ export default function Player({ runner, hudRef }: { runner: Runner, hudRef: Ref
         const impact = game.prediction?.reason === 'impact' ? game.prediction.time : null
         Object.assign(stats, orbitalElements(t.pos, t.vel, body), {
           alt: t.pos.length() - ground.radiusAt(body, worldTime(runner.world), t.pos) - params.radius,
-          impact,
+          impact: game.coasting ? impact : null,
         })
         // A period only means something if the orbit completes.
         if (impact != null) stats.period = null

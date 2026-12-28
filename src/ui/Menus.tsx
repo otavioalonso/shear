@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from 'react'
 import { game, ui, uiChanged } from '../scene/game'
 import { play } from './actions'
+import { submit } from '../sim/runner'
 import { setSetting, settings, settingsVersion, subscribeSettings, type Quality } from '../scene/settings'
 
 
@@ -47,7 +48,12 @@ export default function Menus() {
                 )}
               </>
             ) : (
-              <button className="menu-item primary" onClick={play}>Resume</button>
+              <>
+                <button className="menu-item primary" onClick={play}>Resume</button>
+                {game.runner && !game.runner.world.players[game.localId]?.grounded && (
+                  <button className="menu-item" onClick={() => { submit(game.runner!, { type: 'rescue', player: game.localId }); play() }}>Call for rescue: set me down below</button>
+                )}
+              </>
             )}
             <button className="menu-item" onClick={() => setPage('settings')}>Settings</button>
             <button className="menu-item" onClick={() => setPage('controls')}>Controls</button>

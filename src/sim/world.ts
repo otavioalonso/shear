@@ -13,6 +13,8 @@ import { DERELICT_CAMERAS, DERELICT_ID, MOSAIC_INSTRUMENT, MOSAIC_REQUIRES, plac
 import { FIXTURE_REACH, TELESCOPE_REACH, buildObservatory, cameraCrate, outerRadius, roomAt, toFixed, type Building } from './observatory'
 import { MAX_TARGETS, MAX_VISITS, SUN_AVOIDANCE, clearOfSun, gapAfter, nextUp, nextVisit, type Programme, type ProgrammeTarget } from './programme'
 import { SURVEY_SIZES, SURVEY_SLEW, fieldPointing, nextField, type Survey } from './survey'
+import { cleanBoard, newRun, type Board } from './circuit'
+import { PACK_AHEAD, PACK_REACH, benchPack, newPack, packPosition, type Pack } from './pack'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -33,6 +35,8 @@ export interface WorldState {
   universe: Universe
   bodies: Record<string, BodyParams>
   players: Record<string, PlayerState>
+  /** Each player's jetpack, on their back or on the ground (pack.ts). */
+  packs: Record<string, Pack>
   structures: Record<string, Structure>
   jobs: Record<string, Job>
   /** Observing programmes under way (programme.ts). */
@@ -180,10 +184,16 @@ export type Command =
   | { type: 'survey', player: string, id: string, structureId: string, filters: string[], exposure: number, across: number }
   /** Stop a survey; the fields taken are kept, and it can be taken up again. */
   | { type: 'stop-survey', player: string, id: string }
+  /** Put your jetpack down in front of you; pick it up again; and, while it is down and you are by it, change its board. */
+  | { type: 'drop-pack', player: string }
+  | { type: 'take-pack', player: string }
+  | { type: 'rewire', player: string, board: Board }
+  /** A way down for whoever's jetpack will not bring them: set down on the ground below them. */
+  | { type: 'rescue', player: string }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 9
+export const WORLD_SCHEMA = 10
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -194,6 +204,7 @@ export function createWorld(bodies: BodyParams[], universe: Universe = UNIVERSE_
     universe: { ...universe },
     bodies: Object.fromEntries(bodies.map(b => [b.id, b])),
     players: {},
+    packs: {},
     structures: {},
     jobs: {},
     programmes: {},
@@ -218,11 +229,13 @@ export function addPlayer(world: WorldState, id: string, bodyId: string, directi
   if (world.players[id]) throw new Error(`player ${id} already exists`)
   const player = createPlayer(id, bodyOf(world, bodyId), direction, worldTime(world))
   world.players[id] = player
+  world.packs[id] = newPack()
   return player
 }
 
 export function removePlayer(world: WorldState, id: string): void {
   delete world.players[id]
+  delete world.packs[id]
 }
 
 /**
@@ -234,14 +247,24 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
   const results = commands.map(c => applyCommand(world, c))
   const t = worldTime(world)
   for (const id of Object.keys(world.players).sort()) {
-    const player = world.players[id]
-    stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId), t, SIM_DT, undefined,
-      buildingsOn(world, player.bodyId), b => domeSlit(world, b))
+    const player = world.players[id], pack = world.packs[id], input = sanitizeInput(inputs[id], player)
+    // Nobody kneels at a jetpack that is not there.
+    if (input.hold && !nearPack(world, id)) delete input.hold
+    if (pack?.down) benchPack(pack, input.hold ? input : null, SIM_DT)
+    stepPlayer(player, input, bodyOf(world, player.bodyId), t, SIM_DT, undefined,
+      buildingsOn(world, player.bodyId), b => domeSlit(world, b), pack)
   }
   runProgrammes(world, world.tick + 1)
   runSurveys(world, world.tick + 1)
   world.tick++
   return results
+}
+
+/** Is this player's jetpack on the ground, and they within reach of it? */
+export function nearPack(world: WorldState, playerId: string): boolean {
+  const p = world.players[playerId], pack = world.packs[playerId]
+  const at = p && pack && packPosition(pack, bodyOf(world, p.bodyId), worldTime(world))
+  return !!at && at.distanceTo(load(p.pos)) <= PACK_REACH
 }
 
 /** The buildings on a body, in id order. */
@@ -511,6 +534,53 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       if (!ID_RE.test(cmd.knowledgeId)) return fail('bad id')
       const known = (world.knowledge[cmd.player] ??= [])
       if (!known.includes(cmd.knowledgeId)) known.push(cmd.knowledgeId)
+      return { ok: true }
+    }
+    case 'drop-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack || pack.down) return fail('you are not wearing it')
+      const body = bodyOf(world, player.bodyId), pos = load(player.pos)
+      const speed = load(player.vel).sub(corotatingVelocity(body, pos)).length()
+      if (!player.grounded || speed > PLAYER_PARAMS.walkSpeed + 1) return fail('stand on the ground first')
+      const at = toBodyFixed(body, t, pos), up = at.clone().normalize(), facing = toBodyFixed(body, t, load(player.heading))
+      facing.addScaledVector(up, -facing.dot(up)).normalize()
+      const floor = buildingsOn(world, player.bodyId).some(b => roomAt(b, at))
+      at.addScaledVector(facing, PACK_AHEAD)
+      // On a floor, level with your feet; outside, on the ground there, whatever its slope.
+      if (floor) at.addScaledVector(up, -PLAYER_PARAMS.radius)
+      else at.copy(body.terrain.surfacePoint(at.x, at.y, at.z))
+      pack.down = { p: store(at, [0, 0, 0]), facing: store(facing.negate(), [0, 0, 0]) }
+      return { ok: true }
+    }
+    case 'take-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.down) return fail('it is on your back')
+      if (!nearPack(world, cmd.player)) return fail('too far away')
+      delete pack.down
+      return { ok: true }
+    }
+    case 'rescue': {
+      if (player.grounded) return fail('you are on the ground')
+      const body = bodyOf(world, player.bodyId), at = toBodyFixed(body, t, load(player.pos)).normalize()
+      // Not through a roof: beside a building, if one stands there.
+      for (const b of buildingsOn(world, player.bodyId)) {
+        const o = load(b.origin), d = at.clone().multiplyScalar(o.length()).sub(o)
+        if (d.length() < 60) at.copy(o).addScaledVector(d.length() > 1 ? d.normalize() : load(b.x), 60).normalize()
+      }
+      const { pos, vel, grounded } = createPlayer(player.id, body, store(at, [0, 0, 0]), t)
+      Object.assign(player, { pos, vel, grounded })
+      delete player.flying
+      return { ok: true }
+    }
+    case 'rewire': {
+      const pack = world.packs[cmd.player], board = cleanBoard(cmd.board)
+      if (!pack?.down || !nearPack(world, cmd.player)) return fail('put it down in front of you first')
+      if (!board) return fail('that is no board')
+      // What is left as it was goes on as it was; only parts taken off forget.
+      const kept = new Set(board.parts.map(p => p.id)), was = pack.run
+      pack.board = board
+      pack.run = newRun()
+      for (const id of kept) { if (id in was.out) pack.run.out[id] = was.out[id]; if (id in was.mem) pack.run.mem[id] = was.mem[id] }
       return { ok: true }
     }
     case 'wait': {
@@ -862,6 +932,8 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
   },
   // 8 → 9: surveys.
   8: (w) => ({ ...w, schema: 9, surveys: {} }),
+  // 9 → 10: a jetpack each, with a board (pack.ts).
+  9: (w) => ({ ...w, schema: 10, packs: Object.fromEntries(Object.keys(w.players as object).map(id => [id, newPack()])) }),
 }
 
 export function serializeWorld(world: WorldState): string {
@@ -898,6 +970,11 @@ function validateWorld(w: Record<string, unknown>): void {
   for (const [id, p] of Object.entries(players!)) {
     if (p?.id !== id || !bodies![p.bodyId] || !isFiniteVec3(p.pos) || !isFiniteVec3(p.vel)
       || !isFiniteVec3(p.heading) || typeof p.grounded !== 'boolean') fail(`player ${id}`)
+  }
+  if (!isObj(w.packs)) fail('packs')
+  for (const [id, p] of Object.entries(w.packs as Record<string, Pack>)) {
+    if (!players![id] || !cleanBoard(p?.board) || !isObj(p.run?.out) || !isObj(p.run?.mem) || !isObj(p.push)
+      || (p.down && !(isFiniteVec3(p.down.p) && isFiniteVec3(p.down.facing)))) fail(`pack ${id}`)
   }
   for (const key of ['structures', 'jobs', 'programmes', 'surveys', 'progress', 'knowledge']) {
     if (!isObj(w[key])) fail(key)
