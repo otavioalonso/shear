@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
 import { ASTEROID } from './asteroid'
-import { PLAYER_PARAMS, createPlayer, sanitizeInput, stepPlayer } from './player'
+import { corotatingVelocity, toBodyFixed } from './body'
+import { PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer } from './player'
 import { findImpact } from './predict'
 import { load } from './vec'
 
@@ -13,22 +14,23 @@ describe('findImpact', () => {
       const s = createPlayer('p', ASTEROID, [-0.2, 0.9, 0.4])
       const u = load(s.pos).normalize()
       const east = new Vector3(0, 1, 0).cross(u).normalize()
-      const v = u.clone().multiplyScalar(up).addScaledVector(east, side)
       const p = load(s.pos).addScaledVector(u, 0.1)
+      const v = u.clone().multiplyScalar(up).addScaledVector(east, side).add(corotatingVelocity(ASTEROID, p))
       s.pos = [p.x, p.y, p.z]
       s.vel = [v.x, v.y, v.z]
       s.grounded = false
 
-      const pred = findImpact(load(s.pos), load(s.vel), ASTEROID, { contactRadius: PLAYER_PARAMS.radius })
+      const pred = findImpact(load(s.pos), load(s.vel), ASTEROID, { contactRadius: PLAYER_PARAMS.radius, t0: 0 })
       expect(pred.reason).toBe('impact')
 
       const input = sanitizeInput({ heading: [east.x, east.y, east.z] }, s)
       let steps = 0
-      while (!s.grounded && steps++ < 1e6) stepPlayer(s, input, ASTEROID)
-      const end = load(s.pos)
+      while (!s.grounded && steps < 1e6) stepPlayer(s, input, ASTEROID, steps++ * SIM_DT)
+      // Compare where on the body each says the player comes down.
+      const end = toBodyFixed(ASTEROID, steps * SIM_DT, load(s.pos))
       const actual = ASTEROID.terrain.surfacePoint(end.x, end.y, end.z)
-      expect(pred.landing!.distanceTo(actual)).toBeLessThan(0.3)
-      expect(Math.abs(pred.time! - steps / 120)).toBeLessThan(0.05)
+      expect(pred.landingFixed!.distanceTo(actual)).toBeLessThan(0.3)
+      expect(Math.abs(pred.time! - steps * SIM_DT)).toBeLessThan(0.05)
     })
   }
 

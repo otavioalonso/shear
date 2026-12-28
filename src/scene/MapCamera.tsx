@@ -4,6 +4,7 @@ import * as THREE from 'three'
 
 import type { Body } from '../sim/body'
 import { load } from '../sim/vec'
+import { setDepthRange } from './depthRange'
 import { game, localPlayer } from './game'
 
 /**
@@ -85,6 +86,7 @@ export default function MapCamera({ body }: { body: Body }) {
     )
     camera.up.set(0, 1, 0)
     camera.lookAt(0, 0, 0)
+    setDepthRange(camera, Math.max(1, o.distance * 1e-4), o.distance + 3 * R)
   })
 
   return null

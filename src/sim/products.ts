@@ -25,14 +25,38 @@ export interface DataProduct<T = unknown> {
   stage: StageRef
   inputs: string[]
   data: T
+  /** Quality checks from the stage that made it (derived from the data, so not part of the id). */
+  qa?: QA
   /** Who made this copy, and at which world tick. Not part of the id. */
   createdBy: string
   createdTick: number
 }
 
+/** A stage's verdict on its output: the diagnostics a player reads, and whether validation passed. */
+export interface QA {
+  passed: boolean
+  diagnostics: Diagnostic[]
+}
+
+/** One number or one plot on a workbench. */
+export type Diagnostic =
+  | { type: 'value', label: string, value: number | string, unit?: string, pass?: boolean, help?: string }
+  | {
+    type: 'curve', label: string, x: number[], y: number[], xLabel: string, yLabel: string, logX?: boolean
+    /** Draw x, y as separate measurements, not joined by a line. */
+    pointsOnly?: boolean
+    /** A model drawn over the measurements, e.g. a fit. */
+    fit?: { x: number[], y: number[] }
+    /** What `fit` is, if not a model fitted to them. */
+    fitLabel?: string
+    /** Magnitudes: brighter (smaller) at the top. */
+    magnitudes?: boolean
+  }
+
 export interface MakeProductOptions {
   stage: StageRef
   inputs?: string[]
+  qa?: QA
   createdBy: string
   createdTick: number
   schema?: number
@@ -52,6 +76,7 @@ export function makeProduct<T>(kind: string, data: T, opts: MakeProductOptions):
     stage: opts.stage,
     inputs,
     data,
+    ...(opts.qa ? { qa: opts.qa } : {}),
     createdBy: opts.createdBy,
     createdTick: opts.createdTick,
   }

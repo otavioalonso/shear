@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
-import { Stars } from '@react-three/drei'
+import { useRef, useState, useSyncExternalStore } from 'react'
+import { Canvas } from '@react-three/fiber'
 import * as THREE from 'three'
 
 import { createRunner } from '../sim/runner'
@@ -12,34 +11,24 @@ import MapCamera from './MapCamera'
 import HUD, { type HudHandle } from './HUD'
 import { game } from './game'
 import { loadOrCreateWorld } from './save'
+import SkyStars from './SkyStars'
+import MilkyWay from './MilkyWay'
+import Sun from './Sun'
+import Haze from './Haze'
+import Structures from './Structures'
+import Rocks from './Rocks'
+import Footprints from './Footprints'
+import SeatProjector from './SeatProjector'
+import Overlay from '../ui/Overlay'
+import Renderer from './render/Renderer'
+import { installLighting } from './render/lit'
+import { quality, settingsVersion, subscribeSettings } from './settings'
 
-/**
- * Background stars. They are centred on the camera so they never show
- * parallax, and drawn first without depth so anything in the scene covers
- * them, however far away it is (the map camera can sit beyond the star
- * shell's radius).
- */
-function BackgroundStars() {
-  const ref = useRef<THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>>(null)
-  useEffect(() => {
-    const stars = ref.current
-    if (!stars) return
-    // drei flags the material transparent, which would draw it after the
-    // terrain; as the first opaque object it is painted over instead.
-    stars.material.transparent = false
-    stars.renderOrder = -1000
-    stars.material.depthTest = false
-    stars.material.depthWrite = false
-    stars.frustumCulled = false
-  }, [])
-  useFrame(({ camera }) => {
-    if (ref.current) ref.current.position.copy(camera.position)
-  })
-  return <Stars ref={ref} radius={5000} depth={500} count={5000} factor={7} fade />
-}
+installLighting()
 
 export default function PlanetScene() {
   const hudRef = useRef<HudHandle>(null)
+  useSyncExternalStore(subscribeSettings, settingsVersion)
   const [runner] = useState(() => createRunner(loadOrCreateWorld(game.localId)))
   game.runner = runner
   const body = bodyOf(runner.world, runner.world.players[game.localId].bodyId)
@@ -47,23 +36,33 @@ export default function PlanetScene() {
   return (
     <div className="planet-canvas">
       <Canvas
+        dpr={Math.min(quality().maxDpr, window.devicePixelRatio)}
+        gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
         camera={{ near: 0.1, far: 200000 }}
         onCreated={(state) => {
-          state.gl.setClearColor(new THREE.Color('rgba(7, 29, 100, 1)'))
+          // No air: the sky is black, day or night.
+          state.gl.setClearColor(new THREE.Color('#000000'))
+          // In development, the renderer and scene for tools and browser tests.
+          if (import.meta.env.DEV) (window as unknown as { __three: unknown }).__three = state
         }}>
-        {/* player camera is driven by Player component */}
-        <ambientLight intensity={0.3} />
-        <hemisphereLight groundColor={'#6B4A2A'} intensity={0.4} />
-        <directionalLight position={[60, 120, 40]} intensity={2.2} />
-        <directionalLight position={[-80, -100, -60]} intensity={0.7} />
-        <BackgroundStars />
-        <ProceduralPlanet body={body} />
-        {/* Player first: the components after it read the state it writes each frame */}
+        {/* Player first: everything after it reads the time, position and camera it sets each frame */}
         <Player runner={runner} hudRef={hudRef} />
+        <MilkyWay body={body} />
+        <SkyStars body={body} />
+        <Sun body={body} />
+        <Haze body={body} />
+        <ProceduralPlanet body={body}>
+          <Structures bodyId={body.id} />
+          <Rocks body={body} />
+          <Footprints body={body} />
+        </ProceduralPlanet>
+        <SeatProjector />
         <Trajectory body={body} />
         <MapCamera body={body} />
+        <Renderer body={body} />
       </Canvas>
       <HUD ref={hudRef} />
+      <Overlay />
     </div>
   )
 }
