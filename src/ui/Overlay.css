@@ -222,6 +222,7 @@
 .plot .dot:hover { fill: #fff; }
 .findings { align-self: stretch; width: 100%; overflow: auto; padding: 12px 16px; box-sizing: border-box; }
 .findings .kv { width: auto; }
+.findings .map canvas { display: block; width: min(100%, 560px); margin-bottom: 10px; }
 .findings .plots { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; }
 
 /* Observing programmes. */

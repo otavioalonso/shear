@@ -4,6 +4,7 @@ import { withFilter, type Instrument } from '../sim/optics/instrument'
 import { synthesize } from '../sim/optics/synthesize'
 import { MASK, type Image } from '../sim/pipeline/image'
 import { backgroundMap, median, robustStats, stackMedian } from '../sim/pipeline/imageops'
+import { STAMP } from '../sim/pipeline/shapes'
 import { runStage, type StageContext } from '../sim/pipeline/stage'
 import { makeProduct, type DataProduct, type Diagnostic } from '../sim/products'
 import type { seedRandom } from '../sim/random'
@@ -24,12 +25,41 @@ import { localBackground, momentSigma, spreadModel } from './stages/astrometry'
  * What the player did by hand for the one-chip camera, the data system does
  * for every chip and filter, with the same stages.
  */
-const VERSION = '1'
+const VERSION = '2'
 
 /** Pixels on a side added up for the picture of a chip. */
 const BINNING = 2
 /** Pixels: the sky under the picture is smooth on this scale, so that the glow of large galaxies stays. */
 const PREVIEW_MESH = 256
+
+/**
+ * Galaxy shapes need the pixels themselves. Whole frames are too large to
+ * keep, so of every source this many times its error or brighter a small
+ * cut-out is, as the Dark Energy Survey's data files do (MEDS: Jarvis et al.
+ * 2016, MNRAS 460, 2245), in the filters that see faint galaxies best.
+ */
+const STAMP_SNR = 10
+export const SHAPE_FILTERS = ['r', 'i']
+
+/** The cut-outs of a chip's sources (numbers in `rows`), sky subtracted. */
+function cutOut(img: Image, src: SourceCatalog, sky: Float32Array, first: number, into: { source: number[], step: number[], pixels: Int16Array[] }) {
+  const { width: w, height: h, pixels } = img, half = STAMP / 2
+  for (let i = 0; i < src.x.length; i++) {
+    const x0 = Math.round(src.x[i]) - half, y0 = Math.round(src.y[i]) - half
+    if (src.flags[i] & (MASK.SATURATED | MASK.EDGE) || src.flux[i] < STAMP_SNR * src.fluxErr[i]) continue
+    if (x0 < 0 || y0 < 0 || x0 + STAMP > w || y0 + STAMP > h) continue
+    const values = new Float32Array(STAMP * STAMP)
+    let most = 0
+    for (let y = 0; y < STAMP; y++) for (let x = 0; x < STAMP; x++) {
+      const k = (y0 + y) * w + x0 + x, v = pixels[k] - sky[k]
+      values[y * STAMP + x] = v
+      if (Math.abs(v) > most) most = Math.abs(v)
+    }
+    // As fine as 16 bits allow: a thousandth of the noise for a faint source.
+    const step = Math.max(most / 32000, 1e-6)
+    into.source.push(first + i); into.step.push(step); into.pixels.push(Int16Array.from(values, v => Math.round(v / step)))
+  }
+}
 
 interface Site { universe: Universe, body: Body, job: Job, instrument: Instrument, sky: SkyModel }
 interface Meta { createdBy: string, createdTick: number }
@@ -114,9 +144,8 @@ export function calibrateMosaic({ universe, body, job, instrument, sky }: Site, 
 }
 
 /** The picture of a chip, small: sky subtracted, blocks of pixels added up, 16 bits deep. */
-function previewOf(img: Image): MosaicChip['preview'] {
+function previewOf(img: Image, sky: Float32Array): MosaicChip['preview'] {
   const { width: w, height: h, pixels } = img
-  const sky = backgroundMap(pixels, w, h, PREVIEW_MESH, img.mask)
   const pw = Math.floor(w / BINNING), ph = Math.floor(h / BINNING)
   const sum = new Float32Array(pw * ph)
   for (let y = 0; y < ph * BINNING; y++) for (let x = 0; x < pw * BINNING; x++) {
@@ -178,6 +207,7 @@ export function reduceMosaic(
 
   const cols = { chip: [] as number[], x: [] as number[], y: [] as number[], ra: [] as number[], dec: [] as number[],
     flux: [] as number[], fluxErr: [] as number[], spread: [] as number[], spreadErr: [] as number[], flags: [] as number[] }
+  const stamps = { source: [] as number[], step: [] as number[], pixels: [] as Int16Array[] }
   let startJD = 0, saturated = 0, aperture = 0, pixelScale = 0
   const chips: MosaicChip[] = []
   const lost: number[] = []
@@ -207,6 +237,8 @@ export function reduceMosaic(
     const sigmas = bright.map(i => momentSigma(img.pixels, nx, ny, src.x[i], src.y[i], 6,
       localBackground(img.pixels, nx, ny, src.x[i], src.y[i], 8, 14, img.mask))).filter(Number.isFinite).sort((a, b) => a - b)
     const sigma = sigmas.length ? sigmas[Math.floor(sigmas.length / 4)] : aperture / 2.3548
+    const smooth = backgroundMap(img.pixels, nx, ny, PREVIEW_MESH, img.mask)
+    if (SHAPE_FILTERS.includes(inst.filter.name)) cutOut(img, src, smooth, cols.x.length, stamps)
     const scale = 10 ** (-0.4 * (sky2.zeroPoint - AB_NJY)) / job.request.exposure // nJy per electron
     for (let i = 0; i < src.x.length; i++) {
       const [spread, spreadErr] = spreadModel(img.pixels, nx, ny, src.x[i], src.y[i], sigma,
@@ -224,7 +256,7 @@ export function reduceMosaic(
       astrometricRms: sky2.astrometricRms, zeroPoint: sky2.zeroPoint, zeroPointScatter: sky2.zeroPointScatter,
       background: src.background, noise: src.noise, fwhm: 2.3548 * sigma * pixelScale,
       depth: sky2.zeroPoint - 2.5 * Math.log10((5 * inAperture) / job.request.exposure),
-      preview: previewOf(img),
+      preview: previewOf(img, smooth),
     })
   })
   // A chip that could not be tied to the sky is left out: the numbering of those kept must match their sources'.
@@ -250,7 +282,14 @@ export function reduceMosaic(
       flux: Float32Array.from(cols.flux), fluxErr: Float32Array.from(cols.fluxErr),
       spread: Float32Array.from(cols.spread), spreadErr: Float32Array.from(cols.spreadErr), flags: Uint8Array.from(cols.flags),
     },
+    ...(stamps.source.length ? { stamps: { size: STAMP, source: Uint32Array.from(stamps.source), step: Float32Array.from(stamps.step), pixels: joined(stamps.pixels) } } : {}),
   }, { stage: stageOf('reduce-mosaic', job, inst), inputs: [calibration.id], qa: { passed: all, diagnostics }, ...meta })
+}
+
+function joined(parts: Int16Array[]): Int16Array {
+  const out = new Int16Array(parts.length * STAMP * STAMP)
+  parts.forEach((p, k) => out.set(p, k * STAMP * STAMP))
+  return out
 }
 
 /** An exposure's chips side by side, as they sit in the camera, in the pixels of their pictures; NaN between them. */

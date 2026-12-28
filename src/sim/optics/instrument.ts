@@ -17,6 +17,16 @@ export interface Instrument {
   filter: Filter
   opticalBlur: number     // arcsec, Gaussian σ of the optics' aberrations
   pointingJitter: number  // arcsec, Gaussian σ of mount jitter during an exposure
+  /**
+   * How far from round star images are: δ = (Qa − Qb)/(Qa + Qb), Q their
+   * second moments along the long and short axes; about twice their
+   * ellipticity (a − b)/(a + b). `astigmatism`: at the corner of the field,
+   * pointing away from the optical axis and growing as the distance from it
+   * squared (third-order astigmatism, a little out of focus). `trailing`: σ
+   * of each component of what imperfect guiding adds, the same all over a
+   * frame and different in the next. Without it, images are round.
+   */
+  imageShape?: { astigmatism: number, trailing: number }
   pointingError: number   // deg, σ of the error in where the mount reports it points
   rotationError: number   // deg, σ of the error in the reported field rotation
   detector: Detector      // each chip, for a mosaic
@@ -69,6 +79,18 @@ export function chipPointing(inst: Instrument, p: Pointing, chip: number | undef
   const local = tangentPlane(ra / DEG, dec / DEG)
   const [xi, eta] = toStandard(local, at(c.x, c.y + 100))!
   return { ra: ra / DEG, dec: dec / DEG, rotation: Math.atan2(xi, eta) / DEG }
+}
+
+/**
+ * How star images are stretched at (x, y), pixels from the optical axis:
+ * (Qxx − Qyy, 2 Qxy) / (Qxx + Qyy) on the detector, of the part of the blur
+ * that aberrations and jitter make (diffraction and the square pixels, round,
+ * dilute it: by a sixth for the mosaic camera). `trail`: this frame's guiding.
+ */
+export function imageShapeAt(inst: Instrument, x: number, y: number, trail: readonly [number, number] = [0, 0]): [number, number] {
+  if (!inst.imageShape) return [0, 0]
+  const a = inst.imageShape.astigmatism / fieldReach(inst) ** 2
+  return [a * (x * x - y * y) + trail[0], 2 * a * x * y + trail[1]]
 }
 
 /** Where a camera points: field centre and position angle of +y, east of north, deg. */

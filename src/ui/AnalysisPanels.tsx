@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { DataProduct, Diagnostic } from '../sim/products'
 import { describe, isAutomatic, shortId, telescopeName } from './describe'
 import ImageView from './ImageView'
+import { isPicture } from './picture'
 import Plot from './Plot'
 import { MIN_PAIRS } from '../content/stages/plate-solve'
 import PlateChart from './PlateChart'
@@ -63,6 +64,7 @@ function Findings({ product }: { product: DataProduct }) {
   return (
     <div className="findings">
       <h3>{describe(product)}</h3>
+      {isPicture(product) && <div className="map"><ImageView product={product} /></div>}
       <Numbers diagnostics={d} />
       <div className="plots">{d.map(c => c.type === 'curve' && <Plot key={c.label} curve={c} />)}</div>
     </div>
@@ -70,7 +72,8 @@ function Findings({ product }: { product: DataProduct }) {
 }
 
 const PLOTTED: string[] = [KIND.LIGHT_CURVES, KIND.VARIABLE_CATALOG, KIND.PERIOD_LUMINOSITY, KIND.GALAXY_DISTANCE,
-  KIND.MOSAIC_CALIBRATION, KIND.COLOUR_CATALOG, KIND.PHOTOMETRIC_REDSHIFTS]
+  KIND.MOSAIC_CALIBRATION, KIND.COLOUR_CATALOG, KIND.PHOTOMETRIC_REDSHIFTS,
+  KIND.PSF_MODEL, KIND.SHAPE_CATALOG, KIND.SHEAR_TEST, KIND.MASS_MAP]
 
 /** The selected product: an image (catalogs drawn over theirs), or its plots. */
 export function ViewerPanel({ wb }: { wb: WorkbenchState }) {

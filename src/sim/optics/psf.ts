@@ -12,15 +12,24 @@ import { pixelScaleArcsec, type Instrument } from './instrument'
  * sub-pixel offsets, and a star is drawn by interpolating between the four
  * nearest: its centre is then exact, at the cost of a blur of at most
  * 0.5/S pixel, in quadrature (0.1 pixel for S = 5: half a per cent of the
- * size of a 2-pixel star). Each stamp is (2R + 1)² pixels and sums to 1 (light in
+ * size of a 2-pixel star; S = 10, and a quarter of that, for cameras used to
+ * measure shapes). Each stamp is (2R + 1)² pixels and sums to 1 (light in
  * the Airy wings beyond R pixels, well under 1 %, is folded back in).
  * Monochromatic: the real pattern blurs over the filter's width.
+ *
+ * Images that are not round (Instrument.imageShape): the Gaussian's
+ * covariance is then s² (1 + δ₁, δ₂; δ₂, 1 − δ₁), and since blurring by a
+ * little more covariance dC adds ½ Σ dCij ∂i∂j to an image, the PSF is the
+ * round one plus δ₁ and δ₂ times two fixed patterns. What this leaves out
+ * is of order δ²: 0.4 % of it at δ = 0.06.
  */
 export interface PsfModel {
   radius: number          // R, pixels
   size: number            // 2R + 1
   sub: number             // S
   stamps: Float32Array[]  // [k * S + l] for x offset k, y offset l
+  /** What each unit of δ₁ and δ₂ adds, likewise; only for instruments with an imageShape. */
+  stretch?: [Float32Array[], Float32Array[]]
   fwhm: number            // arcsec, of the continuous PSF before pixelisation
 }
 
@@ -37,9 +46,9 @@ export function airy(theta: number, D: number, lambda: number, eps = 0): number 
 
 const cache = new Map<string, PsfModel>()
 
-export function buildPsf(inst: Instrument, sub = 5): PsfModel {
+export function buildPsf(inst: Instrument, sub = inst.imageShape ? 10 : 5): PsfModel {
   const key = JSON.stringify([inst.aperture, inst.obstruction, inst.focalLength, inst.filter.lambdaEff,
-    inst.opticalBlur, inst.pointingJitter, inst.detector.pixelSize, sub])
+    inst.opticalBlur, inst.pointingJitter, inst.detector.pixelSize, sub, !!inst.imageShape])
   const hit = cache.get(key)
   if (hit) return hit
 
@@ -126,43 +135,60 @@ export function buildPsf(inst: Instrument, sub = 5): PsfModel {
     return { at: at + R, here: Math.min(1, ((at + 1 - lo) * p) / h) }
   })
   const shares = Array.from({ length: sub }, (_, k) => share(k))
-  const stamps: Float32Array[] = []
-  for (const sx of shares) {
-    // Along x first, then along y.
-    const rows = new Float64Array(G * size)
-    for (let j = 0; j < G; j++) {
-      for (let i = 0; i < G; i++) {
-        const { at, here } = sx[i], v = grid[j * G + i]
-        if (at >= 0 && at < size) rows[j * size + at] += v * here
-        if (at + 1 >= 0 && at + 1 < size) rows[j * size + at + 1] += v * (1 - here)
-      }
-    }
-    for (const sy of shares) {
-      const stamp = new Float64Array(size * size)
+  /** The stamps of an image on the fine grid, each divided by its `norm` (or its own sum). */
+  const pixelise = (grid: Float64Array, norm?: number[]) => {
+    const stamps: Float32Array[] = [], sums: number[] = []
+    for (const sx of shares) {
+      // Along x first, then along y.
+      const rows = new Float64Array(G * size)
       for (let j = 0; j < G; j++) {
-        const { at, here } = sy[j]
-        for (let x = 0; x < size; x++) {
-          const v = rows[j * size + x]
-          if (at >= 0 && at < size) stamp[at * size + x] += v * here
-          if (at + 1 >= 0 && at + 1 < size) stamp[(at + 1) * size + x] += v * (1 - here)
+        for (let i = 0; i < G; i++) {
+          const { at, here } = sx[i], v = grid[j * G + i]
+          if (at >= 0 && at < size) rows[j * size + at] += v * here
+          if (at + 1 >= 0 && at + 1 < size) rows[j * size + at + 1] += v * (1 - here)
         }
       }
-      let total = 0
-      for (const v of stamp) total += v
-      stamps.push(Float32Array.from(stamp, (v) => v / total))
+      for (const sy of shares) {
+        const stamp = new Float64Array(size * size)
+        for (let j = 0; j < G; j++) {
+          const { at, here } = sy[j]
+          for (let x = 0; x < size; x++) {
+            const v = rows[j * size + x]
+            if (at >= 0 && at < size) stamp[at * size + x] += v * here
+            if (at + 1 >= 0 && at + 1 < size) stamp[(at + 1) * size + x] += v * (1 - here)
+          }
+        }
+        let total = 0
+        for (const v of stamp) total += v
+        sums.push(total)
+        if (norm) total = norm[sums.length - 1]
+        stamps.push(Float32Array.from(stamp, (v) => v / total))
+      }
     }
+    return { stamps, sums }
   }
-
+  const { stamps, sums } = pixelise(grid)
   const model: PsfModel = { radius: R, size, sub, stamps, fwhm }
+  if (inst.imageShape) {
+    // ½ s² (∂xx − ∂yy) and s² ∂xy of the image, by differences.
+    const d1 = new Float64Array(G * G), d2 = new Float64Array(G * G), q = (sigma / h) ** 2
+    for (let j = 1; j < G - 1; j++) for (let i = 1; i < G - 1; i++) {
+      const k = j * G + i
+      d1[k] = 0.5 * q * (grid[k + 1] + grid[k - 1] - grid[k + G] - grid[k - G])
+      d2[k] = 0.25 * q * (grid[k + G + 1] + grid[k - G - 1] - grid[k + G - 1] - grid[k - G + 1])
+    }
+    model.stretch = [pixelise(d1, sums).stamps, pixelise(d2, sums).stamps]
+  }
   cache.set(key, model)
   return model
 }
 
 /**
  * Add `flux` spread by the PSF, centred at pixel (x, y), into a row-major
- * image of width w and height h.
+ * image of width w and height h. `shape`: how far from round it is there
+ * (imageShapeAt).
  */
-export function addPsf(psf: PsfModel, img: Float32Array | Float64Array, w: number, h: number, x: number, y: number, flux: number): void {
+export function addPsf(psf: PsfModel, img: Float32Array | Float64Array, w: number, h: number, x: number, y: number, flux: number, shape?: readonly [number, number]): void {
   // Stamps sit at pixel offsets −0.5 + (k + 0.5)/S: number them on across pixels, and split between neighbours.
   const S = psf.sub, R = psf.radius
   const u = (x + 0.5) * S - 0.5, v = (y + 0.5) * S - 0.5
@@ -174,13 +200,15 @@ export function addPsf(psf: PsfModel, img: Float32Array | Float64Array, w: numbe
       const part = flux * wu * wv
       if (part === 0) continue
       const stamp = psf.stamps[k * S + l]
+      const bent = shape && psf.stretch, s1 = bent?.[0][k * S + l], s2 = bent?.[1][k * S + l]
       for (let j = 0; j < psf.size; j++) {
         const yy = cy + j - R
         if (yy < 0 || yy >= h) continue
         for (let i = 0; i < psf.size; i++) {
           const xx = cx + i - R
           if (xx < 0 || xx >= w) continue
-          img[yy * w + xx] += part * stamp[j * psf.size + i]
+          const q = j * psf.size + i
+          img[yy * w + xx] += part * (bent ? stamp[q] + shape[0] * s1![q] + shape[1] * s2![q] : stamp[q])
         }
       }
     }

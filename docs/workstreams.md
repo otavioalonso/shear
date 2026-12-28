@@ -40,8 +40,13 @@ playable end to end. Everything below builds on it.
   stars to V = 25. Their colours in g, r, i, z come from measured spectra of
   six types, redshifted (`colours.data.ts`, built by
   `tools/data/build_colours.py`). Eight deep fields hold an old redshift
-  survey (`fields.ts`). Not yet: clustering, shear, spiral arms, and the bright
-  named galaxies from a real catalog (OpenNGC).
+  survey (`fields.ts`). Ten real clusters of galaxies with their published
+  masses (`clusters.ts`, from Sereno's LC² compilation) bend, stretch and
+  magnify everything behind them (`lensing.ts`, NFW halos in
+  `cosmology/nfw.ts`). Not yet: clustering, cosmic shear and the hidden
+  cosmology (clusters use a fixed H0 = 70, Ωm = 0.3, that of their published
+  masses), spiral arms, and the bright named galaxies from a real catalog
+  (OpenNGC).
 - **Plan:** luminosity function and n(z); Sérsic profiles with size–magnitude
   relations; intrinsic ellipticities; a lognormal convergence field with the
   power spectrum of the hidden cosmology (w₀, wₐ, Ωₘ, σ₈ drawn per universe);
@@ -151,9 +156,20 @@ playable end to end. Everything below builds on it.
 ### A2. Weak-lensing stages
 - **Depends on:** S2.
 - **Owns:** new files in `src/content/stages/`.
-- **Plan:** star–galaxy separation, PSF modelling with ρ-statistics, shape
-  measurement, metacalibration (shear responses including selection),
-  image simulations to measure m and c, tomographic binning.
+- **Done:** the campaign What You Cannot See (`dark-matter.ts`): `psf-model`
+  (a polynomial over the field for every Fourier mode, checked on reserved
+  stars), `galaxy-shapes` (metacalibration with shape and selection
+  response, `src/sim/pipeline/shapes.ts`, over several exposures at once),
+  `shear-test` (image simulations, `shearsim.ts`) and `dark-matter-map`
+  (Kaiser–Squires map, NFW fit, 45° test). Exposures in r and i keep
+  cut-outs of their sources for this. Measured: m between −1 and +0.4 % on isolated
+  galaxies in 300 s exposures; 3 ± 2 % with the crowding of the whole
+  simulated sky; the masses of three clusters within 1.4σ of the true ones,
+  with errors of 20 to 40 %.
+- **Next:** neighbours modelled and subtracted instead of dropped, ρ-statistics
+  and leakage tests for many fields, tomographic binning, detection inside
+  metacalibration (Sheldon et al. 2020), which should take out what crowding
+  leaves.
 - **Done when:** on image simulations with known shear, |m| < 1 % and the
   contract tests pass.
 

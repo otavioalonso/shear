@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { mosaicCalibration } from '../content/mosaic'
 import type { Instrument } from '../sim/optics/instrument'
 import { submit } from '../sim/runner'
-import { SURVEY_RADIUS } from '../sim/sky/fields'
+import { CLUSTER_SURVEY, SURVEY_RADIUS } from '../sim/sky/fields'
 import { FOCUSER_RANGE, SPLITS, durationOf } from '../sim/world'
 import { game, toast } from '../scene/game'
 import { hours, telescopeStatus, type Observing } from './observing'
@@ -10,6 +10,8 @@ import { hours, telescopeStatus, type Observing } from './observing'
 /** Seconds of the lamp that fill this camera's pixels a third of the way. */
 const FLAT_EXPOSURE = 5
 const SCIENCE_EXPOSURE = 120
+/** In 600 s the 4 m sees some 13 galaxies to the square arcminute well enough to measure their shapes. */
+const SHAPE_EXPOSURE = 600
 
 /** The controls of a mosaic camera: which filters, and a field of the sky or a calibration set. */
 export default function MosaicPanel({ obs, instrument }: { obs: Observing, instrument: Instrument }) {
@@ -68,7 +70,11 @@ export default function MosaicPanel({ obs, instrument }: { obs: Observing, instr
       {frame === 'science' && <>
         <label>Point at <select value={field?.name ?? ''} onChange={e => { const m = marks.find(x => x.name === e.target.value); if (m) setAim(m) }}>
           {!field && <option value="">the point you chose on the chart</option>}
-          {marks.map(f => <option key={f.name} value={f.name}>{f.label}</option>)}
+          {[false, true].map(c => (
+            <optgroup key={+c} label={c ? 'Clusters of galaxies' : 'Deep fields'}>
+              {marks.filter(f => !!f.cluster === c).map(f => <option key={f.name} value={f.name}>{f.label}</option>)}
+            </optgroup>
+          ))}
         </select></label>
         <label>Exposure per filter (s) <input type="number" min={1} max={1800} step={1} value={exposure}
           onChange={e => setExposure(Math.max(1, Math.min(1800, Number(e.target.value) || 1)))} /></label>
@@ -77,11 +83,14 @@ export default function MosaicPanel({ obs, instrument }: { obs: Observing, instr
         <label>Focuser (mm) <input type="number" min={FOCUSER_RANGE[0]} max={FOCUSER_RANGE[1]} step={0.01} value={focuser}
           onChange={e => setFocuser(+Math.max(FOCUSER_RANGE[0], Math.min(FOCUSER_RANGE[1], Number(e.target.value) || 0)).toFixed(3))} /></label>
       )}
+      {frame === 'science' && field?.cluster && exposure < SHAPE_EXPOSURE && (
+        <p className="note">To see how the cluster bends the light of the faint galaxies behind it, give it {SHAPE_EXPOSURE} s or more.</p>
+      )}
       {s.condition && s.condition.dust > 0 && <p className="note bad">The mirror is dusty: about {Math.round(s.condition.dust * 100)} % of it is covered. Go up to it and press C to clean it.</p>}
       {frame === 'science' && missing.length > 0 && <p className="note bad">No calibration set in {missing.join(', ')} yet: these exposures wait until you take one.</p>}
       <table className="kv"><tbody>
         {frame === 'science' && <>
-          {field && <tr><td>Redshifts on record</td><td>within {SURVEY_RADIUS}° of its centre</td></tr>}
+          {field && <tr><td>Redshifts on record</td><td>within {field.cluster ? `${Math.round(CLUSTER_SURVEY.radius * 60)}′` : `${SURVEY_RADIUS}°`} of its centre</td></tr>}
         </>}
         <tr><td>Takes</td><td>{hours(time)}</td></tr>
       </tbody></table>

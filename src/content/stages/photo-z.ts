@@ -62,7 +62,7 @@ function logPrior(mag: number): Float64Array {
  */
 export const stage: Stage = {
   id: 'photo-z',
-  version: '1',
+  version: '2',
   name: 'Photometric redshifts',
   description:
     'A galaxy\'s light reaches us stretched by the expansion of space, more the farther it is, and that changes its '
@@ -73,6 +73,8 @@ export const stage: Stage = {
       help: 'Fainter galaxies are more, and farther, but their colours are noisier and their redshifts worse.' },
     prior: { type: 'boolean', label: 'Use the magnitude too', default: true,
       help: 'Bright galaxies are rarely very far. Without this, some nearby and some distant galaxies of the same colour are confused.' },
+    odds: { type: 'number', label: 'Leave out those less sure than', default: 0, min: 0, max: 0.95, step: 0.05,
+      help: 'Some galaxies\' colours fit two redshifts, near and far. This is the least probability (Benítez\'s odds) that the true one is close to the best.' },
     floor: { type: 'number', label: 'Least error of a flux', default: 2, min: 0, max: 20, step: 0.5, unit: '%',
       help: 'Zero points and spectra are never perfect. Without a floor, bright galaxies trust them too much.' },
   },
@@ -96,13 +98,14 @@ export const stage: Stage = {
       return p
     }
     const limit = params.limit as number, floor = (params.floor as number) / 100
-    const chosen: number[] = []
+    let chosen: number[] = []
     for (let k = 0; k < cat.star.length; k++) {
       if (!cat.star[k] && !(cat.flags[k] & (MASK.SATURATED | MASK.COSMIC | MASK.EDGE)) && abMagnitude(cat.flux[iBand][k]) < limit) chosen.push(k)
     }
-    const n = chosen.length
-    const out: PhotometricRedshifts = {
-      catalog: product.id, field: cat.field, index: Uint32Array.from(chosen), redshift: new Float32Array(n), low: new Float32Array(n),
+    let n = chosen.length
+    let out: PhotometricRedshifts = {
+      catalog: product.id, field: cat.field, index: Uint32Array.from(chosen),
+      ra: Float64Array.from(chosen, k => cat.ra[k]), dec: Float64Array.from(chosen, k => cat.dec[k]), redshift: new Float32Array(n), low: new Float32Array(n),
       high: new Float32Array(n), type: new Float32Array(n), odds: new Float32Array(n), nz: new Array(Math.round(Z_MAX / BIN)).fill(0), dz: BIN,
     }
     const log = new Float64Array(NT * NZ), p = new Float64Array(NZ)
@@ -136,11 +139,20 @@ export const stage: Stage = {
         if (sum < 0.84 && sum + p[j] >= 0.84) high = j * DZ
         sum += p[j]
         if (Math.abs(j * DZ - z) <= 0.06 * (1 + z) + 1e-9) odds += p[j]
-        out.nz[Math.min(out.nz.length - 1, Math.floor((j * DZ) / BIN + 1e-9))] += p[j]
       }
+      if (odds >= (params.odds as number)) for (let j = 0; j < NZ; j++) out.nz[Math.min(out.nz.length - 1, Math.floor((j * DZ) / BIN + 1e-9))] += p[j]
       out.redshift[g] = z; out.low[g] = low; out.high[g] = high; out.odds[g] = odds
       out.type[g] = Math.floor(best / NZ) / PER_TYPE
     })
+    const sure = [...chosen.keys()].filter(g => out.odds[g] >= (params.odds as number))
+    if (sure.length < n) {
+      const of = (a: Float32Array) => Float32Array.from(sure, g => a[g]), at = (a: Float64Array) => Float64Array.from(sure, g => a[g])
+      out = {
+        ...out, index: Uint32Array.from(sure, g => chosen[g]), ra: at(out.ra!), dec: at(out.dec!), redshift: of(out.redshift),
+        low: of(out.low), high: of(out.high), type: of(out.type), odds: of(out.odds),
+      }
+      chosen = [...out.index]; n = sure.length
+    }
     out.nz = out.nz.map(v => +v.toFixed(2))
 
     // Against the spectroscopic survey, where there is one.
@@ -164,10 +176,11 @@ export const stage: Stage = {
         { type: 'value', label: 'Galaxies', value: n },
         { type: 'value', label: 'Typical redshift', value: n ? +median(out.redshift).toFixed(2) : '—' },
         { type: 'value', label: 'With a measured redshift', value: spec.length, pass: enough,
-          help: 'Galaxies here that a spectrograph has measured. Only the deep fields have them, and without them nothing can be checked.' },
+          help: 'Galaxies here that a spectrograph has measured. Only the deep fields and the great clusters have them, and without them nothing can be checked.' },
         { type: 'value', label: 'Bias', value: shown(bias, 4), pass: Math.abs(bias) < 0.02, help: 'The median of Δz = (photometric − measured) / (1 + measured).' },
         { type: 'value', label: 'Scatter (68 %)', value: shown(sigma, 3), pass: sigma < 0.1, help: 'Two thirds of the Δz are within this of the median.' },
-        { type: 'value', label: 'Failures (|Δz| > 0.15)', value: shown(100 * failed, 1), unit: '%', pass: failed < 0.2 },
+        { type: 'value', label: 'Failures (|Δz| > 0.15)', value: shown(100 * failed, 1), unit: '%', pass: failed < 0.2,
+          help: 'Mostly galaxies whose colours fit two redshifts. Leaving out the unsure ones helps.' },
         ...(plot.length ? [{ type: 'curve' as const, label: 'Photometric against measured', x: plot.map(s => +s.z.toFixed(3)), y: plot.map(s => +s.phot.toFixed(3)),
           xLabel: 'measured redshift', yLabel: 'photometric redshift', pointsOnly: true, fit: { x: [0, 1.5], y: [0, 1.5] }, fitLabel: 'the line where both agree' }] : []),
         { type: 'curve', label: 'How many, how far', x: out.nz.map((_, k) => +((k + 0.5) * BIN).toFixed(2)), y: out.nz.map(v => Math.round(v)),

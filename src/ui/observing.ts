@@ -7,14 +7,14 @@ import { SIM_DT } from '../sim/player'
 import { fieldWidth } from '../sim/optics/instrument'
 import { altitudeAt, bodyOf, canOperate, worldTime, type WorldState } from '../sim/world'
 import { game } from '../scene/game'
-import { deepFields, nearbyStars } from './targets'
+import { mosaicFields, nearbyStars } from './targets'
 import { useTick } from './useUi'
 
 /** Where a telescope is to point, ICRS deg; `name` if it is one of the marked targets. */
 export interface Aim { ra: number, dec: number, name?: string }
 
 /** Something with a name to point at. */
-export interface Mark extends Aim { name: string, label: string, /** An exposure to begin with, s. */ exposure?: number }
+export interface Mark extends Aim { name: string, label: string, /** An exposure to begin with, s. */ exposure?: number, /** A cluster of galaxies? */ cluster?: boolean }
 
 /** Telescopes stop here, deg above the horizon (sim/world.ts, 'observe'). */
 export const LOWEST = 5
@@ -76,7 +76,7 @@ export function useObserving(structureId: string) {
   const marks = useMemo<Mark[]>(() => {
     if (!scope || !instrument || !sky) return []
     if (instrument.chips) {
-      return deepFields(world, scope).map(f => ({ name: f.name, ra: f.ra, dec: f.dec, label: `${f.name}, ${f.note}${f.rises > 0 ? ` (up in ${hours(f.rises)})` : ''}` }))
+      return mosaicFields(world, scope).map(f => ({ name: f.name, ra: f.ra, dec: f.dec, cluster: f.cluster, label: `${f.name}, ${f.note}${f.rises > 0 ? ` (up in ${hours(f.rises)})` : ''}` }))
     }
     return nearbyStars(sky, julianDate(world.universe.epochJD, worldTime(world)), instrument)
       .map(s => ({ name: s.id, ra: s.ra, dec: s.dec, label: s.label, exposure: s.exposure }))

@@ -23,6 +23,10 @@ const filters = BANDS.map(b => ({ filter: FILTERS[b], throughput: SDSS_BANDS[b].
  * it catches one photon in eleven. DECam's chips, five times thicker, were
  * made for that.
  *
+ * Star images are not quite round: up to 4 % longer than wide (as
+ * (a − b)/(a + b)) at the corners, by the corrector, and a per cent anywhere
+ * by guiding: a few per cent is what lensing surveys have to correct for.
+ *
  * Optics, mount, noise and wells are the old camera's. Left out: the
  * corrector's distortion (a per cent or two at the edge of such fields),
  * and chips slightly turned or tilted with respect to each other.
@@ -38,6 +42,7 @@ export const instrument: Instrument = {
   chips: [{ x: -OFFSET, y: -OFFSET }, { x: OFFSET, y: -OFFSET }, { x: -OFFSET, y: OFFSET }, { x: OFFSET, y: OFFSET }],
   opticalBlur: 0.25,
   pointingJitter: 0.3,
+  imageShape: { astigmatism: 0.08, trailing: 0.02 },
   pointingError: 0.009,
   rotationError: 0.3,
   detector: {

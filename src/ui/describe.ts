@@ -1,5 +1,5 @@
 import type {
-  ColourCatalog, ColourImage, MosaicCalibration, MosaicExposure, PhotometricRedshifts,
+  ColourCatalog, ColourImage, MassMap, PsfModel, ShapeCatalog, ShearTest, MosaicCalibration, MosaicExposure, PhotometricRedshifts,
   AstrometricCatalog, CalibratedCatalog, FocusCurve, GalaxyDistance, LightCurves, ParallaxSolution, PeriodLuminosity, SourceCatalog, VariableCatalog,
 } from '../content/products'
 import { KIND, fieldName, imageOf } from '../content/products'
@@ -61,6 +61,16 @@ export function describe(p: DataProduct): string {
     return `colours of ${c.field}: ${c.ra.length} sources in ${c.filters.join(' ')}`
   }
   if (p.kind === KIND.PHOTOMETRIC_REDSHIFTS) return `redshifts of ${(p.data as PhotometricRedshifts).index.length} galaxies, ${(p.data as PhotometricRedshifts).field}`
+  if (p.kind === KIND.PSF_MODEL) {
+    const m = p.data as PsfModel
+    return `star images of ${fieldName(m.header)}, order ${m.order}, ${m.exposures.length} exposure${m.exposures.length === 1 ? '' : 's'}`
+  }
+  if (p.kind === KIND.SHAPE_CATALOG) return `shapes of ${(p.data as ShapeCatalog).ra.length} galaxies, ${(p.data as ShapeCatalog).field}`
+  if (p.kind === KIND.SHEAR_TEST) {
+    const t = p.data as ShearTest
+    return `test of shapes, ${t.field}: ${t.m < 0 ? '−' : '+'}${Math.abs(100 * t.m).toFixed(1)} ± ${(100 * t.mErr).toFixed(1)} %`
+  }
+  if (p.kind === KIND.MASS_MAP) return `dark matter of ${(p.data as MassMap).cluster}: ${(p.data as MassMap).m200.toFixed(0)} × 10¹⁴ Suns`
   return p.kind
 }
 

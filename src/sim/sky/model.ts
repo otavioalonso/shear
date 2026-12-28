@@ -3,8 +3,9 @@ import { radecToVector } from '../astro/frames'
 import type { StarCatalog } from './catalog'
 import { vCompleteness } from './gaia'
 import { surveyRedshifts, type SurveyRedshift } from './fields'
-import { galaxiesInCone, type SkyGalaxy } from './galaxies'
+import type { SkyGalaxy } from './galaxies'
 import { maxPixelRadius, pixToVec, queryCone, vecToPix } from './healpix'
+import { galaxiesSeen } from './lensing'
 import { resolvedNear, resolvedStars, type ResolvedGalaxy } from './resolved'
 import { DEEP_DEPTH, SYNTHETIC_BRIGHT, deepStarsInCone, syntheticStarsInCone } from './synthetic'
 import { covers, gaiaDesignation, type StarTile, type StarTileSource } from './tiles'
@@ -18,7 +19,8 @@ import { asSkyStar, type VariableStar } from './variables'
  * The bright catalog (HYG, V < 8, and a few nearby faint stars) everywhere;
  * real Gaia DR3 stars to G = 15 where star tiles are loaded (sky/tiles.ts);
  * simulated stars (sky/synthetic.ts) everywhere else, and deeper than the
- * tiles reach; simulated galaxies (sky/galaxies.ts). Cepheids are real, with
+ * tiles reach; simulated galaxies (sky/galaxies.ts), among and behind real
+ * clusters whose gravity distorts them (sky/lensing.ts). Cepheids are real, with
  * their real light curves (sky/variables.ts), and so is the nearby galaxy
  * they reach out to, though its other stars are simulated (sky/resolved.ts).
  *
@@ -163,7 +165,7 @@ export function createSkyModel(catalog: StarCatalog, seed: string, tiles?: StarT
 
   const model: SkyModel = {
     reference: q => model.stars({ ...q, magLimit: Math.min(q.magLimit, REFERENCE_DEPTH) }),
-    galaxies: q => galaxiesInCone(seed, radecToVector(q.ra, q.dec), q.radius, q.magLimit, q.filter),
+    galaxies: q => galaxiesSeen(seed, radecToVector(q.ra, q.dec), q.radius, q.magLimit, q.filter),
     nearby: () => {
       const out: SkyStar[] = []
       for (let i = 0; i < catalog.count; i++) if (catalog.parallax[i] >= 100) out.push(catalogStar(i))

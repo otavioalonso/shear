@@ -2,7 +2,8 @@ import { Vector3 } from 'three'
 import { DEG } from '../astro/constants'
 import { radecToVector } from '../astro/frames'
 import { contentHash } from '../hash'
-import { galaxiesInCone } from './galaxies'
+import { LENS_CLUSTERS } from './clusters'
+import { galaxiesSeen } from './lensing'
 
 /**
  * Deep fields: the places where Earth's telescopes looked longest, chosen
@@ -35,6 +36,14 @@ export const SURVEY_RADIUS = 0.5
 export const SURVEY_DEPTH = 24
 export const SURVEY_SAMPLING = 0.25
 
+/**
+ * Clusters that bend light have been surveyed too, for their masses: with
+ * the VLT, a few hundred to a few thousand spectra each, the most in a
+ * field 20′ across (CLASH-VLT: Rosati et al. 2014, The Messenger 158, 48).
+ * Here: one galaxy in four to i = 22.5.
+ */
+export const CLUSTER_SURVEY = { radius: 10 / 60, depth: 22.5 }
+
 export interface SurveyRedshift {
   ra: number        // rad
   dec: number       // rad
@@ -50,12 +59,14 @@ export interface SurveyRedshift {
  */
 export function surveyRedshifts(seed: string, ra: number, dec: number, radius: number): SurveyRedshift[] {
   const c = radecToVector(ra, dec, new Vector3())
-  const reach = Math.cos(SURVEY_RADIUS * DEG)
-  const fields = DEEP_FIELDS.map(f => radecToVector(f.ra * DEG, f.dec * DEG)).filter(f => f.angleTo(c) < radius + SURVEY_RADIUS * DEG)
-  if (!fields.length) return []
-  return galaxiesInCone(seed, c, radius, SURVEY_DEPTH, 'i').filter(g => {
+  const surveys = [
+    ...DEEP_FIELDS.map(f => ({ at: radecToVector(f.ra * DEG, f.dec * DEG), radius: SURVEY_RADIUS * DEG, depth: SURVEY_DEPTH })),
+    ...LENS_CLUSTERS.map(f => ({ at: radecToVector(f.ra * DEG, f.dec * DEG), radius: CLUSTER_SURVEY.radius * DEG, depth: CLUSTER_SURVEY.depth })),
+  ].filter(f => f.at.angleTo(c) < radius + f.radius)
+  if (!surveys.length) return []
+  return galaxiesSeen(seed, c, radius, SURVEY_DEPTH, 'i').filter(g => {
     const u = radecToVector(g.ra, g.dec)
-    return fields.some(f => f.dot(u) >= reach)
+    return surveys.some(f => g.imag < f.depth && f.at.dot(u) >= Math.cos(f.radius))
       && parseInt(contentHash({ seed, spectrum: g.id }).slice(-6), 16) / 0x1000000 < SURVEY_SAMPLING
   }).map(g => ({ ra: g.ra, dec: g.dec, redshift: g.redshift, imag: g.imag }))
 }

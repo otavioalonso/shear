@@ -187,6 +187,12 @@ storage.
 
 ### Act III — dark energy (weak lensing)
 
+It begins with one cluster of galaxies (the campaign What You Cannot See,
+playable): the shapes of ten thousand faint galaxies behind it give a map of
+its dark matter and its mass, as Tyson, Valdes & Wenk first did in 1990 with
+4 m telescopes. Every method of the survey that follows is learned here, on a
+signal large enough to see in one field.
+
 You build a survey and measure cosmic shear. This is the DES chain, stage by
 stage (section 7). It ends with unblinding a constraint on w₀ and wₐ (and
 S₈, Ωₘ).
@@ -210,9 +216,9 @@ would use, until unblinding.
 | Astrometric and photometric calibration | match to reference stars, fit WCS and zero points | residual maps vs position and colour | Gaia-referenced calibration |
 | Source extraction | background mesh, detection threshold, deblending | completeness from injected fake sources; false detections from the negated image | SExtractor; Balrog injection |
 | Star–galaxy separation | select the stellar locus on a size–magnitude plot | contamination vs depth | DES morphological classifiers |
-| PSF model | choose PSF stars, interpolation order across the field | whisker plots, reserved-star residuals, ρ-statistics | PSFEx, PIFF |
+| PSF model (playable) | choose PSF stars, interpolation order across the field | reserved-star residuals by distance from the axis; later whisker plots, ρ-statistics | PSFEx, PIFF |
 | Shape measurement | fit galaxy shapes; noise and model bias appear | shear vs PSF ellipticity (leakage) | ngmix |
-| Metacalibration | shear each image by ±1 %, measure the response R, add the selection response from your cuts | multiplicative bias m and additive c on image simulations with injected shear | Huff & Mandelbaum; Sheldon & Huff; DES Y3 |
+| Metacalibration (playable) | shear each image by ±1 %, measure the response R, add the selection response from your cuts | multiplicative bias m and additive c on image simulations with injected shear | Huff & Mandelbaum; Sheldon & Huff; DES Y3 |
 | Photometric redshifts | multi-band photometry, tomographic bins, calibrate with your spectroscopic sample | n(z) mean shifts against spec-z; colour outliers | SOMPZ, clustering redshifts |
 | Two-point functions | ξ± per bin pair, angular binning, scale cuts | B-modes, PSF cross-correlations | TreeCorr |
 | Covariance | jackknife, or mocks at compute cost | covariance convergence, χ² of nulls | mock-based covariances |

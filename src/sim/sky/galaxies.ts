@@ -10,8 +10,9 @@ import { galaxyColour } from './photometry'
  * universe has the same galaxies, cell by cell.
  *
  * What is left out: clustering (positions are random; real galaxies gather
- * in groups and along filaments), lensing (shapes are intrinsic: this is
- * where a shear will enter), spiral arms and lumps (smooth bulge and disc).
+ * in groups and along filaments; rich clusters, and how gravity distorts
+ * what lies behind them, are added in lensing.ts), spiral arms and lumps
+ * (smooth bulge and disc).
  */
 
 /** Faintest simulated galaxy, i (AB). */
@@ -92,6 +93,36 @@ const PEAK_DISC = peakOf(discEllipticity), PEAK_BULGE = peakOf(bulgeEllipticity)
 export const galaxyMagnitude = (g: SkyGalaxy, filter: string) =>
   (filter === 'V' ? g.vmag : g.imag + galaxyColour(g.type, g.redshift, filter))
 
+/** What a galaxy of this brightness looks like: its type, bulge, sizes and shape. `early`: all bulge. */
+export function morphology(rng: () => number, imag: number, early: boolean): Pick<SkyGalaxy, 'type' | 'discScale' | 'bulge' | 'bulgeRadius' | 'e1' | 'e2'> {
+  // In a galaxy that is not all bulge, the bulge holds a normal(0, 0.1)
+  // share, cut to 0..1 (Miller et al. 2013).
+  let bulge = 1
+  if (!early) do { bulge = 0.1 * gaussian(rng) } while (bulge < 0)
+  // Sizes: median disc scale length ln r_d = −1.145 − 0.269 (i − 23), and
+  // p(r) ∝ r exp(−(r/a)^{4/3}) about it (same paper, from HST imaging).
+  // With t = (r/a)^{4/3}, t follows a gamma distribution of shape 3/2 (half
+  // a unit normal squared, plus an exponential), whose median is 1.183: so
+  // a = r_d / 1.183^{3/4} makes r_d the median.
+  const median = Math.exp(-1.145 - 0.269 * (imag - 23))
+  const g = gaussian(rng)
+  const discScale = median * ((0.5 * g * g - Math.log(1 - rng())) / 1.183) ** 0.75
+  const [f, peak] = early ? [bulgeEllipticity, PEAK_BULGE] as const : [discEllipticity, PEAK_DISC] as const
+  let e = 0
+  do { e = DISC_E.max * rng() } while (rng() * peak > f(e))
+  const twoPhi = 2 * Math.PI * rng()
+  // Spectrum: each class spread evenly over the types nearest its own.
+  const t = rng()
+  const spiral = rng() < spiralShare(imag)
+  const type = early ? 0.5 * t : spiral ? 0.5 + 2 * t : 2.5 + 2.5 * t
+  return {
+    type, discScale, bulge,
+    // Bulges are smaller than the discs they sit in: half-light radius 0.6 of the disc's scale length (same paper).
+    bulgeRadius: early ? discScale : 0.6 * discScale,
+    e1: e * Math.cos(twoPhi), e2: e * Math.sin(twoPhi),
+  }
+}
+
 const cache = new Map<string, SkyGalaxy[]>()
 const CACHE_LIMIT = 200
 
@@ -112,33 +143,12 @@ function cellGalaxies(seed: string, cell: DeepCell): SkyGalaxy[] {
     // sample's mean redshift of 0.1.
     const z0 = Math.max(0.035, 0.0417 * imag - 0.744)
     const redshift = -z0 * Math.log((1 - rng()) * (1 - rng()) * (1 - rng()))
-    // One in ten is all bulge; in the rest the bulge holds a normal(0, 0.1)
-    // share, cut to 0..1 (Miller et al. 2013).
+    // One in ten is all bulge (Miller et al. 2013).
     const early = rng() < 0.1
-    let bulge = 1
-    if (!early) do { bulge = 0.1 * gaussian(rng) } while (bulge < 0)
-    // Sizes: median disc scale length ln r_d = −1.145 − 0.269 (i − 23), and
-    // p(r) ∝ r exp(−(r/a)^{4/3}) about it (same paper, from HST imaging).
-    // With t = (r/a)^{4/3}, t follows a gamma distribution of shape 3/2 (half
-    // a unit normal squared, plus an exponential), whose median is 1.183: so
-    // a = r_d / 1.183^{3/4} makes r_d the median.
-    const median = Math.exp(-1.145 - 0.269 * (imag - 23))
-    const g = gaussian(rng)
-    const discScale = median * ((0.5 * g * g - Math.log(1 - rng())) / 1.183) ** 0.75
-    const [f, peak] = early ? [bulgeEllipticity, PEAK_BULGE] as const : [discEllipticity, PEAK_DISC] as const
-    let e = 0
-    do { e = DISC_E.max * rng() } while (rng() * peak > f(e))
-    const twoPhi = 2 * Math.PI * rng()
-    // Spectrum: each class spread evenly over the types nearest its own.
-    const t = rng()
-    const spiral = rng() < spiralShare(imag)
-    const type = early ? 0.5 * t : spiral ? 0.5 + 2 * t : 2.5 + 2.5 * t
+    const looks = morphology(rng, imag, early)
     out.push({
       id: `gal:${cell.key}:${k}`, ra: Math.atan2(u.y, u.x), dec: Math.asin(u.z),
-      imag, vmag: imag + galaxyColour(type, redshift, 'V'), redshift, type, discScale, bulge,
-      // Bulges are smaller than the discs they sit in: half-light radius 0.6 of the disc's scale length (same paper).
-      bulgeRadius: early ? discScale : 0.6 * discScale,
-      e1: e * Math.cos(twoPhi), e2: e * Math.sin(twoPhi),
+      imag, vmag: imag + galaxyColour(looks.type, redshift, 'V'), redshift, ...looks,
     })
   }
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!)

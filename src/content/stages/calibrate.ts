@@ -22,7 +22,7 @@ import { KIND, NO_MAG, type CalibratedCatalog, type SourceCatalog } from '../pro
 
 export const stage: Stage = {
   id: 'calibrate',
-  version: '4',
+  version: '5',
   name: 'Plate solve (automatic)',
   description:
     'Match your detections to known stars to find exactly where the telescope pointed, turn pixel positions into '

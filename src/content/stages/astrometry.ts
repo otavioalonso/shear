@@ -155,7 +155,7 @@ export function spreadModel(img: Float32Array, w: number, h: number, x: number, 
 
 export const stage: Stage = {
   id: 'astrometry',
-  version: '3',
+  version: '4',
   name: 'Precise astrometry',
   description:
     'Measure each star\'s position to a small fraction of a pixel, with its error, and name the known stars in '

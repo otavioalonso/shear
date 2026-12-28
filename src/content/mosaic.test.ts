@@ -158,7 +158,7 @@ describe('photometric redshifts', () => {
 
 describe('a colour picture', () => {
   it('has north up, east left, and red things red', () => {
-    const p = runStage(stages.get('colour-image')!, { exposures: ['g', 'r', 'i'].map(mosaicExposure) }, {}, stageContext(), meta).products[0]
+    const p = runStage(stages.get('colour-image')!, { exposures: ['g', 'r', 'i'].map(f => mosaicExposure(f)) }, {}, stageContext(), meta).products[0]
     const im = p.data as ColourImage
     const cat = colourCatalog().data
     const f = (b: string) => cat.flux[cat.filters.indexOf(b)]

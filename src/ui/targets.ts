@@ -4,6 +4,7 @@ import { vectorToRadec } from '../sim/astro/frames'
 import { fillTime, type Instrument } from '../sim/optics/instrument'
 import { apparentDirection } from '../sim/sky/apparent'
 import { clearOfSun, nextUp, type ProgrammeTarget } from '../sim/programme'
+import { LENS_CLUSTERS, aimAt } from '../sim/sky/clusters'
 import { DEEP_FIELDS, type DeepField } from '../sim/sky/fields'
 import { RESOLVED } from '../sim/sky/resolved'
 import { brightest } from '../sim/sky/variables'
@@ -54,14 +55,21 @@ export function programmeChoices(world: WorldState, structureId: string, sky: Sk
   return [...galaxies, ...stars].filter(visible)
 }
 
-/** The deep fields, those up now first, then in the order they rise; those too close to the Sun or never up are left out. */
-export function deepFields(world: WorldState, structureId: string): (DeepField & { rises: number })[] {
+/** What to point a mosaic camera at: `rises`, seconds until it is up. */
+export interface FieldChoice extends DeepField { rises: number, cluster: boolean }
+const FIELDS = [
+  ...DEEP_FIELDS.map(f => ({ ...f, cluster: false })),
+  ...LENS_CLUSTERS.map(c => ({ name: c.name, note: `${c.note}, redshift ${c.redshift}`, ...aimAt(c), cluster: true })),
+]
+
+/** The deep fields, then the clusters of galaxies; of each, those up now first, then in the order they rise. Those too close to the Sun or never up are left out. */
+export function mosaicFields(world: WorldState, structureId: string): FieldChoice[] {
   const s = world.structures[structureId]
   const body = bodyOf(world, s.bodyId), t = worldTime(world)
-  return DEEP_FIELDS.filter(f => clearOfSun(body, world.universe.epochJD, t, f.ra, f.dec)).flatMap(f => {
+  return FIELDS.filter(f => clearOfSun(body, world.universe.epochJD, t, f.ra, f.dec)).flatMap(f => {
     const up = nextUp(body, s.site, f.ra, f.dec, t, DEEP_FIELD_TIME)
     return up === null ? [] : [{ ...f, rises: Math.max(0, up - t) }]
-  }).sort((a, b) => a.rises - b.rises)
+  }).sort((a, b) => +a.cluster - +b.cluster || a.rises - b.rises)
 }
 /** Seconds a field should stay up: four filters of two minutes. */
 const DEEP_FIELD_TIME = 700

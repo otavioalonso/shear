@@ -22,6 +22,10 @@ export const KIND = {
   COLOUR_IMAGE: 'colour-image',
   COLOUR_CATALOG: 'colour-catalog',
   PHOTOMETRIC_REDSHIFTS: 'photometric-redshifts',
+  PSF_MODEL: 'psf-model',
+  SHAPE_CATALOG: 'shape-catalog',
+  SHEAR_TEST: 'shear-test',
+  MASS_MAP: 'mass-map',
 } as const
 
 /** Detections on one image, in pixel coordinates (instrumental). */
@@ -325,6 +329,13 @@ export interface MosaicExposure {
     spreadErr: Float32Array
     flags: Uint8Array           // Image MASK bits
   }
+  /** Cut-outs of sources for measuring shapes (r and i only; exposures taken before there was a use for them have none). */
+  stamps?: {
+    size: number                // pixels on a side
+    source: Uint32Array         // which source each is of; pixel (0, 0) is at its rounded place − size / 2
+    step: Float32Array          // e⁻ per unit of its pixels
+    pixels: Int16Array          // one after the other, sky subtracted
+  }
 }
 
 /** Three filters laid over each other. */
@@ -363,6 +374,9 @@ export interface PhotometricRedshifts {
   catalog: string               // id
   field: string
   index: Uint32Array            // rows of the catalog
+  /** Where they are, deg (not in results of version 1). */
+  ra?: Float64Array
+  dec?: Float64Array
   redshift: Float32Array        // the most probable
   low: Float32Array             // the middle 68 % of the probability lies between
   high: Float32Array
@@ -374,6 +388,76 @@ export interface PhotometricRedshifts {
   dz: number
 }
 
+/** The star image of exposures of one field, wherever in it: a polynomial for every Fourier mode (sim/pipeline/shapes.ts). */
+export interface PsfModel {
+  /** Of the first. */
+  header: MosaicHeader
+  order: number
+  /** Pixels from the optical axis that count as 1 in the polynomial. */
+  reach: number
+  exposures: {
+    id: string
+    /** Coefficients, [term][mode]; terms 1, u, v, u², uv, v²… */
+    re: Float32Array[]
+    im: Float32Array[]
+    stars: number
+  }[]
+}
+
+/** Shapes of galaxies, ready to be averaged into shears: Σ w e / (Σ w r / Σ w + selection) / Σ w. */
+export interface ShapeCatalog {
+  field: string
+  ra0: number                   // deg, the field's centre
+  dec0: number
+  weight: number                // arcsec, σ of the weight the shapes were measured with
+  cuts: { snr: number, size: number }
+  ra: Float64Array
+  dec: Float64Array
+  /** Ellipticity as (e1, e2), position angle from north to east. */
+  e1: Float32Array
+  e2: Float32Array
+  /** How much each one's e changes per unit of shear: noisy, only its mean means something. */
+  r: Float32Array
+  /** What each counts in a mean. */
+  w: Float32Array
+  size: Float32Array
+  snr: Float32Array
+  selection: number             // response of the selection
+  area: number                  // square arcminutes
+  /** One frame as deep as all of them together: what a simulation needs. */
+  frame: { instrumentId: string, filter: string, zeroElectrons: number, noise: number }
+}
+
+/** What image simulations say of a way to measure shear: measured = (1 + m) true + c. */
+export interface ShearTest {
+  shapes: string                // id of the catalog whose settings were tested
+  field: string
+  m: number
+  mErr: number
+  c: number
+  cErr: number
+}
+
+/** The matter in front of a field's galaxies, by how it bends their light. */
+export interface MassMap {
+  field: string
+  cluster: string
+  redshift: number
+  ra: number                    // deg, of the middle
+  dec: number
+  /** Convergence, `n` × `n`, row by row from the south, east to the left. */
+  n: number
+  width: number                 // arcmin across
+  kappa: Float32Array
+  noise: number                 // r.m.s. of the same made from shapes turned by 45°
+  m200: number                  // 1e14 solar masses
+  m200Low: number
+  m200High: number
+  c200: number
+  /** The map over the field's picture (or over black): R, G, B, row by row from the south. */
+  picture: { width: number, height: number, rgb: Uint8Array }
+}
+
 /** nJy ↔ AB magnitude (Oke & Gunn 1983: 3631 Jy is magnitude 0). */
 export const AB_NJY = 31.4
 export const abMagnitude = (nJy: number) => (nJy > 0 ? AB_NJY - 2.5 * Math.log10(nJy) : NO_MAG)
@@ -383,6 +467,8 @@ export const fieldOf = (p: DataProduct) => {
   const h = (p.data as MosaicExposure).header
   return `${h.structureId}|${fieldName(h)}`
 }
+/** The same for products that say which field they are of themselves. */
+export const fieldNamed = (p: DataProduct) => `|${(p.data as { field: string }).field}`
 export const fieldName = (h: MosaicHeader) => h.target ?? `${h.pointing.ra.toFixed(2)} ${h.pointing.dec >= 0 ? '+' : ''}${h.pointing.dec.toFixed(2)}`
 
 /** Which telescope an image comes from: frames of two telescopes do not mix. */

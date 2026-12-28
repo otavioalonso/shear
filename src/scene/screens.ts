@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { activeCampaigns } from '../content/registry'
 import { KIND, imageOf, type FocusCurve } from '../content/products'
-import { isPicture, pictureOf } from '../ui/picture'
+import { isColour, isPicture, pictureOf } from '../ui/picture'
 import { stepsDone } from '../sim/progress/campaign'
 import type { DataProduct } from '../sim/products'
 import { pointingOf, type Structure } from '../sim/world'
@@ -144,7 +144,7 @@ function drawImage(g: CanvasRenderingContext2D, w: number, h: number) {
           for (let q = 0; q < 3; q++) data.data[k + q] = Math.max(data.data[k + q], c[q])
         }
         // These screens show one-filter pictures a little cold, like everything else on them.
-        if (latest.kind !== KIND.COLOUR_IMAGE) data.data[k] *= 0.92
+        if (!isColour(latest)) data.data[k] *= 0.92
       }
     }
     stretched.clear()

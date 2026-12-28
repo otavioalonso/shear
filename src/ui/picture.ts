@@ -1,5 +1,5 @@
 import { mosaicPicture } from '../content/mosaic'
-import { KIND, imageOf, type ColourImage, type MosaicExposure } from '../content/products'
+import { KIND, imageOf, type ColourImage, type MassMap, type MosaicExposure } from '../content/products'
 import { robustStats } from '../sim/pipeline/imageops'
 import type { DataProduct } from '../sim/products'
 
@@ -12,7 +12,9 @@ export interface Picture {
 }
 
 export const isPicture = (p: DataProduct) =>
-  p.kind === KIND.IMAGE || p.kind === KIND.MOSAIC_EXPOSURE || p.kind === KIND.COLOUR_IMAGE
+  p.kind === KIND.IMAGE || p.kind === KIND.MOSAIC_EXPOSURE || isColour(p)
+/** Its colours are its own. */
+export const isColour = (p: DataProduct) => p.kind === KIND.COLOUR_IMAGE || p.kind === KIND.MASS_MAP
 
 /**
  * Pixels of one filter are stretched with an inverse hyperbolic sine from
@@ -20,8 +22,8 @@ export const isPicture = (p: DataProduct) =>
  * visible. Colour images were stretched when they were made.
  */
 export function pictureOf(p: DataProduct): Picture | null {
-  if (p.kind === KIND.COLOUR_IMAGE) {
-    const { width, height, rgb } = p.data as ColourImage
+  if (isColour(p)) {
+    const { width, height, rgb } = p.kind === KIND.MASS_MAP ? (p.data as MassMap).picture : p.data as ColourImage
     return { width, height, paint: (k, out) => { out[0] = rgb[3 * k]; out[1] = rgb[3 * k + 1]; out[2] = rgb[3 * k + 2] } }
   }
   if (!isPicture(p)) return null

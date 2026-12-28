@@ -17,8 +17,8 @@ import { DEEP_DEPTH } from '../sky/synthetic'
 import { lightFainterThan, offsetFrom, profile } from '../sky/resolved'
 import { magnitudeAt } from '../sky/variables'
 import { READOUT, type Job, type Universe } from '../world'
-import { addGalaxy, blurVariance } from './galaxy'
-import { chipPointing, collectingArea, fieldReach, pixelScale, pixelScaleArcsec, withFilter, type Instrument } from './instrument'
+import { addGalaxy, galaxyBlur, stretchableVariance } from './galaxy'
+import { chipPointing, collectingArea, fieldReach, imageShapeAt, pixelScale, pixelScaleArcsec, withFilter, type Instrument } from './instrument'
 import { addPsf, buildPsf } from './psf'
 
 /**
@@ -31,7 +31,8 @@ import { addPsf, buildPsf } from './psf'
  *   photons: stars (proper motion and parallax applied for the observer's
  *     position on its orbit; variable stars as bright as they are at
  *     mid-exposure), galaxies and the zodiacal background, through the
- *     collecting area and throughput, spread by the PSF (optics/psf.ts);
+ *     collecting area and throughput, spread by the PSF (optics/psf.ts),
+ *     which changes over the field and between exposures;
  *   flat field: vignetting and pixel response non-uniformity;
  *   dark current (with hot pixels), cosmic-ray tracks;
  *   Poisson noise, full-well saturation with charge bleeding along columns;
@@ -187,6 +188,13 @@ export function synthesize(input: ObservationInput): ObservationResult {
     const stars = sky.stars(cone)
     const tp = tangentPlane(truePointing.ra, truePointing.dec)
     const psf = buildPsf(inst)
+    // How star images are stretched at a pixel of this chip: by the optics, and by this exposure's guiding.
+    const guiding = seedRandom(contentHash({ seed: universe.seed, job: job.id, structureId, guiding: repeat?.index ?? 0 }))
+    const trailing = inst.imageShape?.trailing ?? 0
+    const trail: [number, number] = [trailing * gaussian(guiding), trailing * gaussian(guiding)]
+    const place = (chip !== undefined && inst.chips?.[chip]) || { x: 0, y: 0 }
+    const shapeAt = (x: number, y: number) => (inst.imageShape
+      ? imageShapeAt(inst, x - (nx - 1) / 2 + place.x, y - (ny - 1) / 2 + place.y, trail) : undefined)
     const dir = new Vector3()
     const at: [number, number, number] = [observer.x, observer.y, observer.z]
     // A nearby galaxy's stars too faint to draw one by one, as smooth light. It changes over
@@ -215,19 +223,19 @@ export function synthesize(input: ObservationInput): ObservationResult {
       if (x < -R || y < -R || x > nx - 1 + R || y > ny - 1 + R) continue
       const vmag = s.variable ? magnitudeAt(s.variable, midJD, at) : s.vmag
       const e = photonRate(vmag + starColour(s.bv, band), inst.filter) * perStar
-      addPsf(psf, electrons, nx, ny, x, y, e)
+      addPsf(psf, electrons, nx, ny, x, y, e, shapeAt(x, y))
       if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
         truthStars.push({ id: s.id, x, y, vmag, electrons: e, source: s.source })
       }
     }
     // Galaxies do not move.
-    const blur = blurVariance(inst)
+    const blur = galaxyBlur(inst), stretchable = stretchableVariance(inst)
     for (const g of sky.galaxies({ ...cone, magLimit: depth, filter: band })) {
       const std = toStandard(tp, radecToVector(g.ra, g.dec))
       if (!std) continue
       const [x, y] = standardToPixel(std[0], std[1], scale, truePointing.rotation, nx, ny)
       const e = photonRate(galaxyMagnitude(g, band), inst.filter) * perStar
-      addGalaxy(electrons, nx, ny, g, x, y, e, pixelScaleArcsec(inst), truePointing.rotation, blur)
+      addGalaxy(electrons, nx, ny, g, x, y, e, pixelScaleArcsec(inst), truePointing.rotation, blur, shapeAt(x, y), stretchable)
       if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
         truthGalaxies.push({ id: g.id, x, y, vmag: g.vmag, electrons: e, redshift: g.redshift, e1: g.e1, e2: g.e2, discScale: g.discScale })
       }

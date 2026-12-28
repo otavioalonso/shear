@@ -37,9 +37,13 @@ function fitPlane(xs: number[], ys: number[], vs: number[]): [number, number, nu
   return [det(col(0)) / D, det(col(1)) / D, det(col(2)) / D]
 }
 
-/** Detections and stars that vote: enough that the two lists overlap although the very brightest stars are saturated and left out. */
-const VOTERS = 80
-const CANDIDATES = 400
+/**
+ * Detections and stars that vote: enough that the two lists overlap. In a
+ * long exposure hundreds of the brightest stars are saturated and left out,
+ * and in a cluster of galaxies the brightest of what is left are no stars.
+ */
+const VOTERS = 250
+const CANDIDATES = 2000
 const BIN = 3 // pixels
 
 export function solveField(

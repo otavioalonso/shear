@@ -13,6 +13,7 @@ import { runStage, type StageContext } from '../sim/pipeline/stage'
 import type { Instrument } from '../sim/optics/instrument'
 import { makeProduct, type DataProduct } from '../sim/products'
 import { seedRandom } from '../sim/random'
+import { LENS_CLUSTERS, aimAt } from '../sim/sky/clusters'
 import { DEEP_FIELDS } from '../sim/sky/fields'
 import { createSkyModel } from '../sim/sky/model'
 import type { Job } from '../sim/world'
@@ -104,25 +105,29 @@ export function smallMosaic(): Instrument {
   return { ...m, chips: [{ x: -533, y: 0 }, { x: 533, y: 0 }], detector: { ...m.detector, nx: 1024, ny: 1024 } }
 }
 
-export const mosaicJob = (id: string, frame: 'science' | 'calibration', filter: string, exposure: number): Job => ({
+interface Field { name: string, ra: number, dec: number }
+/** A cluster that bends the light of what is behind it. */
+export const CLUSTER: Field = (c => ({ name: c.name, ...aimAt(c) }))(LENS_CLUSTERS.find(c => c.name === 'Abell 1689')!)
+
+export const mosaicJob = (id: string, frame: 'science' | 'calibration', filter: string, exposure: number, field: Field = DEEP): Job => ({
   id: `${id}.${filter}`, kind: 'observation', owner: 'p', structureId: 'scope', instrumentId: 'mosaic', startTick: 1000, endTick: 2000,
-  request: { frame, exposure, ra: DEEP.ra, dec: DEEP.dec, rotation: 0, filter, target: DEEP.name },
+  request: { frame, exposure, ra: field.ra, dec: field.dec, rotation: 0, filter, target: field.name },
 })
 
 const exposuresCached = new Map<string, DataProduct<MosaicExposure>>()
 
 /**
- * 120 s on COSMOS in one filter, reduced with a perfect calibration (the
+ * 120 s on COSMOS (or 300 s on the cluster) in one filter, reduced with a perfect calibration (the
  * chips here have no pixel pattern or vignetting; calibrateMosaic has its
  * own test).
  */
-export function mosaicExposure(filter: string): DataProduct<MosaicExposure> {
-  const old = exposuresCached.get(filter)
+export function mosaicExposure(filter: string, field: Field = DEEP): DataProduct<MosaicExposure> {
+  const key = `${field.name}|${filter}`, old = exposuresCached.get(key)
   if (old) return old
   const m = smallMosaic()
   const instrument = { ...m, detector: { ...m.detector, prnu: 0, vignetting: 0 } }
   const { nx, ny, bias } = m.detector
-  const job = mosaicJob('deep', 'science', filter, 120)
+  const job = mosaicJob('deep', 'science', filter, field === DEEP ? 120 : 300, field)
   const calibration = makeProduct<MosaicCalibration>(KIND.MOSAIC_CALIBRATION, {
     header: { structureId: 'scope', instrumentId: 'mosaic', jobId: `cal.${filter}`, filter, exposure: 5, startJD: 0, pointing: { ra: 0, dec: 0, rotation: 0 } },
     width: nx, height: ny,
@@ -130,14 +135,28 @@ export function mosaicExposure(filter: string): DataProduct<MosaicExposure> {
   }, { stage: { name: 'perfect', version: '1', params: { filter } }, createdBy: 'p', createdTick: 0 })
   const p = reduceMosaic({ universe: UNIVERSE_DEFAULTS, body: ASTEROID, job, instrument, sky: testSky() }, calibration, stageContext(),
     { createdBy: 'p', createdTick: 0 })
-  exposuresCached.set(filter, p)
+  exposuresCached.set(key, p)
   return p
 }
 
 let coloursCached: DataProduct<ColourCatalog> | null = null
 /** The colour catalog of all four. */
 export function colourCatalog(): DataProduct<ColourCatalog> {
-  coloursCached ??= runStage(stages.get('colours')!, { exposures: ['g', 'r', 'i', 'z'].map(mosaicExposure) }, {}, stageContext(),
+  coloursCached ??= runStage(stages.get('colours')!, { exposures: ['g', 'r', 'i', 'z'].map(f => mosaicExposure(f)) }, {}, stageContext(),
     { createdBy: 'p', createdTick: 0 }).products[0] as DataProduct<ColourCatalog>
   return coloursCached
+}
+
+let lensingCached: ReturnType<typeof makeLensing> | null = null
+/** Every step from exposures of the cluster to what the dark matter map is made of. */
+export const lensingData = () => (lensingCached ??= makeLensing())
+function makeLensing() {
+  const run = (id: string, inputs: Record<string, DataProduct[]>, params = {}) =>
+    runStage(stages.get(id)!, inputs, params, stageContext(), { createdBy: 'p', createdTick: 0 }).products[0]
+  const exposures = ['g', 'r', 'i', 'z'].map(f => mosaicExposure(f, CLUSTER)), deep = [exposures[1], exposures[2]]
+  const stars = run('psf-model', { exposures: deep }, { order: 2 })
+  const shapes = run('galaxy-shapes', { exposures: deep, stars: [stars] })
+  const test = run('shear-test', { shapes: [shapes] }, { count: 3000 })
+  const redshifts = run('photo-z', { catalog: [run('colours', { exposures })] }, { limit: 24, odds: 0.5 })
+  return { deep, stars, shapes, test, redshifts, picture: run('colour-image', { exposures }) }
 }
