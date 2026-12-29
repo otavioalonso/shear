@@ -5,7 +5,7 @@ import { ASTEROID_PARAMS, UNIVERSE_DEFAULTS } from './asteroid'
 import { radecToVector } from './astro/frames'
 import { DAY, DEG } from './astro/constants'
 import {
-  PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
+  PLAYER_PARAMS, SIM_DT, buildingSupport, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
 import type { OpticsState } from './optics/condition'
 import { planSlew, pointingAt, type Pointing, type Slew } from './mount'
@@ -14,7 +14,9 @@ import { FIXTURE_REACH, TELESCOPE_REACH, buildObservatory, cameraCrate, outerRad
 import { MAX_TARGETS, MAX_VISITS, SUN_AVOIDANCE, clearOfSun, gapAfter, nextUp, nextVisit, type Programme, type ProgrammeTarget } from './programme'
 import { SURVEY_SIZES, SURVEY_SLEW, fieldPointing, nextField, type Survey } from './survey'
 import { cleanBoard, newRun, type Board } from './circuit'
-import { PACK_AHEAD, PACK_REACH, benchPack, newPack, packPosition, type Pack } from './pack'
+import { NOTHING, cleanPlan, lay, touch } from './tiles'
+import { flyPack, launch, senseLone, senseWorn } from './lone-pack'
+import { PACK_AHEAD, PACK_REACH, benchPack, newPack, packPosition, runTiles, type Pack } from './pack'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -38,6 +40,8 @@ export interface WorldState {
   /** Each player's jetpack, on their back or on the ground (pack.ts). */
   packs: Record<string, Pack>
   structures: Record<string, Structure>
+  /** Things that lie about and can be carried off. */
+  things: Record<string, Thing>
   jobs: Record<string, Job>
   /** Observing programmes under way (programme.ts). */
   programmes: Record<string, Programme>
@@ -72,6 +76,17 @@ export interface Structure {
   building?: Building
   /** Knowledge a player needs before they can claim it. */
   requires?: string[]
+}
+
+/** Something small enough to carry: a camera's chip, for now. */
+export interface Thing {
+  id: string
+  kind: 'chip'
+  bodyId: string
+  /** Where it lies, body-fixed (where it was found, once somebody has it). */
+  p: Vec3
+  /** Whose it is, once it is in their hands. */
+  owner?: string
 }
 
 /** The owner of a structure nobody has claimed. */
@@ -187,13 +202,18 @@ export type Command =
   /** Put your jetpack down in front of you; pick it up again; and, while it is down and you are by it, change its board. */
   | { type: 'drop-pack', player: string }
   | { type: 'take-pack', player: string }
+  /** Its tiles (tiles.ts): lay others, touch a pad, send it off to follow them, call it back to where it set out. */
+  | { type: 'lay-tiles', player: string, plan: string }
+  | { type: 'touch-pad', player: string, pad: 'start' | 'tap' }
+  | { type: 'send-pack', player: string }
+  | { type: 'return-pack', player: string }
   | { type: 'rewire', player: string, board: Board }
   /** A way down for whoever's jetpack will not bring them: set down on the ground below them. */
   | { type: 'rescue', player: string }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 10
+export const WORLD_SCHEMA = 11
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -206,6 +226,7 @@ export function createWorld(bodies: BodyParams[], universe: Universe = UNIVERSE_
     players: {},
     packs: {},
     structures: {},
+    things: {},
     jobs: {},
     programmes: {},
     surveys: {},
@@ -249,10 +270,18 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
   for (const id of Object.keys(world.players).sort()) {
     const player = world.players[id], pack = world.packs[id], input = sanitizeInput(inputs[id], player)
     // Nobody kneels at a jetpack that is not there.
-    if (input.hold && !nearPack(world, id)) delete input.hold
-    if (pack?.down) benchPack(pack, input.hold ? input : null, SIM_DT)
-    stepPlayer(player, input, bodyOf(world, player.bodyId), t, SIM_DT, undefined,
-      buildingsOn(world, player.bodyId), b => domeSlit(world, b), pack)
+    if (input.hold && !(pack?.down && nearPack(world, id))) delete input.hold
+    const body = bodyOf(world, player.bodyId), buildings = buildingsOn(world, player.bodyId), slit = (b: Building) => domeSlit(world, b)
+    if (pack) {
+      // Its tiles run while it is off on its own, while you kneel at it, and on your back while the switch on your wrist is on.
+      const on = !!pack.out || (pack.down ? !!input.hold : !!input.wrist)
+      const closes = runTiles(pack, on, () => (pack.out ? senseLone(pack, body, t, buildings, slit)
+        : pack.down ? { ...NOTHING, ground: true } : senseWorn(player, body, t, buildings, slit)))
+      if (closes && pack.out) grab(world, pack, player.bodyId)
+      if (pack.out) flyPack(pack, body, t, SIM_DT, buildings, slit)
+      else if (pack.down) benchPack(pack, input.hold ? input : null, SIM_DT)
+    }
+    stepPlayer(player, input, body, t, SIM_DT, undefined, buildings, slit, pack)
   }
   runProgrammes(world, world.tick + 1)
   runSurveys(world, world.tick + 1)
@@ -260,7 +289,26 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
   return results
 }
 
-/** Is this player's jetpack on the ground, and they within reach of it? */
+/** m: how far from its middle a lone jetpack's claw reaches: to what lies under it once it feels the ground. */
+export const CLAW_REACH = 1.7
+/** The claw closes: on the nearest thing in reach that nobody has. */
+function grab(world: WorldState, pack: Pack, bodyId: string): void {
+  if (pack.holds) return
+  const at = toBodyFixed(bodyOf(world, bodyId), worldTime(world), load(pack.out!.pos)), taken = new Set(Object.values(world.packs).map(p => p.holds))
+  let least = CLAW_REACH
+  for (const id of Object.keys(world.things).sort()) {
+    const x = world.things[id], d = at.distanceTo(load(x.p))
+    if (x.bodyId === bodyId && x.owner === undefined && !taken.has(id) && d <= least) { least = d; pack.holds = id }
+  }
+}
+/** What it holds is yours, if you can reach it; else it slips from the claw, back to where it lay. */
+function handOver(world: WorldState, playerId: string): void {
+  const pack = world.packs[playerId], thing = pack.holds && world.things[pack.holds]
+  if (thing && nearPack(world, playerId)) thing.owner = playerId
+  delete pack.holds
+}
+
+/** Is this player's jetpack within their reach, and not on their back? */
 export function nearPack(world: WorldState, playerId: string): boolean {
   const p = world.players[playerId], pack = world.packs[playerId]
   const at = p && pack && packPosition(pack, bodyOf(world, p.bodyId), worldTime(world))
@@ -538,25 +586,61 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
     }
     case 'drop-pack': {
       const pack = world.packs[cmd.player]
-      if (!pack || pack.down) return fail('you are not wearing it')
+      if (!pack || pack.down || pack.out) return fail('you are not wearing it')
       const body = bodyOf(world, player.bodyId), pos = load(player.pos)
       const speed = load(player.vel).sub(corotatingVelocity(body, pos)).length()
       if (!player.grounded || speed > PLAYER_PARAMS.walkSpeed + 1) return fail('stand on the ground first')
       const at = toBodyFixed(body, t, pos), up = at.clone().normalize(), facing = toBodyFixed(body, t, load(player.heading))
       facing.addScaledVector(up, -facing.dot(up)).normalize()
-      const floor = buildingsOn(world, player.bodyId).some(b => roomAt(b, at))
+      const buildings = buildingsOn(world, player.bodyId), slit = (b: Building) => domeSlit(world, b), { radius, contactTolerance } = PLAYER_PARAMS
+      const floor = buildings.some(b => roomAt(b, at)) || buildingSupport(pos, body, t, buildings, slit, radius + contactTolerance)
       at.addScaledVector(facing, PACK_AHEAD)
-      // On a floor, level with your feet; outside, on the ground there, whatever its slope.
-      if (floor) at.addScaledVector(up, -PLAYER_PARAMS.radius)
+      // On a floor, level with your feet, if it goes on that far; outside, on the ground there, whatever its slope.
+      if (floor) {
+        at.addScaledVector(up, 0.3 - radius)
+        if (!buildingSupport(toInertial(body, t, at, pos), body, t, buildings, slit, 0.3 + contactTolerance)) return fail('nothing there for it to stand on')
+        at.addScaledVector(up, -0.3)
+      }
       else at.copy(body.terrain.surfacePoint(at.x, at.y, at.z))
       pack.down = { p: store(at, [0, 0, 0]), facing: store(facing.negate(), [0, 0, 0]) }
       return { ok: true }
     }
     case 'take-pack': {
       const pack = world.packs[cmd.player]
-      if (!pack?.down) return fail('it is on your back')
+      if (!pack?.down && !pack?.out) return fail('it is on your back')
       if (!nearPack(world, cmd.player)) return fail('too far away')
+      handOver(world, cmd.player)
+      runTiles(pack, false, () => NOTHING)
       delete pack.down
+      delete pack.out
+      return { ok: true }
+    }
+    case 'lay-tiles': {
+      const pack = world.packs[cmd.player], plan = cleanPlan(cmd.plan)
+      if (!pack?.down || !nearPack(world, cmd.player)) return fail('put it down in front of you first')
+      if (!plan) return fail('that is no sheet of tiles')
+      lay(pack.tiles, plan)
+      return { ok: true }
+    }
+    case 'touch-pad': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.tiles.on || (cmd.pad !== 'start' && cmd.pad !== 'tap')) return fail('its tiles lie still')
+      touch(pack.tiles, cmd.pad)
+      return { ok: true }
+    }
+    case 'send-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.down || !nearPack(world, cmd.player)) return fail('put it down in front of you first')
+      launch(pack, bodyOf(world, player.bodyId), t)
+      return { ok: true }
+    }
+    case 'return-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.out) return fail('it is not away')
+      handOver(world, cmd.player)
+      runTiles(pack, false, () => NOTHING)
+      pack.down = pack.out.from
+      delete pack.out
       return { ok: true }
     }
     case 'rescue': {
@@ -934,6 +1018,8 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
   8: (w) => ({ ...w, schema: 9, surveys: {} }),
   // 9 → 10: a jetpack each, with a board (pack.ts).
   9: (w) => ({ ...w, schema: 10, packs: Object.fromEntries(Object.keys(w.players as object).map(id => [id, newPack()])) }),
+  // 10 → 11: tiles on the back of its board, and things to carry (tiles.ts).
+  10: (w) => ({ ...w, schema: 11, things: {}, packs: Object.fromEntries(Object.entries(w.packs as object).map(([id, p]) => [id, { ...newPack(), ...p }])) }),
 }
 
 export function serializeWorld(world: WorldState): string {
@@ -974,8 +1060,12 @@ function validateWorld(w: Record<string, unknown>): void {
   if (!isObj(w.packs)) fail('packs')
   for (const [id, p] of Object.entries(w.packs as Record<string, Pack>)) {
     if (!players![id] || !cleanBoard(p?.board) || !isObj(p.run?.out) || !isObj(p.run?.mem) || !isObj(p.push)
-      || (p.down && !(isFiniteVec3(p.down.p) && isFiniteVec3(p.down.facing)))) fail(`pack ${id}`)
+      || (p.down && !(isFiniteVec3(p.down.p) && isFiniteVec3(p.down.facing)))
+      || !cleanPlan(p.tiles?.plan) || p.tiles.live?.length !== p.tiles.plan.length || !Array.isArray(p.tiles.touched) || !isObj(p.owed)
+      || (p.out && !(isFiniteVec3(p.out.pos) && isFiniteVec3(p.out.vel) && isFiniteVec3(p.out.ahead) && isFiniteVec3(p.out.from?.p)))) fail(`pack ${id}`)
   }
+  if (!isObj(w.things)) fail('things')
+  for (const [id, x] of Object.entries(w.things as Record<string, Thing>)) if (x?.id !== id || !bodies![x.bodyId] || !isFiniteVec3(x.p)) fail(`thing ${id}`)
   for (const key of ['structures', 'jobs', 'programmes', 'surveys', 'progress', 'knowledge']) {
     if (!isObj(w[key])) fail(key)
   }

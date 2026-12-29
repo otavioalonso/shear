@@ -204,15 +204,21 @@ playable end to end. Everything below builds on it.
 
 ### W8. Circuits and the jetpack (first test built)
 - **Owns:** `src/sim/circuit.ts`, `src/sim/pack.ts`, `src/scene/Pack.tsx`,
-  `src/scene/boardLayout.ts`.
+  `src/scene/boardLayout.ts`; for the tiles `src/sim/tiles.ts`,
+  `src/sim/lone-pack.ts`, `src/sim/ice-shaft.ts`, `src/scene/tileSheet.ts`,
+  `src/ui/TileTest.tsx`.
 - **Built:** the engine (thirteen kinds of part), a jetpack that flies by
   nothing but its board, and the board itself, worked on by hand.
+- **On trial:** tiles that give a jetpack its orders when it is off on its
+  own. `npm run dev`, then `?test`: a small world apart, saved apart
+  (`&fresh` begins it again).
 - **Next, if it is fun:** the four-chip opening and the ship
   (`docs/game-design.md`, 4.0), and boards in other things. Add a kind of
   part to `PARTS` and `stepBoard`; the board draws whatever is in `PARTS`
   and in `SPARES`.
 - **Left out:** the noise and offset of real amplifiers, and the current a
-  cable carries. Propellant is not counted yet (W1).
+  cable carries. Propellant is not counted yet (W1). A pack on its own has
+  no friction and does not turn, and its feelers miss boulders.
 
 ### W2. The facility (multiplayer)
 - **Owns:** `server/` (new, Node), `src/net/` (new).

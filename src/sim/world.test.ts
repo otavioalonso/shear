@@ -12,6 +12,7 @@ import { toBodyFixed } from './body'
 import { vectorToRadec } from './astro/frames'
 import { load } from './vec'
 import { Vector3 } from 'three'
+import { newTiles } from './tiles'
 import { factoryBoard } from './circuit'
 
 const body = getBody(ASTEROID_PARAMS)
@@ -244,5 +245,17 @@ describe('the jetpack on the ground', () => {
     expect(now.schema).toBe(WORLD_SCHEMA)
     expect(now.packs.bob.board).toEqual(factoryBoard())
     expect(now.packs.bob.down).toBeUndefined()
+  })
+
+  it('a save from before there were tiles keeps its boards, and gets a sheet for each', () => {
+    const w = newWorld(), { things, ...old } = JSON.parse(serializeWorld(w))
+    expect(things).toEqual({})
+    for (const p of Object.values(old.packs) as Record<string, unknown>[]) { delete p.tiles; delete p.owed; delete p.sent }
+    old.packs.bob.board.wires.pop()
+    const now = deserializeWorld(JSON.stringify({ ...old, schema: 10 }))
+    expect(now.schema).toBe(WORLD_SCHEMA)
+    expect(now.packs.bob.board).toEqual(old.packs.bob.board)
+    expect(now.packs.bob.tiles).toEqual(newTiles())
+    expect(now.things).toEqual({})
   })
 })

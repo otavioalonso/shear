@@ -13,8 +13,8 @@ import { load, type Vec3 } from './vec'
  * door) towards +x: the direction at azimuth a is (sin a, 0, cos a).
  */
 export interface Building {
-  /** Which design it is built to; absent: the great observatory. */
-  plan?: 'small'
+  /** Which design it is built to; absent: the great observatory. 'ice': no building at all, a block of clear ice (ice-shaft.ts). */
+  plan?: 'small' | 'ice'
   /** Origin of the local frame, body-fixed, m. */
   origin: Vec3
   /** Local axes, body-fixed unit vectors: x and z horizontal, y up. */
@@ -34,7 +34,7 @@ export interface Building {
   powered: boolean
 }
 
-export type Part = 'foundation' | 'floor' | 'wall' | 'glass' | 'step' | 'desk' | 'rack' | 'pier' | 'pedestal' | 'catwalk' | 'rail' | 'crate'
+export type Part = 'foundation' | 'floor' | 'wall' | 'glass' | 'step' | 'desk' | 'rack' | 'pier' | 'pedestal' | 'catwalk' | 'rail' | 'crate' | 'ice'
 
 export interface Box {
   c: Vec3        // centre, local, m
@@ -107,8 +107,10 @@ export const SMALL_DOME = {
   pivot: 3.5,                   // m above the floor: where the telescope's axes cross
   pier: 0.5,                    // m, radius
 }
+/** A block of ice with a shaft down it (ice-shaft.ts), m: half its width, its height, half the width of the shaft. */
+export const ICE_BLOCK = { half: 5, outer: 7.1, height: 8, shaft: 0.7 }
 /** The outer radius of a building's wall, m. */
-export const outerRadius = (b: Building) => (b.plan === 'small' ? SMALL_DOME : OBSERVATORY).outer
+export const outerRadius = (b: Building) => (b.plan === 'ice' ? ICE_BLOCK : b.plan === 'small' ? SMALL_DOME : OBSERVATORY).outer
 /** The height (local y) of its ground floor. */
 export const floorOf = (b: Building) => b.rooms[0].y0 + 0.1
 

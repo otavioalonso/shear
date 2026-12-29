@@ -5,13 +5,19 @@ import * as THREE from 'three'
 import type { Body } from '../sim/body'
 import { PARTS, RAIL, factoryBoard, type Axis, type Board, type Part, type PartKind, type Wire } from '../sim/circuit'
 import type { Pack as PackState } from '../sim/pack'
+import { PACK_RADIUS, lonePosition } from '../sim/lone-pack'
+import { corotatingVelocity, toBodyFixed } from '../sim/body'
+import { load } from '../sim/vec'
+import { worldTime } from '../sim/world'
+import { Hands as TileHands, drawSheet } from './tileSheet'
+import { sendPack } from '../ui/actions'
 import { submit } from '../sim/runner'
 import { SHADOW_LAYER } from './render/shadows'
 import {
   JACK, KNOB, METER, PLATE, RESET, SPARES, TILE, addPart, cable, cableOf, freeInput, inputAt, move, nextAxis, outputAt, pick, plug, slotAt, spareAt, takeOff, turn, unplug,
   type Hit, type Point,
 } from './boardLayout'
-import { game, ui } from './game'
+import { game, ui, uiChanged } from './game'
 import { nitsToRadiance } from './light'
 import { BOARD, packMatrix } from './packPose'
 import { addLamp } from './render/lamps'
@@ -24,11 +30,14 @@ import { click, clunk, plugIn, plugOut } from './sound'
  * cable glows with the voltage it carries at this moment, amber for more
  * than nothing and blue for less, and you work on it with your hands: pull a
  * cable off, plug it in elsewhere, turn a knob, take a part from the spares.
+ * Turned over, it is a sheet of tiles that gives it its orders when you send
+ * it off alone (tileSheet.ts), and it is drawn wherever it then is.
  */
 
 /** The reading lamp, m above the board's middle and out from it: far enough to light it evenly, beside your head. */
 const LAMP = { y: 0.52, z: 0.62 }
 const PX = 3000 // pixels of its labels to the metre
+const SHEET_PX = 2 // of the tiles' side, to the mm
 const std = (color: string, roughness: number, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness })
 const M = {
   plate: std('#20302b', 0.6), frame: std('#5b6068', 0.45, 0.8), tank: std('#d8d3c6', 0.4), band: std('#d9603b', 0.5), dark: std('#1a1d21', 0.6),
@@ -181,12 +190,13 @@ export default function Pack({ body }: { body: Body }) {
   const { camera, gl } = useThree()
 
   const scene = useMemo(() => {
-    const root = new THREE.Group(), plate = new THREE.Group()
+    const root = new THREE.Group(), holder = new THREE.Group(), plate = new THREE.Group()
     root.matrixAutoUpdate = false
     root.visible = false
-    root.add(buildPack(), plate)
-    plate.position.set(0, BOARD.y, BOARD.z)
-    plate.rotation.x = -BOARD.lean
+    root.add(buildPack(), holder)
+    holder.position.set(0, BOARD.y, BOARD.z)
+    holder.rotation.x = -BOARD.lean
+    holder.add(plate)
     const back = box(M.plate, PLATE.width, PLATE.height, 0.014, 0, 0, -0.007)
     back.layers.enable(SHADOW_LAYER)
     plate.add(back)
@@ -200,6 +210,11 @@ export default function Pack({ body }: { body: Body }) {
     const meter = canvasPlane(METER.width, METER.height, 2600)
     const face = mesh(meter.geometry, new THREE.MeshBasicMaterial({ map: meter.texture }), METER.x, METER.y, 0.0012)
     plate.add(print, face)
+    // The other side.
+    const sheet = canvasPlane(PLATE.width, PLATE.height, 1000 * SHEET_PX)
+    const back_ = mesh(sheet.geometry, new THREE.MeshBasicMaterial({ map: sheet.texture }), 0, 0, -0.0148)
+    back_.rotation.y = Math.PI
+    plate.add(back_)
 
     // The gas of each jet, as faint as it is: two jets a side for each axis but the sideways one.
     const plume = new THREE.ConeGeometry(0.07, 0.5, 24, 12, true).translate(0, -0.25, 0)
@@ -218,25 +233,26 @@ export default function Pack({ body }: { body: Body }) {
     // A lamp on a stalk over the board, and a light to find it by.
     const reading = new THREE.Object3D()
     reading.position.set(0, LAMP.y, LAMP.z)
-    plate.add(reading)
+    holder.add(reading)
     const beacon = mesh(new THREE.SphereGeometry(0.022, 16, 12), std('#ffb45a', 0.4), 0, 0.89, -0.08)
     root.add(beacon)
-    return { root, plate, labels, meter, gas, reading, beacon, print: print_, face: face.material as THREE.MeshBasicMaterial }
+    return { root, plate, labels, meter, sheet, sheetFace: back_.material as THREE.MeshBasicMaterial, gas, reading, beacon, print: print_, face: face.material as THREE.MeshBasicMaterial }
   }, [])
 
   const st = useMemo(() => ({
     built: null as ReturnType<typeof buildBoard> | null, key: '', downKey: '', board: null as Board | null, draft: null as Board | null, edits: 0,
     at: [9, 9] as Point, hit: null as Hit | null, drag: null as Drag | null, ghost: null as THREE.Object3D | null, trace: new Float32Array(150), shown: '', since: 0,
+    tiles: new TileHands(), plan: null as string | null, plans: 0, held: false, drawn: '', turned: ui.side === 'tiles' ? Math.PI : 0, held_: undefined as string | undefined, shaded: { t: 0, p: new THREE.Vector3() },
     ray: new THREE.Raycaster(), mouse: new THREE.Vector2(), inv: new THREE.Matrix4(), blink: 0,
   }), [])
 
   useEffect(() => {
     const { reading, beacon } = scene
-    const down = () => !!game.runner?.world.packs[game.localId]?.down
+    const pack = () => game.runner?.world.packs[game.localId], down = () => !!pack()?.down, about = () => !!pack()?.down || !!pack()?.out
     const off = [
       // A small reading lamp of some 200 lumens: about 100 lux on the board, a dim desk's.
       addLamp({ at: reading, candela: () => (down() ? 60 : 0), color: new THREE.Color(1, 0.9, 0.75), angle: 0.75, penumbra: 0.7, zone: 'anywhere' }),
-      addLamp({ at: beacon, candela: () => (down() && !ui.board ? 3 * st.blink : 0), color: new THREE.Color(1, 0.6, 0.2), zone: 'anywhere' }),
+      addLamp({ at: beacon, candela: () => (about() && !ui.board ? 3 * st.blink : 0), color: new THREE.Color(1, 0.6, 0.2), zone: 'anywhere' }),
     ]
     return () => { off.forEach(f => f()); st.built?.dispose() }
   }, [scene, st])
@@ -253,18 +269,38 @@ export default function Pack({ body }: { body: Body }) {
       st.draft = next
       submit(game.runner!, { type: 'rewire', player: game.localId, board: next }, () => { if (n === st.edits) st.draft = null })
     }
-    const point = (e: PointerEvent | WheelEvent) => {
+    const point = (e: PointerEvent | WheelEvent, z: number = TILE.thick) => {
       const r = dom.getBoundingClientRect()
       st.mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2)
       st.ray.setFromCamera(st.mouse, camera)
       const ray = st.ray.ray.clone().applyMatrix4(st.inv.copy(scene.plate.matrixWorld).invert())
-      const k = (TILE.thick - ray.origin.z) / ray.direction.z
+      const k = (z - ray.origin.z) / ray.direction.z
       st.at = [ray.origin.x + k * ray.direction.x, ray.origin.y + k * ray.direction.y]
       st.hit = pick(board(), ...st.at)
     }
+    // The tiles' side: mm, as seen from behind.
+    const lay = (plan: string) => {
+      if (plan === (st.plan ?? world().tiles.plan)) return
+      const n = ++st.plans
+      st.plan = plan
+      submit(game.runner!, { type: 'lay-tiles', player: game.localId, plan }, () => { if (n === st.plans) st.plan = null })
+    }
+    const planNow = () => st.plan ?? world().tiles.plan
+    const pointSheet = (e: PointerEvent): Point => { point(e, -0.0148); st.hit = null; return [-1000 * st.at[0], -1000 * st.at[1]] }
+    const pressSheet = (e: PointerEvent) => {
+      const did = st.tiles.press(planNow(), ...pointSheet(e), e.button === 2)
+      st.held = true
+      if (did.plan) { lay(did.plan); click(800) }
+      else if (did.touch) { submit(game.runner!, { type: 'touch-pad', player: game.localId, pad: did.touch }); click(1500) }
+      else if (did.act === 'send') sendPack()
+      else if (did.act === 'side') { ui.side = 'circuit'; clunk(); uiChanged() }
+      else if (st.tiles.over?.kind === 'button') click(700)
+    }
     const working = () => ui.board && !ui.menu && !!world()?.down
     const onDown = (e: PointerEvent) => {
-      if (!working() || e.button !== 0) return
+      if (!working()) return
+      if (ui.side === 'tiles') { pressSheet(e); return }
+      if (e.button !== 0) return
       point(e)
       const h = st.hit
       if (!h) return
@@ -281,6 +317,11 @@ export default function Pack({ body }: { body: Body }) {
     }
     const onMove = (e: PointerEvent) => {
       if (!working()) return
+      if (ui.side === 'tiles') {
+        const at = pointSheet(e)
+        lay(st.tiles.drag(planNow(), ...at))
+        return
+      }
       point(e)
       const d = st.drag
       if (d?.kind === 'knob') {
@@ -289,7 +330,9 @@ export default function Pack({ body }: { body: Body }) {
         if (by !== d.done) { const was = board(); edit(b => turn(b, d.part.id, by - d.done)); if (st.draft && st.draft !== was) click(); d.done = by }
       } else if (d?.kind === 'part' && !d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) { d.moved = true; click(700) }
     }
+    const onMenu = (e: Event) => { if (working()) e.preventDefault() }
     const onUp = (e: PointerEvent) => {
+      if (st.held) { st.held = false; st.tiles.release(); return }
       const d = st.drag
       st.drag = null
       if (!d || !working()) return
@@ -308,17 +351,19 @@ export default function Pack({ body }: { body: Body }) {
       } else if (d.kind === 'spare' && h?.kind === 'slot') { edit(b => addPart(b, d.spare, h.col, h.row)); click(600) }
     }
     const onWheel = (e: WheelEvent) => {
-      if (!working() || st.drag) return
+      if (!working() || st.drag || ui.side === 'tiles') return
       point(e)
       const h = st.hit
       if (h && (h.kind === 'knob' || h.kind === 'part') && PARTS[h.part.kind].knob) { const was = board(); edit(b => turn(b, h.part.id, e.deltaY < 0 ? 1 : -1)); if (board() !== was) click() }
     }
     dom.addEventListener('pointerdown', onDown)
+    dom.addEventListener('contextmenu', onMenu)
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     dom.addEventListener('wheel', onWheel, { passive: true })
     return () => {
       dom.removeEventListener('pointerdown', onDown)
+      dom.removeEventListener('contextmenu', onMenu)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       dom.removeEventListener('wheel', onWheel)
@@ -328,7 +373,8 @@ export default function Pack({ body }: { body: Body }) {
 
   useFrame((_, dt) => {
     const pack = game.runner?.world.packs[game.localId], me = game.runner?.world.players[game.localId], { root, plate, reading } = scene
-    const downKey = pack?.down && me?.bodyId === body.params.id ? pack.down.p.join() : ''
+    const out = me?.bodyId === body.params.id ? pack?.out : undefined
+    const downKey = out ? 'out' : pack?.down && me?.bodyId === body.params.id ? pack.down.p.join() : ''
     if (downKey !== st.downKey) {
       st.downKey = downKey
       root.visible = !!downKey
@@ -336,7 +382,32 @@ export default function Pack({ body }: { body: Body }) {
       renderer.shadowsChanged(true)
       reading.rotation.set(-Math.atan2(LAMP.y, LAMP.z), 0, 0)
     }
-    if (!downKey || !pack) { st.drag = null; return }
+    if (!downKey || !pack) { st.drag = null; st.held = false; return }
+    if (out) {
+      // Between two ticks: where it was a moment before the last, by its speed over the ground.
+      const t = worldTime(game.runner!.world), v = load(out.vel, _v).sub(corotatingVelocity(body, load(out.pos, _a), _b))
+      toBodyFixed(body, t, v, v)
+      const p = lonePosition(pack, body, t, _a)!.addScaledVector(v, game.renderTime - t)
+      p.addScaledVector(_b.copy(p).normalize(), -PACK_RADIUS)
+      packMatrix({ p: [p.x, p.y, p.z], facing: [-out.ahead[0], -out.ahead[1], -out.ahead[2]] }, root.matrix)
+      root.matrixWorldNeedsUpdate = true
+      // Its shadow follows it in steps of 3 cm, no oftener than fifteen times a second.
+      if (t - st.shaded.t > 1 / 15 && p.distanceTo(st.shaded.p) > 0.03 && p.distanceTo(toBodyFixed(body, game.renderTime, game.renderPos, _b)) < 60) { st.shaded.t = t; st.shaded.p.copy(p); renderer.shadowsChanged(true) }
+    }
+    if (st.held_ !== pack.holds) { if (pack.holds) clunk(); st.held_ = pack.holds }
+    // Its board turns over in about a third of a second.
+    const side = ui.side === 'tiles' ? Math.PI : 0
+    if (st.turned !== side) {
+      st.turned = Math.abs(side - st.turned) < 0.01 ? side : st.turned + (side - st.turned) * Math.min(1, 10 * dt)
+      plate.rotation.y = st.turned
+      renderer.shadowsChanged(true)
+    } else if (plate.rotation.y !== side) plate.rotation.y = side
+    const tiles = { plan: st.plan ?? pack.tiles.plan, live: pack.tiles.live }
+    if (st.turned > 0.1) {
+      const drawn = `${tiles.plan}${tiles.live}${st.tiles.tool}${ui.board ? JSON.stringify(st.tiles.over) : ''}`
+      if (drawn !== st.drawn) { st.drawn = drawn; drawSheet(scene.sheet.g, SHEET_PX, tiles, st.tiles); scene.sheet.texture.needsUpdate = true }
+      scene.sheetFace.color.setScalar(nitsToRadiance(75))
+    }
     const board = st.draft ?? pack.board
     // Only a changed board is built again; a world that is loaded has a new object with the same in it.
     if (board !== st.board) {
@@ -349,9 +420,9 @@ export default function Pack({ body }: { body: Body }) {
         plate.add(st.built.group)
       }
     }
-    const { out } = pack.run
-    for (const w of st.built!.wires) glow(w.m, out[w.wire.from] ?? 0, 220)
-    for (const b of st.built!.bulbs) glow(b.m, out[b.id] ?? 0, 900)
+    const volts_ = pack.run.out
+    for (const w of st.built!.wires) glow(w.m, volts_[w.wire.from] ?? 0, 220)
+    for (const b of st.built!.bulbs) glow(b.m, volts_[b.id] ?? 0, 900)
     for (const { o, m, axis, sign } of scene.gas) {
       const f = Math.max(0, sign * pack.push[axis])
       o.visible = f > 0.01
@@ -364,12 +435,15 @@ export default function Pack({ body }: { body: Body }) {
     ;(scene.beacon.material as THREE.MeshStandardMaterial).emissive.setRGB(1, 0.5, 0.12).multiplyScalar(nitsToRadiance(st.blink * 20000 + 10))
     drawMeter(scene.meter, st, pack, board, dt)
     drawGhost(plate, st)
-    if (ui.board) gl.domElement.style.cursor = st.drag ? 'grabbing' : !st.hit || st.hit.kind === 'slot' ? 'default' : st.hit.kind === 'reset' ? 'pointer' : st.hit.kind === 'knob' ? 'ns-resize' : 'grab'
+    if (ui.board && ui.side === 'tiles') gl.domElement.style.cursor = st.tiles.over?.kind === 'cell' ? 'crosshair' : st.tiles.over ? 'pointer' : 'default'
+    else if (ui.board) gl.domElement.style.cursor = st.drag ? 'grabbing' : !st.hit || st.hit.kind === 'slot' ? 'default' : st.hit.kind === 'reset' ? 'pointer' : st.hit.kind === 'knob' ? 'ns-resize' : 'grab'
     else if (gl.domElement.style.cursor) gl.domElement.style.cursor = ''
   })
 
   return <primitive object={scene.root} />
 }
+
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3()
 
 interface Hands { at: Point, hit: Hit | null, drag: Drag | null, ghost: THREE.Object3D | null, trace: Float32Array, shown: string, since: number }
 

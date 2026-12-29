@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react'
-import { game, ui, uiChanged } from '../scene/game'
+import { testing, game, ui, uiChanged } from '../scene/game'
 import { play } from './actions'
 import { submit } from '../sim/runner'
 import { setSetting, settings, settingsVersion, subscribeSettings, type Quality } from '../scene/settings'
@@ -41,7 +41,7 @@ export default function Menus() {
                   <div className="menu-confirm">
                     <p>Start over on a new world? Your telescope, frames and progress here are lost.</p>
                     <div className="row">
-                      <button className="menu-item danger" onClick={() => { window.location.search = '?fresh&play' }}>Start over</button>
+                      <button className="menu-item danger" onClick={() => { window.location.search = testing ? '?test&fresh' : '?fresh&play' }}>Start over</button>
                       <button className="menu-item" onClick={() => setConfirmNew(false)}>Keep this one</button>
                     </div>
                   </div>

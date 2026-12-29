@@ -19,7 +19,8 @@ Contributing (people or agents): start with [AGENTS.md](AGENTS.md) and
 
 ```bash
 npm install
-npm run dev        # development server; add ?fresh to the URL to ignore the local save
+npm run dev        # development server; add ?fresh to the URL to ignore the local save,
+                   # ?test for the small world where jetpack tiles are tried out
 npm test           # simulation unit tests
 npm run typecheck
 npm run lint

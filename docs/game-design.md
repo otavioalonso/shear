@@ -89,6 +89,23 @@ Turn the gain too far and it shakes, as any loop does whose gain outruns its
 delay; two parts that feed each other blink. The factory layout is one
 button away, and whoever strands themselves in orbit is set down below.
 
+**Tiles (on trial, `?test`).** Your hands are enough to fly with. Tiles are
+for where they are not: a place you cannot go. The other side of the board
+(V) is a sheet of cells that runs Wireworld (`src/sim/tiles.ts`): pulses go
+along copper, one cell a beat. Pads on the left send them in (when it sets
+out, by the clock, when you press T), and one that comes to a pad on the
+right is an order: a metre that way, or close the claw. Gates let them past
+only while there is ground below, a wall ahead, or something in the claw. The
+tiles hold the sticks; the circuit on the front still does the flying. Send
+the pack off and watch the tiles run as it goes. R calls it back, as often as
+you like.
+
+The trial is two blocks of clear ice with a chip at the foot of a shaft too
+narrow for you, one of them round a corner. Pulses under way when a gate
+shuts still arrive, so a pack overshoots; nobody says why, but the tiles show
+it. What the trial has to tell us: do people send it off again and again
+because they want to? Only then do tiles go into the game proper.
+
 The same parts are to run other things later: crates, shutters, the
 telescope. The board is data in the world (`Pack`), so boards can be shared.
 

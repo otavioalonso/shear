@@ -1,9 +1,10 @@
 import { Vector3 } from 'three'
-import { getBody, muFromDensity, toBodyFixed, type Body, type BodyParams } from './body'
+import { getBody, muFromDensity, toBodyFixed, toInertial, type Body, type BodyParams } from './body'
 import { sunDirection } from './astro/sun'
 import { placeDerelict } from './derelict'
+import { placeShaft } from './ice-shaft'
 import { HOME_TERRAIN } from './home-terrain'
-import { addPlayer, createWorld, worldTime, type Universe, type WorldState } from './world'
+import { addPlayer, bodyOf, createWorld, worldTime, type Universe, type WorldState } from './world'
 
 const radius = 1.1e6 // m
 
@@ -88,5 +89,23 @@ export function newHomeWorld(playerId: string, universe?: Universe): WorldState 
   const site = morningSite(HOME, world.universe.epochJD, worldTime(world), 30)
   addPlayer(world, playerId, HOME.id, [site.x, site.y, site.z])
   placeDerelict(world, HOME, site)
+  return world
+}
+
+/**
+ * A small world to try things out in, apart from the game's: you wake before
+ * two blocks of ice with a chip in each (ice-shaft.ts), one straight down a
+ * shaft, the other round a corner at its foot. No observatory.
+ */
+export function newTestWorld(playerId: string): WorldState {
+  const world = createWorld([HOME_PARAMS])
+  const site = morningSite(HOME, world.universe.epochJD, worldTime(world), 30)
+  const north = new Vector3(0, 1, 0).addScaledVector(site, -site.y).normalize(), east = north.clone().cross(site)
+  const at = (n: number, e: number) => site.clone().addScaledVector(north, n / HOME.radius).addScaledVector(east, e / HOME.radius)
+  placeShaft(world, 'shaft', HOME, at(26, 0), north, false)
+  placeShaft(world, 'corner', bodyOf(world, HOME.id), at(26, 54), north, true)
+  const me = addPlayer(world, playerId, HOME.id, [site.x, site.y, site.z])
+  const h = toInertial(bodyOf(world, HOME.id), worldTime(world), north)
+  me.heading = [h.x, h.y, h.z]
   return world
 }

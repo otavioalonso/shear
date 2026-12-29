@@ -79,7 +79,7 @@ export const MAT = {
 
 export const PARTS: Record<Part, THREE.Material> = {
   foundation: MAT.concrete, floor: MAT.floor, wall: MAT.lining, glass: MAT.glass, step: MAT.stair, desk: MAT.desk, rack: MAT.rack,
-  pier: MAT.pier, pedestal: MAT.mount, catwalk: MAT.grating, rail: MAT.rail, crate: MAT.crate,
+  pier: MAT.pier, pedestal: MAT.mount, catwalk: MAT.grating, rail: MAT.rail, crate: MAT.crate,  ice: MAT.glass,
 }
 /** In the small dome everything stands under the dome, and takes its light from there. */
 export const SMALL_PARTS: Partial<Record<Part, THREE.Material>> = {

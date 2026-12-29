@@ -18,6 +18,7 @@ import Haze from './Haze'
 import Structures from './Structures'
 import Rocks from './Rocks'
 import Pack from './Pack'
+import Things from './Things'
 import Footprints from './Footprints'
 import SeatProjector from './SeatProjector'
 import Overlay from '../ui/Overlay'
@@ -56,6 +57,7 @@ export default function PlanetScene() {
           <Structures bodyId={body.id} />
           <Rocks body={body} />
           <Pack body={body} />
+          <Things body={body} />
           <Footprints body={body} />
         </ProceduralPlanet>
         <SeatProjector />

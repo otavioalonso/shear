@@ -177,13 +177,14 @@ export function stepPlayer(
   const hasMove = _move.lengthSq() > 1e-12
   if (hasMove) _move.normalize()
 
-  const push = pack && !pack.down ? readPack(pack, input, body, t, dt, pos, vel, _heading, _right, _up) : null
+  const asksUp = input.jet || (!!pack && pack.owed.up > 0)
+  const push = pack && !pack.down && !pack.out ? readPack(pack, input, body, t, dt, pos, vel, _heading, _right, _up) : null
   gravityAccel(body, pos, _acc)
-  // A switch in the boots keeps the jets off while you stand, until you ask
-  // to go up and they can lift you. A hop off a bump is not flying either:
+  // A switch in the boots keeps the jets off while you stand, until you (or
+  // the tiles, pack.ts) ask to go up and they can lift you. A hop off a bump is not flying either:
   // there the keys do nothing (legs cannot push on air), so holding forward
   // over rough ground does not run away with you.
-  const jetting = !!push && input.jet && !input.hold && push.up * params.jetAccel > _acc.length()
+  const jetting = !!push && asksUp && !input.hold && push.up * params.jetAccel > _acc.length()
   if (jetting) delete state.landing
   const wasGrounded = state.grounded && !jetting
   if (wasGrounded) state.flying = false
@@ -305,7 +306,7 @@ const _to = new Vector3()
  * upwards, which in this gravity would send you flying. From above, or with
  * its top within a step, it holds you up. Returns whether one does.
  */
-function collideBoulders(pos: Vector3, vel: Vector3, body: Body, t: number, params: PlayerParams): boolean {
+export function collideBoulders(pos: Vector3, vel: Vector3, body: Body, t: number, params: PlayerParams): boolean {
   if (!body.params.terrain.boulders) return false
   toBodyFixed(body, t, pos, _fixed)
   let held = false, moved = false
@@ -379,7 +380,7 @@ const _nI = new Vector3()
  * it overlaps, dropping the part of its velocity (relative to the turning
  * ground) that runs into each. Returns whether one of them holds it up.
  */
-function collideBuildings(
+export function collideBuildings(
   pos: Vector3, vel: Vector3, body: Body, t: number, buildings: readonly Building[], slitOf: SlitOf, r: number,
 ): boolean {
   let supported = false
@@ -412,7 +413,7 @@ function collideBuildings(
  * Whether a sphere of radius `r` at `pos` rests on a building's floor (or
  * desk, or step): its up direction (inertial) in `normal` if so.
  */
-function buildingSupport(
+export function buildingSupport(
   pos: Vector3, body: Body, t: number, buildings: readonly Building[], slitOf: SlitOf, r: number, normal?: Vector3,
 ): boolean {
   for (const b of buildings) {
