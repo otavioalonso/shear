@@ -17,6 +17,9 @@ Contributing (people or agents): start with [AGENTS.md](AGENTS.md) and
 
 ## Running
 
+The main branch is live at https://otavioalonso.github.io/shear/, put there by
+`.github/workflows/pages.yml` on every push to it.
+
 ```bash
 npm install
 npm run dev        # development server; add ?fresh to the URL to ignore the local save,
