@@ -136,7 +136,7 @@ export default function Trajectory({ body }: { body: Body }) {
     }
     if (d.stable >= MODE_SWITCH_DELAY) d.inOrbit = d.pending
 
-    if (pred.landingFixed && (map || !d.inOrbit)) {
+    if (pred.landingFixed && (map || (!d.inOrbit && game.coasting))) {
       mark.update(body, game.renderTime, delta, pred.landingFixed, pred.time!, camera.position, gl.toneMappingExposure, map ? MAP_MARKER_SIZE : undefined)
     } else mark.hide()
 

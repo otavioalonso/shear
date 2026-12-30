@@ -65,6 +65,59 @@ those is upgradeable and every upgrade has physical meaning.
 
 ## 4. Core loops
 
+### 4.0 What makes it a game and not a list
+
+Following steps in the expected order is not play. So:
+
+- **Goals, not steps.** You are told what is wanted, never how. The game
+  checks results, not methods, and there is more than one way.
+- **By hand once, then a machine does it.** What you have done with your
+  hands you may automate, by building the automaton.
+- **Mistakes make stories**, and never end the game: what you can break you
+  can put back.
+- **Things, not windows.** You work on objects in the world, with the world
+  around you.
+
+**Circuits.** The first of these systems is the jetpack's board
+(`src/sim/circuit.ts`). Take the pack off (G), kneel at it (E): sensors,
+knobs, amplifiers and jets, joined by cables that carry −10 to +10 volts and
+glow with it. Hovering is no rule of the game. It is one loop, wired three
+times: what the stick asks for, less what the speed sensor has, times fifty,
+to the jets. Pull the sensor's cable off and the jets no longer stop you:
+every second of thrust stays, and a minute of it is orbit. Nobody says so.
+Turn the gain too far and it shakes, as any loop does whose gain outruns its
+delay; two parts that feed each other blink. The factory layout is one
+button away, and whoever strands themselves in orbit is set down below.
+
+**Tiles (on trial, `?test`).** Your hands are enough to fly with. Tiles are
+for where they are not: a place you cannot go. The other side of the board
+(V) is a sheet of cells that runs Wireworld (`src/sim/tiles.ts`): pulses go
+along copper, one cell a beat. Pads on the left send them in (when it sets
+out, by the clock, when you press T), and one that comes to a pad on the
+right is an order: a metre that way, or close the claw. Gates let them past
+only while there is ground below, a wall ahead, or something in the claw. The
+tiles hold the sticks; the circuit on the front still does the flying. Send
+the pack off and watch the tiles run as it goes. R calls it back, as often as
+you like.
+
+The trial is two blocks of clear ice with a chip at the foot of a shaft too
+narrow for you, one of them round a corner. Pulses under way when a gate
+shuts still arrive, so a pack overshoots; nobody says why, but the tiles show
+it. What the trial has to tell us: do people send it off again and again
+because they want to? Only then do tiles go into the game proper.
+
+The same parts are to run other things later: crates, shutters, the
+telescope. The board is data in the world (`Pack`), so boards can be shared.
+
+**The opening (planned).** The ship that brought the observatory's camera was
+hit on its way down, and its cases lie along its track. Four chips, as the
+mosaic has: one near the door, on foot, and at once a first picture, three
+quarters black; one on a ledge, by jetpack; one frozen into nitrogen ice by
+the wreck, by thinking, and with it the wreck flies again; one on the far
+side of the world, by ship. The jetpack is quick and close to the ground; the
+ship is heavy and obeys only momentum. Orbit by jetpack stays, for those who
+find out how.
+
 ### 4.1 The minute-to-minute loop: explore and gather
 
 Walk, hop and fly over your world to find what you need:
@@ -79,10 +132,8 @@ Walk, hop and fly over your world to find what you need:
 | Power | a radioisotope generator, as on New Horizons (sunlight at 35 AU is 1/1,200 of Earth's) | everything; the budget, not day and night, limits you |
 
 Movement is physical (already implemented): Kepler orbits, real escape speed,
-ground contact that keeps momentum. The jetpack pushes up (Space) or down
-(Shift), and once it has fired, the movement keys steer it sideways: enough,
-with patience, to reach orbit. Propellant is finite, so leaving the
-ground has a cost and getting into orbit is an achievement.
+ground contact that keeps momentum. The jetpack answers at once and holds you
+where you let go, at any height, because a circuit in it does: see 4.0.
 
 ### 4.2 The session loop: observe → process → learn → build
 
@@ -193,9 +244,21 @@ its dark matter and its mass, as Tyson, Valdes & Wenk first did in 1990 with
 4 m telescopes. Every method of the survey that follows is learned here, on a
 signal large enough to see in one field.
 
-You build a survey and measure cosmic shear. This is the DES chain, stage by
-stage (section 7). It ends with unblinding a constraint on w₀ and wₐ (and
-S₈, Ωₘ).
+Then you build a survey and measure cosmic shear (the campaign The Shape of
+Everything, playable): the DES chain, stage by stage (section 7). Prove your
+method on one deep field, set the 4 m to photograph up to 755 square degrees
+in Fornax by itself, slice the galaxies by distance, correlate them, fit, and
+break the seal. It ends with S₈ to 2 to 4 % and Ωₘ to a quarter of its value; let w vary, and it
+comes out to ± 0.4. That is what lensing alone can say, here as in reality:
+to tell a changing dark energy from Einstein's constant you will need
+supernovae and the sound waves of the young universe as well (campaigns to
+come), all in the same hidden universe.
+
+**What stands in for what.** The pictures of the survey's thousands of
+fields are not made: they would take a browser days. The player's own deep
+field is photographed and measured pixel by pixel, and every survey field is
+taken to do as well as it did (`src/content/stages/survey-shear.ts` says what
+that leaves out). A real player-run facility (section 12) could make them.
 
 The ending is the result. A biased or overconfident answer is a valid,
 playable ending (the game tells you after unblinding, the way reality
@@ -220,10 +283,10 @@ would use, until unblinding.
 | Shape measurement | fit galaxy shapes; noise and model bias appear | shear vs PSF ellipticity (leakage) | ngmix |
 | Metacalibration (playable) | shear each image by ±1 %, measure the response R, add the selection response from your cuts | multiplicative bias m and additive c on image simulations with injected shear | Huff & Mandelbaum; Sheldon & Huff; DES Y3 |
 | Photometric redshifts | multi-band photometry, tomographic bins, calibrate with your spectroscopic sample | n(z) mean shifts against spec-z; colour outliers | SOMPZ, clustering redshifts |
-| Two-point functions | ξ± per bin pair, angular binning, scale cuts | B-modes, PSF cross-correlations | TreeCorr |
-| Covariance | jackknife, or mocks at compute cost | covariance convergence, χ² of nulls | mock-based covariances |
-| Inference | model space (ΛCDM, wCDM, w₀wₐ), priors, intrinsic alignments, sampler | posterior predictive checks, parameter-shift tests | CosmoSIS, emulators |
-| **Unblinding** | an irreversible ritual once the null tests pass | the truth | DES blinding procedure |
+| Two-point functions (playable) | ξ± per bin pair, angular binning, scale cuts | B-modes (COSEBIs, playable); later PSF cross-correlations | TreeCorr |
+| Covariance (now worked out from the best universe, not yet a stage) | jackknife, or mocks at compute cost | covariance convergence, χ² of nulls | mock-based covariances |
+| Inference (playable: Λ or w) | model space (ΛCDM, wCDM, w₀wₐ), priors, intrinsic alignments, sampler | posterior predictive checks, parameter-shift tests | CosmoSIS, emulators |
+| **Unblinding** (playable) | an irreversible ritual once the null tests pass | the truth | DES blinding procedure |
 
 Design rules for the workbenches:
 
@@ -308,7 +371,8 @@ The simulated sky, until then:
 - **Lensing**: a convergence and shear field computed from a lognormal
   realisation with the save's true cosmology, lensing every background
   galaxy.
-- **A hidden true cosmology** for the simulated universe, drawn from a
+- **A hidden true cosmology** for the simulated universe
+  (`src/sim/sky/structure.ts`), drawn from a
   prior wide enough to include evolving dark energy (current data, DESI BAO
   combined with supernovae including DES-SN5YR, show a mild preference for
   it).

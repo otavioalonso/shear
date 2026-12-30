@@ -5,6 +5,7 @@ import { load } from '../sim/vec'
 import { bodyOf, type Structure } from '../sim/world'
 import { lightRooms } from './rooms'
 import Building from './Building'
+import IceBlock from './IceBlock'
 import { game } from './game'
 
 /**
@@ -34,7 +35,7 @@ export default function Structures({ bodyId }: { bodyId: string }) {
     const here = toBodyFixed(bodyOf(world, bodyId), game.renderTime, game.renderPos)
     let near: Structure | null = null, best = Infinity
     for (const s of Object.values(world.structures)) {
-      if (s.bodyId !== bodyId || !s.building) continue
+      if (s.bodyId !== bodyId || !s.building || s.building.plan === 'ice') continue
       const d = here.distanceTo(load(s.site))
       if (d < best) { best = d; near = s }
     }
@@ -42,7 +43,7 @@ export default function Structures({ bodyId }: { bodyId: string }) {
   })
   return (
     <>
-      {list.map(s => s.building && <Building key={s.id} structure={s} />)}
+      {list.map(s => s.building && (s.building.plan === 'ice' ? <IceBlock key={s.id} ice={s.building} /> : <Building key={s.id} structure={s} />))}
     </>
   )
 }

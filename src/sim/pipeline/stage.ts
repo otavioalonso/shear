@@ -1,5 +1,6 @@
 import type { Instrument } from '../optics/instrument'
 import { makeProduct, type DataProduct, type Diagnostic, type QA } from '../products'
+import type { Image } from './image'
 import type { SkyModel } from '../sky/model'
 
 /**
@@ -29,6 +30,8 @@ export interface Stage {
    * graph): automatic versions of work first done by hand are earned.
    */
   requires?: string[]
+  /** Does it go back to the pixels of its exposures (ctx.reread)? */
+  rereads?: boolean
   outputKinds: string[]
   run(inputs: Record<string, DataProduct[]>, params: ParamValues, ctx: StageContext): StageOutput
 }
@@ -66,6 +69,12 @@ export type ParamValues = Record<string, number | boolean | string>
 export interface StageContext {
   sky: SkyModel
   instrument(id: string): Instrument | undefined
+  /**
+   * One chip of a mosaic exposure again, detrended: its frames are not kept,
+   * but can be made again from the job at any time (content/mosaic.ts).
+   * Only for stages with `rereads`.
+   */
+  reread?(exposure: DataProduct, chip: number): Image
   /** A deterministic random source for this run, e.g. for injecting fake sources. */
   random: () => number
 }
@@ -133,7 +142,7 @@ export function runStage(
   const params = resolveParams(stage, given)
   const inputIds = stage.inputs.flatMap(spec => (inputs[spec.name] ?? []).map(p => p.id))
   const random = ctx.seedRandom(JSON.stringify([stage.id, stage.version, params, inputIds]))
-  const result = stage.run(inputs, params, { sky: ctx.sky, instrument: ctx.instrument, random })
+  const result = stage.run(inputs, params, { sky: ctx.sky, instrument: ctx.instrument, random, ...(stage.rereads && ctx.reread ? { reread: ctx.reread } : {}) })
   const qa: QA = { passed: result.passed, diagnostics: result.diagnostics }
   const products = result.outputs.map(o => makeProduct(o.kind, o.data, {
     stage: { name: stage.id, version: stage.version, params },

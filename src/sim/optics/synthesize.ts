@@ -15,6 +15,7 @@ import type { SkyModel } from '../sky/model'
 import { fromStandard, pixelToStandard, standardToPixel, tangentPlane, toStandard } from '../sky/projection'
 import { DEEP_DEPTH } from '../sky/synthetic'
 import { lightFainterThan, offsetFrom, profile } from '../sky/resolved'
+import { supernovaFlux } from '../sky/supernovae'
 import { magnitudeAt } from '../sky/variables'
 import { READOUT, type Job, type Universe } from '../world'
 import { addGalaxy, galaxyBlur, stretchableVariance } from './galaxy'
@@ -30,7 +31,7 @@ import { addPsf, buildPsf } from './psf'
  * The chain, per pixel:
  *   photons: stars (proper motion and parallax applied for the observer's
  *     position on its orbit; variable stars as bright as they are at
- *     mid-exposure), galaxies and the zodiacal background, through the
+ *     mid-exposure), supernovae, galaxies and the zodiacal background, through the
  *     collecting area and throughput, spread by the PSF (optics/psf.ts),
  *     which changes over the field and between exposures;
  *   flat field: vignetting and pixel response non-uniformity;
@@ -132,9 +133,24 @@ function fixedPattern(universe: Universe, structureId: string, inst: Instrument,
   return pattern
 }
 
+/** What perfect master bias frames would find: the level of every column of a chip, ADU. */
+export const biasColumns = (universe: Universe, structureId: string, inst: Instrument, chip?: number): Float32Array =>
+  fixedPattern(universe, structureId, inst, chip).columnBias.map(v => inst.detector.bias + v)
+
+/** The pattern of a square window in the middle of a chip. */
+export const cropMiddle = <T extends Float32Array | Uint16Array>(a: T, nx: number, ny: number, n: number): T => {
+  const out = new (a.constructor as new (n: number) => T)(n * n), x0 = (nx - n) / 2, y0 = (ny - n) / 2
+  for (let y = 0; y < n; y++) out.set(a.subarray((y0 + y) * nx + x0, (y0 + y) * nx + x0 + n), y * n)
+  return out
+}
+const middleOf = (p: FixedPattern, nx: number, ny: number, n: number): FixedPattern =>
+  ({ flat: cropMiddle(p.flat, nx, ny, n), hot: cropMiddle(p.hot, nx, ny, n), columnBias: p.columnBias.slice((nx - n) / 2, (nx + n) / 2) })
+
 export function synthesize(input: ObservationInput): ObservationResult {
   const { universe, body, structureId, job, sky, chip, repeat } = input
-  const inst = withFilter(input.instrument, job.request.filter)
+  const whole = withFilter(input.instrument, job.request.filter), { window } = job.request
+  // A window is a small camera of its own, that sits where the first chip's middle is.
+  const inst: Instrument = window ? { ...whole, chips: undefined, detector: { ...whole.detector, nx: window, ny: window } } : whole
   const band = inst.filter.name
   const { nx, ny } = inst.detector
   const req = job.request
@@ -144,7 +160,7 @@ export function synthesize(input: ObservationInput): ObservationResult {
   // Exposures in several filters, one after another, share one slew: the telescope tracks on while the wheel turns.
   const slew = req.filter && job.id.endsWith(`.${req.filter}`) ? job.id.slice(0, -req.filter.length - 1) : job.id
   const mount = seedRandom(contentHash({ seed: universe.seed, job: slew, structureId }))
-  const fixed = fixedPattern(universe, structureId, inst, chip)
+  const fixed = window ? middleOf(fixedPattern(universe, structureId, whole, 0), whole.detector.nx, whole.detector.ny, window) : fixedPattern(universe, structureId, inst, chip)
 
   const startJD = julianDate(universe.epochJD, job.startTick * SIM_DT) + (parts > 1 ? (repeat!.index * (t + READOUT)) / 86400 : 0)
   const midJD = startJD + t / 2 / 86400
@@ -192,9 +208,9 @@ export function synthesize(input: ObservationInput): ObservationResult {
     const guiding = seedRandom(contentHash({ seed: universe.seed, job: job.id, structureId, guiding: repeat?.index ?? 0 }))
     const trailing = inst.imageShape?.trailing ?? 0
     const trail: [number, number] = [trailing * gaussian(guiding), trailing * gaussian(guiding)]
-    const place = (chip !== undefined && inst.chips?.[chip]) || { x: 0, y: 0 }
+    const place = (window ? whole.chips?.[0] : chip !== undefined && inst.chips?.[chip]) || { x: 0, y: 0 }
     const shapeAt = (x: number, y: number) => (inst.imageShape
-      ? imageShapeAt(inst, x - (nx - 1) / 2 + place.x, y - (ny - 1) / 2 + place.y, trail) : undefined)
+      ? imageShapeAt(whole, x - (nx - 1) / 2 + place.x, y - (ny - 1) / 2 + place.y, trail) : undefined)
     const dir = new Vector3()
     const at: [number, number, number] = [observer.x, observer.y, observer.z]
     // A nearby galaxy's stars too faint to draw one by one, as smooth light. It changes over
@@ -227,6 +243,17 @@ export function synthesize(input: ObservationInput): ObservationResult {
       if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) {
         truthStars.push({ id: s.id, x, y, vmag, electrons: e, source: s.source })
       }
+    }
+    // Supernovae, as bright as they are at mid-exposure (the old camera's V is not a filter their model is worked out for).
+    if (inst.filters) for (const n of sky.supernovae?.({ ra: cone.ra, dec: cone.dec, radius: cone.radius, from: midJD, to: midJD }) ?? []) {
+      const std = toStandard(tp, radecToVector(n.ra, n.dec))
+      const flux = std ? supernovaFlux(n, band, midJD) : 0, mag = 31.4 - 2.5 * Math.log10(flux) // nJy, AB
+      if (!std || !(mag < depth)) continue
+      const [x, y] = standardToPixel(std[0], std[1], scale, truePointing.rotation, nx, ny)
+      const e = photonRate(mag, inst.filter) * perStar, R = psf.radius
+      if (x < -R || y < -R || x > nx - 1 + R || y > ny - 1 + R) continue
+      addPsf(psf, electrons, nx, ny, x, y, e, shapeAt(x, y))
+      if (x >= 0 && y >= 0 && x <= nx - 1 && y <= ny - 1) truthStars.push({ id: n.id, x, y, vmag: mag, electrons: e, source: 'supernova' })
     }
     // Galaxies do not move.
     const blur = galaxyBlur(inst), stretchable = stretchableVariance(inst)

@@ -4,8 +4,8 @@
  * once per test process. Stage examples (src/content/stages/*.example.ts)
  * draw their inputs from here.
  */
-import { reduceMosaic } from '../content/mosaic'
-import { FLAT_STEP, KIND, type ColourCatalog, type MosaicCalibration, type MosaicExposure } from '../content/products'
+import { reduceMosaic, reduceWindow, rereadChip } from '../content/mosaic'
+import { FLAT_STEP, KIND, type ColourCatalog, type GalaxySlices, type SurveyData, type FollowUpFrame, type MosaicCalibration, type MosaicExposure } from '../content/products'
 import { instruments, stages } from '../content/registry'
 import { ASTEROID, UNIVERSE_DEFAULTS } from '../sim/asteroid'
 import { observationProduct } from '../sim/pipeline/observe'
@@ -15,6 +15,9 @@ import { makeProduct, type DataProduct } from '../sim/products'
 import { seedRandom } from '../sim/random'
 import { LENS_CLUSTERS, aimAt } from '../sim/sky/clusters'
 import { DEEP_FIELDS } from '../sim/sky/fields'
+import { DEG } from '../sim/astro/constants'
+import { biasColumns } from '../sim/optics/synthesize'
+import { supernovaFlux, type Supernova } from '../sim/sky/supernovae'
 import { createSkyModel } from '../sim/sky/model'
 import type { Job } from '../sim/world'
 import { loadCatalog } from './catalog'
@@ -117,7 +120,7 @@ export const mosaicJob = (id: string, frame: 'science' | 'calibration', filter: 
 const exposuresCached = new Map<string, DataProduct<MosaicExposure>>()
 
 /**
- * 120 s on COSMOS (or 300 s on the cluster) in one filter, reduced with a perfect calibration (the
+ * 120 s on COSMOS (or 300 s on another field) in one filter, reduced with a perfect calibration (the
  * chips here have no pixel pattern or vignetting; calibrateMosaic has its
  * own test).
  */
@@ -149,14 +152,127 @@ export function colourCatalog(): DataProduct<ColourCatalog> {
 
 let lensingCached: ReturnType<typeof makeLensing> | null = null
 /** Every step from exposures of the cluster to what the dark matter map is made of. */
-export const lensingData = () => (lensingCached ??= makeLensing())
-function makeLensing() {
+export const lensingData = () => (lensingCached ??= makeLensing(CLUSTER))
+function makeLensing(field: Field) {
   const run = (id: string, inputs: Record<string, DataProduct[]>, params = {}) =>
     runStage(stages.get(id)!, inputs, params, stageContext(), { createdBy: 'p', createdTick: 0 }).products[0]
-  const exposures = ['g', 'r', 'i', 'z'].map(f => mosaicExposure(f, CLUSTER)), deep = [exposures[1], exposures[2]]
+  const exposures = ['g', 'r', 'i', 'z'].map(f => mosaicExposure(f, field)), deep = [exposures[1], exposures[2]]
   const stars = run('psf-model', { exposures: deep }, { order: 2 })
   const shapes = run('galaxy-shapes', { exposures: deep, stars: [stars] })
   const test = run('shear-test', { shapes: [shapes] }, { count: 3000 })
   const redshifts = run('photo-z', { catalog: [run('colours', { exposures })] }, { limit: 24, odds: 0.5 })
   return { deep, stars, shapes, test, redshifts, picture: run('colour-image', { exposures }) }
+}
+
+/** A deep field inside the patch that the great survey covers, with redshifts on record. */
+export const CALIBRATION: Field = DEEP_FIELDS.find(f => f.name === 'Chandra Deep Field South')!
+let calibrationCached: ReturnType<typeof makeLensing> | null = null
+/** The same steps on that field: what the survey's recipe is made of. */
+export const calibrationData = () => (calibrationCached ??= makeLensing(CALIBRATION))
+
+/**
+ * A recipe as good as a whole field at 300 s gives (a quarter of the test's
+ * camera sees too few galaxies for that): the sky's own galaxies there,
+ * sorted by their true redshifts, with a little mixing between the slices.
+ */
+export function surveyRecipe(exposure = 300): GalaxySlices {
+  const edges = [0.2, 0.45, 0.65, 0.9, 1.4], dz = 0.05, rng = seedRandom('recipe')
+  const all = testSky().galaxies({ ra: CALIBRATION.ra * DEG, dec: CALIBRATION.dec * DEG, radius: 0.25 * DEG, magLimit: 24, filter: 'i' })
+    .map(g => ({ ...g, slice: edges.findIndex((e, b) => { const z = g.redshift + 0.05 * (1 + g.redshift) * (2 * rng() - 1); return b < 4 && z >= e && z < edges[b + 1] }) }))
+    .filter(g => g.slice >= 0)
+  return {
+    field: CALIBRATION.name, exposures: { r: exposure, i: exposure }, edges, dz, m: 0.003, mErr: 0.004,
+    slices: [0, 1, 2, 3].map(b => {
+      const z = all.filter(g => g.slice === b).map(g => g.redshift), nz = new Array(60).fill(0)
+      for (const q of z) nz[Math.min(59, Math.floor(q / dz))] += 1 / z.length
+      return { density: 2.2, sigma: 0.29, nz, nzErr: nz.map(v => Math.sqrt(v / 400)), mean: z.reduce((a, v) => a + v, 0) / z.length, meanErr: 0.01, spectra: 400 }
+    }),
+    galaxies: { slice: Uint8Array.from(all, g => g.slice), ra: Float64Array.from(all, g => g.ra / DEG), dec: Float64Array.from(all, g => g.dec / DEG), w: new Float32Array(all.length).fill(1) },
+  }
+}
+
+const passedMeta = (name: string) => ({ stage: { name, version: '1', params: {} }, createdBy: 'p', createdTick: 0, qa: { passed: true, diagnostics: [] } })
+export const surveyOf = (across: number, exposure = 300, filters = ['g', 'r', 'i', 'z']): DataProduct<SurveyData> => makeProduct<SurveyData>(KIND.SURVEY, {
+  survey: 's', structureId: 'scope', instrumentId: 'mosaic', filters, exposure, across, fields: Uint16Array.from({ length: across * across }, (_, k) => k),
+}, passedMeta('survey'))
+
+let surveyCached: ReturnType<typeof makeSurvey> | null = null
+/** Every step from the finished survey, 755 square degrees, to the answer. */
+export const surveyData = () => (surveyCached ??= makeSurvey())
+function makeSurvey() {
+  const run = (id: string, inputs: Record<string, DataProduct[]>, params = {}) =>
+    runStage(stages.get(id)!, inputs, params, stageContext(), { createdBy: 'p', createdTick: 0 }).products[0]
+  const survey = surveyOf(57), slices = makeProduct(KIND.GALAXY_SLICES, surveyRecipe(), passedMeta('recipe'))
+  const shear = run('survey-shear', { survey: [survey], slices: [slices] })
+  const correlations = run('shear-correlations', { shear: [shear] })
+  return { survey, slices, shear, correlations, fit: run('cosmology-fit', { correlations: [correlations] }) }
+}
+
+/** The small camera with nothing uneven about it, and its perfect master frames. */
+function evenCamera(filter: string) {
+  const m = smallMosaic(), instrument = { ...m, detector: { ...m.detector, prnu: 0, vignetting: 0 } }, { nx, ny } = m.detector
+  const calibration = makeProduct<MosaicCalibration>(KIND.MOSAIC_CALIBRATION, {
+    header: { structureId: 'scope', instrumentId: 'mosaic', jobId: `cal.${filter}`, filter, exposure: 5, startJD: 0, pointing: { ra: 0, dec: 0, rotation: 0 } },
+    width: nx, height: ny,
+    chips: m.chips!.map((_, chip) => ({ bias: biasColumns(UNIVERSE_DEFAULTS, 'scope', instrument, chip), flat: new Uint16Array(nx * ny).fill(1 / FLAT_STEP) })),
+  }, { stage: { name: 'perfect', version: '1', params: { filter } }, createdBy: 'p', createdTick: 0 })
+  return { instrument, calibration }
+}
+
+const DAY = 86400, TICKS = 120
+/** The world tick of a Julian date. */
+const tickOf = (jd: number) => Math.round((jd - UNIVERSE_DEFAULTS.epochJD) * DAY * TICKS)
+
+/**
+ * A supernova of type Ia to find: one of COSMOS's own that peaks brighter
+ * than 23 in i, whose galaxy's redshift is on record, in the first year or two. The field is
+ * pointed so that it falls on a chip of the small camera.
+ */
+export const TARGET = (() => {
+  let hit: Supernova | undefined
+  return () => {
+    if (hit) return hit
+    const sky = testSky(), q = { ra: DEEP.ra * DEG, dec: DEEP.dec * DEG, radius: 0.45 * DEG }, from = UNIVERSE_DEFAULTS.epochJD
+    const known = new Set(sky.redshifts!(q).map(z => z.redshift))
+    hit = sky.supernovae!({ ...q, from: from + 100, to: from + 700 }).filter(n => n.type === 'Ia' && n.peakJD > from + 100 && n.redshift > 0.25 && n.redshift < 0.5 && known.has(n.redshift))
+      .sort((a, b) => supernovaFlux(b, 'i', b.peakJD) - supernovaFlux(a, 'i', a.peakJD))[2]
+    return hit
+  }
+})()
+/** Pointed 110″ beside it, onto the middle of a chip half. */
+export const supernovaField = (): Field => ({ name: DEEP.name, ra: TARGET().ra / DEG - 0.055, dec: TARGET().dec / DEG + 0.02 })
+
+const jobsMade = new Map<string, Job>()
+const againCached = new Map<string, DataProduct>()
+/** An exposure of that field, 300 s, some days from the supernova's peak. */
+export function supernovaExposure(filter: string, day: number, field = supernovaField()): DataProduct<MosaicExposure> {
+  const key = `${filter}.${day}`, old = againCached.get(key)
+  if (old) return old as DataProduct<MosaicExposure>
+  const { instrument, calibration } = evenCamera(filter), startTick = tickOf(TARGET().peakJD + day)
+  const job = { ...mosaicJob(`night${day}`, 'science', filter, 300, field), startTick, endTick: startTick + 300 * TICKS }
+  jobsMade.set(job.id, job)
+  const p = reduceMosaic({ universe: UNIVERSE_DEFAULTS, body: ASTEROID, job, instrument, sky: testSky() }, calibration, stageContext(), { createdBy: 'p', createdTick: startTick })
+  againCached.set(key, p)
+  return p
+}
+/** Follow-up frames of a place, under a name, on these days. */
+export function followUp(name: string, ra: number, dec: number, filters: string[], days: number[]): DataProduct<FollowUpFrame>[] {
+  return days.flatMap(day => filters.flatMap(filter => {
+    const { instrument, calibration } = evenCamera(filter), startTick = tickOf(TARGET().peakJD + day), base = mosaicJob(`${name}.${day}`, 'science', filter, 300)
+    const job: Job = { ...base, startTick, endTick: startTick + 300 * TICKS, request: { ...base.request, ra, dec, target: name, window: 512 } }
+    const p = reduceWindow({ universe: UNIVERSE_DEFAULTS, body: ASTEROID, job, instrument, sky: testSky() }, calibration, stageContext(), { createdBy: 'p', createdTick: startTick })
+    return p ? [p] : []
+  }))
+}
+/** A context whose stages can go back to the pixels of those exposures. */
+export function rereadingContext() {
+  const ctx = stageContext()
+  return {
+    ...ctx, reread: (p: DataProduct, chip: number) => {
+      const e = p.data as MosaicExposure, job = jobsMade.get(e.header.jobId)
+      if (!job) throw new Error('no such job')
+      const { instrument, calibration } = evenCamera(e.header.filter)
+      return rereadChip({ universe: UNIVERSE_DEFAULTS, body: ASTEROID, job, instrument, sky: ctx.sky }, calibration.data, e, chip, ctx)
+    },
+  }
 }

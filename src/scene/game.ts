@@ -9,6 +9,10 @@ import type { StarCatalog } from '../sim/sky/catalog'
 
 export type ViewMode = 'surface' | 'map'
 
+const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
+/** `?test`: a small world apart, to try the jetpack's tiles in (sim/home.ts, newTestWorld). It leaves your game alone. */
+export const testing = query.has('test')
+
 /**
  * Per-frame client state shared between scene components. The simulation
  * itself lives in `runner.world` (plain data); this holds what the client
@@ -30,6 +34,7 @@ export const game = {
   indoors: null as null | { room: 'control' | 'dome', lux: number },
   lookDir: new Vector3(0, 0, -1),    // where the first-person camera looks, inertial
   prediction: null as Impact | null, // where the local player's coast ends, while airborne
+  coasting: true, // the jets are silent: you will go where `prediction` says
   view: { mode: 'surface' as ViewMode },
   /** Turn the first-person view to face this point (inertial) once; for tools, tests and cutscenes. */
   faceTo: null as Vector3 | null,
@@ -53,7 +58,7 @@ function createProductStore(): ProductStore {
   window.indexedDB?.deleteDatabase('shear-products')
   const store = createPersistentStore({
     name: 'shear-products-4m',
-    clear: new URLSearchParams(window.location.search).has('fresh'),
+    clear: query.has('fresh') && !testing,
     keep: p => p.stage.name !== 'observe',
     onError: err => {
       console.warn('Product store:', err)
@@ -85,8 +90,14 @@ export const ui = {
    * A full-screen menu: the title screen at start (skip it with ?play), or
    * the pause menu (Esc). The world stands still while one is open.
    */
-  menu: (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('play') ? null : 'title') as
+  menu: (query.has('play') || testing ? null : 'title') as
     null | 'title' | 'pause',
+  /** Kneeling at your jetpack, its board before you (scene/Pack.tsx). */
+  board: false,
+  /** Which side of its board is towards you: its circuit, or the tiles that give it orders (V). */
+  side: (testing ? 'tiles' : 'circuit') as 'circuit' | 'tiles',
+  /** The switch on your wrist (B). */
+  wrist: false,
   /** Photo mode (P): the world stands still and the interface is hidden. */
   photo: false,
   /** What a console's monitors are for: driving the telescope, or the analysis. */
@@ -96,7 +107,7 @@ export const ui = {
   wait: false,
   toasts: [] as Toast[],
   /** True while an overlay takes the keyboard and mouse. */
-  get blocking() { return ui.wait || ui.seat !== null || ui.menu !== null || ui.photo },
+  get blocking() { return ui.wait || ui.seat !== null || ui.board || ui.menu !== null || ui.photo },
 }
 
 const listeners = new Set<() => void>()

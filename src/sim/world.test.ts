@@ -12,6 +12,8 @@ import { toBodyFixed } from './body'
 import { vectorToRadec } from './astro/frames'
 import { load } from './vec'
 import { Vector3 } from 'three'
+import { newTiles } from './tiles'
+import { factoryBoard } from './circuit'
 
 const body = getBody(ASTEROID_PARAMS)
 
@@ -187,5 +189,73 @@ describe('commands', () => {
     ])
     expect(w.progress.alice['first-light']).toEqual(['find'])
     expect(w.knowledge.alice).toEqual(['first-light'])
+  })
+})
+
+describe('the jetpack on the ground', () => {
+  const act = (w: WorldState, c: Parameters<typeof applyCommand>[1]) => applyCommand(w, c)
+  const cut = () => { const b = factoryBoard(); return { ...b, wires: b.wires.slice(1) } }
+
+  it('goes down in front of you, is worked on within reach, and comes along again', () => {
+    const w = newWorld()
+    stepWorld(w)
+    expect(act(w, { type: 'rewire', player: 'alice', board: cut() }).ok).toBe(false) // on your back
+    expect(act(w, { type: 'take-pack', player: 'alice' }).ok).toBe(false)
+    expect(act(w, { type: 'drop-pack', player: 'alice' }).ok).toBe(true)
+    expect(act(w, { type: 'drop-pack', player: 'alice' }).ok).toBe(false)
+    const down = new Vector3(...w.packs.alice.down!.p)
+    expect(down.length()).toBeCloseTo(body.terrain.surfacePoint(down.x, down.y, down.z).length(), 6)
+    expect(act(w, { type: 'rewire', player: 'alice', board: cut() }).ok).toBe(true)
+    expect(w.packs.alice.board.wires).toHaveLength(8)
+    expect(act(w, { type: 'rewire', player: 'alice', board: { parts: 'none' } as never }).ok).toBe(false)
+    expect(w.packs.alice.board.wires).toHaveLength(8)
+    // Kneeling, the keys move its sticks and not you; from the far side of the hill they do neither.
+    const was = toBodyFixed(body, worldTime(w), load(w.players.alice.pos))
+    for (let i = 0; i < 60; i++) stepWorld(w, { alice: { heading: w.players.alice.heading, right: 1, hold: true } })
+    expect(w.packs.alice.push.across).toBeGreaterThan(0.9)
+    expect(toBodyFixed(body, worldTime(w), load(w.players.alice.pos)).distanceTo(was)).toBeLessThan(0.1)
+    // The way of the pack stays the same through a save.
+    expect(deserializeWorld(serializeWorld(w)).packs).toEqual(w.packs)
+    for (let i = 0; i < 240; i++) stepWorld(w, { alice: { heading: w.players.alice.heading, forward: -1 } })
+    expect(act(w, { type: 'take-pack', player: 'alice' })).toEqual({ ok: false, error: 'too far away' })
+    for (let i = 0; i < 280; i++) stepWorld(w, { alice: { heading: w.players.alice.heading, forward: 1 } })
+    expect(act(w, { type: 'take-pack', player: 'alice' }).ok).toBe(true)
+    expect(w.packs.alice.down).toBeUndefined()
+  })
+
+  it('cannot be taken off in flight, and whoever cannot come down is set down', () => {
+    const w = newWorld()
+    expect(act(w, { type: 'rescue', player: 'alice' }).ok).toBe(false)
+    for (let i = 0; i < 360; i++) stepWorld(w, { alice: { jet: true } })
+    expect(w.players.alice.grounded).toBe(false)
+    expect(act(w, { type: 'drop-pack', player: 'alice' }).ok).toBe(false)
+    const above = toBodyFixed(body, worldTime(w), load(w.players.alice.pos)).normalize()
+    expect(act(w, { type: 'rescue', player: 'alice' }).ok).toBe(true)
+    for (let i = 0; i < 120; i++) stepWorld(w)
+    const p = toBodyFixed(body, worldTime(w), load(w.players.alice.pos))
+    expect(w.players.alice.grounded).toBe(true)
+    expect(p.length() - body.terrain.surfacePoint(p.x, p.y, p.z).length()).toBeLessThan(3)
+    expect(p.normalize().angleTo(above)).toBeLessThan(1e-3)
+  })
+
+  it('a save from before jetpacks had boards gets one, as it left the factory', () => {
+    const w = newWorld(), { packs, ...old } = JSON.parse(serializeWorld(w))
+    expect(Object.keys(packs)).toEqual(['alice', 'bob'])
+    const now = deserializeWorld(JSON.stringify({ ...old, schema: 9 }))
+    expect(now.schema).toBe(WORLD_SCHEMA)
+    expect(now.packs.bob.board).toEqual(factoryBoard())
+    expect(now.packs.bob.down).toBeUndefined()
+  })
+
+  it('a save from before there were tiles keeps its boards, and gets a sheet for each', () => {
+    const w = newWorld(), { things, ...old } = JSON.parse(serializeWorld(w))
+    expect(things).toEqual({})
+    for (const p of Object.values(old.packs) as Record<string, unknown>[]) { delete p.tiles; delete p.owed; delete p.sent }
+    old.packs.bob.board.wires.pop()
+    const now = deserializeWorld(JSON.stringify({ ...old, schema: 10 }))
+    expect(now.schema).toBe(WORLD_SCHEMA)
+    expect(now.packs.bob.board).toEqual(old.packs.bob.board)
+    expect(now.packs.bob.tiles).toEqual(newTiles())
+    expect(now.things).toEqual({})
   })
 })

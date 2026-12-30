@@ -45,6 +45,8 @@ export type Diagnostic =
     type: 'curve', label: string, x: number[], y: number[], xLabel: string, yLabel: string, logX?: boolean
     /** Draw x, y as separate measurements, not joined by a line. */
     pointsOnly?: boolean
+    /** The vertical axis covers the values only, and need not reach zero. */
+    tight?: boolean
     /** A model drawn over the measurements, e.g. a fit. */
     fit?: { x: number[], y: number[] }
     /** What `fit` is, if not a model fitted to them. */

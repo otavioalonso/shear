@@ -5,13 +5,18 @@ import { ASTEROID_PARAMS, UNIVERSE_DEFAULTS } from './asteroid'
 import { radecToVector } from './astro/frames'
 import { DAY, DEG } from './astro/constants'
 import {
-  PLAYER_PARAMS, SIM_DT, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
+  PLAYER_PARAMS, SIM_DT, buildingSupport, createPlayer, sanitizeInput, stepPlayer, type PlayerInput, type PlayerState,
 } from './player'
 import type { OpticsState } from './optics/condition'
 import { planSlew, pointingAt, type Pointing, type Slew } from './mount'
 import { DERELICT_CAMERAS, DERELICT_ID, MOSAIC_INSTRUMENT, MOSAIC_REQUIRES, placeSmallDome } from './derelict'
 import { FIXTURE_REACH, TELESCOPE_REACH, buildObservatory, cameraCrate, outerRadius, roomAt, toFixed, type Building } from './observatory'
 import { MAX_TARGETS, MAX_VISITS, SUN_AVOIDANCE, clearOfSun, gapAfter, nextUp, nextVisit, type Programme, type ProgrammeTarget } from './programme'
+import { SURVEY_SIZES, SURVEY_SLEW, fieldPointing, nextField, type Survey } from './survey'
+import { cleanBoard, newRun, type Board } from './circuit'
+import { NOTHING, cleanPlan, lay, touch } from './tiles'
+import { flyPack, launch, senseLone, senseWorn } from './lone-pack'
+import { PACK_AHEAD, PACK_REACH, benchPack, newPack, packPosition, runTiles, type Pack } from './pack'
 import { isFiniteVec3, load, store, type Vec3 } from './vec'
 
 /**
@@ -32,10 +37,16 @@ export interface WorldState {
   universe: Universe
   bodies: Record<string, BodyParams>
   players: Record<string, PlayerState>
+  /** Each player's jetpack, on their back or on the ground (pack.ts). */
+  packs: Record<string, Pack>
   structures: Record<string, Structure>
+  /** Things that lie about and can be carried off. */
+  things: Record<string, Thing>
   jobs: Record<string, Job>
   /** Observing programmes under way (programme.ts). */
   programmes: Record<string, Programme>
+  /** Great surveys, under way, stopped or done (survey.ts). */
+  surveys: Record<string, Survey>
   /** Campaign steps each player has completed: player → campaign → step ids. */
   progress: Record<string, Record<string, string[]>>
   /** Knowledge each player holds (ids of the knowledge graph). */
@@ -65,6 +76,17 @@ export interface Structure {
   building?: Building
   /** Knowledge a player needs before they can claim it. */
   requires?: string[]
+}
+
+/** Something small enough to carry: a camera's chip, for now. */
+export interface Thing {
+  id: string
+  kind: 'chip'
+  bodyId: string
+  /** Where it lies, body-fixed (where it was found, once somebody has it). */
+  p: Vec3
+  /** Whose it is, once it is in their hands. */
+  owner?: string
 }
 
 /** The owner of a structure nobody has claimed. */
@@ -101,6 +123,8 @@ export interface Job {
   slew?: Slew
   /** The programme it belongs to, if any. */
   programme?: string
+  /** The survey whose present field this is, all filters in one: it only shows what the telescope is doing. */
+  survey?: string
 }
 
 /**
@@ -119,6 +143,8 @@ export interface ObservationRequest {
   target?: string
   /** The filter in the beam, for a camera with a filter wheel. */
   filter?: string
+  /** Only so many pixels on a side, in the middle of a mosaic's first chip, are read out; ra and dec are of the middle of those. */
+  window?: number
 }
 
 /** Bias frames, and flats, in a calibration set. */
@@ -169,10 +195,25 @@ export type Command =
   }
   /** End a programme early; exposures already started are kept. */
   | { type: 'stop-programme', player: string, id: string }
+  /** Set the mosaic camera to survey a square of the patch, `across` fields on a side; or, with the id of a survey of yours, go on with that one. */
+  | { type: 'survey', player: string, id: string, structureId: string, filters: string[], exposure: number, across: number }
+  /** Stop a survey; the fields taken are kept, and it can be taken up again. */
+  | { type: 'stop-survey', player: string, id: string }
+  /** Put your jetpack down in front of you; pick it up again; and, while it is down and you are by it, change its board. */
+  | { type: 'drop-pack', player: string }
+  | { type: 'take-pack', player: string }
+  /** Its tiles (tiles.ts): lay others, touch a pad, send it off to follow them, call it back to where it set out. */
+  | { type: 'lay-tiles', player: string, plan: string }
+  | { type: 'touch-pad', player: string, pad: 'start' | 'tap' }
+  | { type: 'send-pack', player: string }
+  | { type: 'return-pack', player: string }
+  | { type: 'rewire', player: string, board: Board }
+  /** A way down for whoever's jetpack will not bring them: set down on the ground below them. */
+  | { type: 'rescue', player: string }
 
 export type CommandResult = { ok: true } | { ok: false, error: string }
 
-export const WORLD_SCHEMA = 8
+export const WORLD_SCHEMA = 11
 
 export type Inputs = Record<string, Partial<PlayerInput> | undefined>
 
@@ -183,9 +224,12 @@ export function createWorld(bodies: BodyParams[], universe: Universe = UNIVERSE_
     universe: { ...universe },
     bodies: Object.fromEntries(bodies.map(b => [b.id, b])),
     players: {},
+    packs: {},
     structures: {},
+    things: {},
     jobs: {},
     programmes: {},
+    surveys: {},
     progress: {},
     knowledge: {},
   }
@@ -206,11 +250,13 @@ export function addPlayer(world: WorldState, id: string, bodyId: string, directi
   if (world.players[id]) throw new Error(`player ${id} already exists`)
   const player = createPlayer(id, bodyOf(world, bodyId), direction, worldTime(world))
   world.players[id] = player
+  world.packs[id] = newPack()
   return player
 }
 
 export function removePlayer(world: WorldState, id: string): void {
   delete world.players[id]
+  delete world.packs[id]
 }
 
 /**
@@ -222,13 +268,51 @@ export function stepWorld(world: WorldState, inputs: Inputs = {}, commands: read
   const results = commands.map(c => applyCommand(world, c))
   const t = worldTime(world)
   for (const id of Object.keys(world.players).sort()) {
-    const player = world.players[id]
-    stepPlayer(player, sanitizeInput(inputs[id], player), bodyOf(world, player.bodyId), t, SIM_DT, undefined,
-      buildingsOn(world, player.bodyId), b => domeSlit(world, b))
+    const player = world.players[id], pack = world.packs[id], input = sanitizeInput(inputs[id], player)
+    // Nobody kneels at a jetpack that is not there.
+    if (input.hold && !(pack?.down && nearPack(world, id))) delete input.hold
+    const body = bodyOf(world, player.bodyId), buildings = buildingsOn(world, player.bodyId), slit = (b: Building) => domeSlit(world, b)
+    if (pack) {
+      // Its tiles run while it is off on its own, while you kneel at it, and on your back while the switch on your wrist is on.
+      const on = !!pack.out || (pack.down ? !!input.hold : !!input.wrist)
+      const closes = runTiles(pack, on, () => (pack.out ? senseLone(pack, body, t, buildings, slit)
+        : pack.down ? { ...NOTHING, ground: true } : senseWorn(player, body, t, buildings, slit)))
+      if (closes && pack.out) grab(world, pack, player.bodyId)
+      if (pack.out) flyPack(pack, body, t, SIM_DT, buildings, slit)
+      else if (pack.down) benchPack(pack, input.hold ? input : null, SIM_DT)
+    }
+    stepPlayer(player, input, body, t, SIM_DT, undefined, buildings, slit, pack)
   }
   runProgrammes(world, world.tick + 1)
+  runSurveys(world, world.tick + 1)
   world.tick++
   return results
+}
+
+/** m: how far from its middle a lone jetpack's claw reaches: to what lies under it once it feels the ground. */
+export const CLAW_REACH = 1.7
+/** The claw closes: on the nearest thing in reach that nobody has. */
+function grab(world: WorldState, pack: Pack, bodyId: string): void {
+  if (pack.holds) return
+  const at = toBodyFixed(bodyOf(world, bodyId), worldTime(world), load(pack.out!.pos)), taken = new Set(Object.values(world.packs).map(p => p.holds))
+  let least = CLAW_REACH
+  for (const id of Object.keys(world.things).sort()) {
+    const x = world.things[id], d = at.distanceTo(load(x.p))
+    if (x.bodyId === bodyId && x.owner === undefined && !taken.has(id) && d <= least) { least = d; pack.holds = id }
+  }
+}
+/** What it holds is yours, if you can reach it; else it slips from the claw, back to where it lay. */
+function handOver(world: WorldState, playerId: string): void {
+  const pack = world.packs[playerId], thing = pack.holds && world.things[pack.holds]
+  if (thing && nearPack(world, playerId)) thing.owner = playerId
+  delete pack.holds
+}
+
+/** Is this player's jetpack within their reach, and not on their back? */
+export function nearPack(world: WorldState, playerId: string): boolean {
+  const p = world.players[playerId], pack = world.packs[playerId]
+  const at = p && pack && packPosition(pack, bodyOf(world, p.bodyId), worldTime(world))
+  return !!at && at.distanceTo(load(p.pos)) <= PACK_REACH
 }
 
 /** The buildings on a body, in id order. */
@@ -334,6 +418,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
         if (filters && altitudeAt(body, last, s.site, r.ra, r.dec) < 5) return fail('it sets before the last filter')
         if (!clearOfSun(body, world.universe.epochJD, t, r.ra, r.dec)) return fail(`too close to the Sun (keep ${SUN_AVOIDANCE}° away)`)
       }
+      if (surveying(world, s)) return fail('it is at work on the survey: stop that first')
       // Only one exposure at a time per telescope.
       for (const j of Object.values(world.jobs)) {
         if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
@@ -382,6 +467,49 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       delete world.programmes[cmd.id]
       return { ok: true }
     }
+    case 'survey': {
+      if (!ID_RE.test(cmd.id) || cmd.id.length > 60) return fail('bad id')
+      const s = world.structures[cmd.structureId]
+      if (!s || s.kind !== 'telescope') return fail('no such telescope')
+      if (s.owner !== cmd.player) return fail('not your telescope')
+      if (s.building && !s.building.powered) return fail('no power: throw the main breaker')
+      if (s.instrumentId !== MOSAIC_INSTRUMENT) return fail('a survey needs the mosaic camera')
+      if (surveying(world, s)) return fail('it is at work on a survey already')
+      if (Object.values(world.programmes).some(p => p.structureId === s.id)) return fail('it is running a programme')
+      if (Object.values(world.jobs).some(j => j.structureId === s.id && j.endTick > world.tick)) return fail('telescope busy')
+      const old = world.surveys[cmd.id]
+      if (old) {
+        if (old.owner !== cmd.player || old.structureId !== s.id) return fail('not yours')
+        if (old.done.length >= old.across ** 2) return fail('it is done')
+        old.running = true; old.wake = world.tick
+        return { ok: true }
+      }
+      const { filters, exposure, across } = cmd
+      if (!Array.isArray(filters) || !filters.length || filters.length > MAX_FILTERS || new Set(filters).size !== filters.length
+        || !filters.every(f => typeof f === 'string' && ID_RE.test(f))) return fail('bad filters')
+      if (!(exposure >= 60 && exposure <= 1800)) return fail('expose for 60 to 1800 s')
+      if (!(SURVEY_SIZES as readonly number[]).includes(across)) return fail('bad size')
+      const middle = fieldPointing(1, 0)
+      // The Sun creeps past the patch by a degree or two an Earth year: near enough to look once.
+      if (!clearOfSun(bodyOf(world, s.bodyId), world.universe.epochJD, t, middle.ra, middle.dec)) return fail('the Sun is too close to that part of the sky')
+      world.surveys[cmd.id] = { id: cmd.id, owner: cmd.player, structureId: s.id, instrumentId: s.instrumentId, filters: [...filters], exposure, across, done: [], running: true, wake: world.tick }
+      return { ok: true }
+    }
+    case 'stop-survey': {
+      const v = world.surveys[cmd.id]
+      if (!v) return fail('no such survey')
+      if (v.owner !== cmd.player) return fail('not yours')
+      if (!v.running) return fail('it is not under way')
+      v.running = false
+      // The field it is in the middle of is not kept.
+      const now = world.jobs[`${v.id}.now`]
+      if (now && now.endTick > world.tick) {
+        v.done.pop()
+        now.startTick = Math.min(now.startTick, world.tick)
+        now.endTick = world.tick
+      }
+      return { ok: true }
+    }
     case 'power': {
       const s = world.structures[cmd.structureId]
       const breaker = s?.building?.fixtures.find(f => f.kind === 'breaker')
@@ -406,6 +534,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       }
       if (Object.values(world.jobs).some(j => j.structureId === s.id && j.endTick > world.tick)) return fail('telescope busy')
       if (Object.values(world.programmes).some(p => p.structureId === s.id)) return fail('it is running a programme')
+      if (surveying(world, s)) return fail('it is at work on the survey: stop that first')
       s.instrumentId = cmd.instrumentId
       return { ok: true }
     }
@@ -428,6 +557,7 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       }
       if (s.owner !== cmd.player) return fail('not yours')
       if (!s.condition) return fail('nothing to adjust')
+      if (surveying(world, s)) return fail('it is at work on the survey: stop that first')
       for (const j of Object.values(world.jobs)) {
         if (j.structureId === s.id && j.endTick > world.tick) return fail('telescope busy')
       }
@@ -452,6 +582,89 @@ export function applyCommand(world: WorldState, cmd: Command): CommandResult {
       if (!ID_RE.test(cmd.knowledgeId)) return fail('bad id')
       const known = (world.knowledge[cmd.player] ??= [])
       if (!known.includes(cmd.knowledgeId)) known.push(cmd.knowledgeId)
+      return { ok: true }
+    }
+    case 'drop-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack || pack.down || pack.out) return fail('you are not wearing it')
+      const body = bodyOf(world, player.bodyId), pos = load(player.pos)
+      const speed = load(player.vel).sub(corotatingVelocity(body, pos)).length()
+      if (!player.grounded || speed > PLAYER_PARAMS.walkSpeed + 1) return fail('stand on the ground first')
+      const at = toBodyFixed(body, t, pos), up = at.clone().normalize(), facing = toBodyFixed(body, t, load(player.heading))
+      facing.addScaledVector(up, -facing.dot(up)).normalize()
+      const buildings = buildingsOn(world, player.bodyId), slit = (b: Building) => domeSlit(world, b), { radius, contactTolerance } = PLAYER_PARAMS
+      const floor = buildings.some(b => roomAt(b, at)) || buildingSupport(pos, body, t, buildings, slit, radius + contactTolerance)
+      at.addScaledVector(facing, PACK_AHEAD)
+      // On a floor, level with your feet, if it goes on that far; outside, on the ground there, whatever its slope.
+      if (floor) {
+        at.addScaledVector(up, 0.3 - radius)
+        if (!buildingSupport(toInertial(body, t, at, pos), body, t, buildings, slit, 0.3 + contactTolerance)) return fail('nothing there for it to stand on')
+        at.addScaledVector(up, -0.3)
+      }
+      else at.copy(body.terrain.surfacePoint(at.x, at.y, at.z))
+      pack.down = { p: store(at, [0, 0, 0]), facing: store(facing.negate(), [0, 0, 0]) }
+      return { ok: true }
+    }
+    case 'take-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.down && !pack?.out) return fail('it is on your back')
+      if (!nearPack(world, cmd.player)) return fail('too far away')
+      handOver(world, cmd.player)
+      runTiles(pack, false, () => NOTHING)
+      delete pack.down
+      delete pack.out
+      return { ok: true }
+    }
+    case 'lay-tiles': {
+      const pack = world.packs[cmd.player], plan = cleanPlan(cmd.plan)
+      if (!pack?.down || !nearPack(world, cmd.player)) return fail('put it down in front of you first')
+      if (!plan) return fail('that is no sheet of tiles')
+      lay(pack.tiles, plan)
+      return { ok: true }
+    }
+    case 'touch-pad': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.tiles.on || (cmd.pad !== 'start' && cmd.pad !== 'tap')) return fail('its tiles lie still')
+      touch(pack.tiles, cmd.pad)
+      return { ok: true }
+    }
+    case 'send-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.down || !nearPack(world, cmd.player)) return fail('put it down in front of you first')
+      launch(pack, bodyOf(world, player.bodyId), t)
+      return { ok: true }
+    }
+    case 'return-pack': {
+      const pack = world.packs[cmd.player]
+      if (!pack?.out) return fail('it is not away')
+      handOver(world, cmd.player)
+      runTiles(pack, false, () => NOTHING)
+      pack.down = pack.out.from
+      delete pack.out
+      return { ok: true }
+    }
+    case 'rescue': {
+      if (player.grounded) return fail('you are on the ground')
+      const body = bodyOf(world, player.bodyId), at = toBodyFixed(body, t, load(player.pos)).normalize()
+      // Not through a roof: beside a building, if one stands there.
+      for (const b of buildingsOn(world, player.bodyId)) {
+        const o = load(b.origin), d = at.clone().multiplyScalar(o.length()).sub(o)
+        if (d.length() < 60) at.copy(o).addScaledVector(d.length() > 1 ? d.normalize() : load(b.x), 60).normalize()
+      }
+      const { pos, vel, grounded } = createPlayer(player.id, body, store(at, [0, 0, 0]), t)
+      Object.assign(player, { pos, vel, grounded })
+      delete player.flying
+      return { ok: true }
+    }
+    case 'rewire': {
+      const pack = world.packs[cmd.player], board = cleanBoard(cmd.board)
+      if (!pack?.down || !nearPack(world, cmd.player)) return fail('put it down in front of you first')
+      if (!board) return fail('that is no board')
+      // What is left as it was goes on as it was; only parts taken off forget.
+      const kept = new Set(board.parts.map(p => p.id)), was = pack.run
+      pack.board = board
+      pack.run = newRun()
+      for (const id of kept) { if (id in was.out) pack.run.out[id] = was.out[id]; if (id in was.mem) pack.run.mem[id] = was.mem[id] }
       return { ok: true }
     }
     case 'wait': {
@@ -521,6 +734,45 @@ function runProgrammes(world: WorldState, until: number): void {
   }
 }
 
+/** The survey a telescope is at work on, if any. */
+export const surveying = (world: WorldState, s: Structure): Survey | undefined =>
+  Object.values(world.surveys).find(v => v.structureId === s.id && v.running)
+
+/** Seconds a survey spends on one field, turning to it included. */
+export const fieldTime = (v: Pick<Survey, 'filters' | 'exposure'>) => SURVEY_SLEW + v.filters.length * (v.exposure + SPLITS * READOUT)
+
+/** Fields a survey has finished (the last on its list may be under way). */
+export const fieldsTaken = (world: WorldState, v: Survey): number =>
+  v.done.length - (v.running && (world.jobs[`${v.id}.now`]?.endTick ?? 0) > world.tick ? 1 : 0)
+
+/** Take every survey's fields that begin before tick `until`; as runProgrammes, the same however the time passes. */
+function runSurveys(world: WorldState, until: number): void {
+  for (const id of Object.keys(world.surveys).sort()) {
+    const v = world.surveys[id]
+    if (!v.running || v.wake >= until) continue
+    const s = world.structures[v.structureId]
+    if (!s || s.owner !== v.owner) { v.running = false; continue }
+    const body = bodyOf(world, s.bodyId), taken = new Set(v.done), seconds = fieldTime(v), key = `${id}.now`
+    while (v.wake < until) {
+      const next = nextField(body, s.site, v, taken, v.wake, seconds)
+      if (!next) { v.running = false; break }
+      v.wake = next.tick
+      if (next.tick >= until) break
+      const at = fieldPointing(v.across, next.field), t = next.tick * SIM_DT
+      const from = s.building?.dome ? pointingOf(world, s, t)!.dir : null
+      taken.add(next.field); v.done.push(next.field)
+      const startTick = next.tick + Math.round(SURVEY_SLEW / SIM_DT), endTick = next.tick + Math.round(seconds / SIM_DT)
+      world.jobs[key] = {
+        id: key, kind: 'observation', owner: v.owner, structureId: s.id, instrumentId: v.instrumentId, survey: id, startTick, endTick,
+        request: { frame: 'science', exposure: seconds - SURVEY_SLEW, ...at, target: `field ${next.field + 1}` },
+        // It turns there in the time allowed, whatever way it has to go (at most a quarter of a minute, but for the first).
+        ...(from ? { slew: { from, seconds: Math.min(SURVEY_SLEW, planSlew(body, s.building!, from, at.ra, at.dec, t).seconds) } } : {}),
+      }
+      v.wake = endTick
+    }
+  }
+}
+
 // --- Skipping ahead ------------------------------------------------------------
 
 /** Longest single wait, s: a bit over one Earth year (the asteroid's year is about 4.3). */
@@ -571,6 +823,7 @@ export function skipAhead(world: WorldState, ticks: number): CommandResult {
   if (why) return { ok: false, error: `cannot skip ahead: ${why}` }
   const t0 = worldTime(world)
   runProgrammes(world, world.tick + ticks)
+  runSurveys(world, world.tick + ticks)
   world.tick += ticks
   const t1 = worldTime(world)
   const pos = new Vector3(), rel = new Vector3(), heading = new Vector3(), spin = new Vector3()
@@ -761,6 +1014,12 @@ const MIGRATIONS: Record<number, (w: Record<string, unknown>) => Record<string, 
     }
     return { ...w, schema: 8 }
   },
+  // 8 → 9: surveys.
+  8: (w) => ({ ...w, schema: 9, surveys: {} }),
+  // 9 → 10: a jetpack each, with a board (pack.ts).
+  9: (w) => ({ ...w, schema: 10, packs: Object.fromEntries(Object.keys(w.players as object).map(id => [id, newPack()])) }),
+  // 10 → 11: tiles on the back of its board, and things to carry (tiles.ts).
+  10: (w) => ({ ...w, schema: 11, things: {}, packs: Object.fromEntries(Object.entries(w.packs as object).map(([id, p]) => [id, { ...newPack(), ...p }])) }),
 }
 
 export function serializeWorld(world: WorldState): string {
@@ -798,7 +1057,16 @@ function validateWorld(w: Record<string, unknown>): void {
     if (p?.id !== id || !bodies![p.bodyId] || !isFiniteVec3(p.pos) || !isFiniteVec3(p.vel)
       || !isFiniteVec3(p.heading) || typeof p.grounded !== 'boolean') fail(`player ${id}`)
   }
-  for (const key of ['structures', 'jobs', 'programmes', 'progress', 'knowledge']) {
+  if (!isObj(w.packs)) fail('packs')
+  for (const [id, p] of Object.entries(w.packs as Record<string, Pack>)) {
+    if (!players![id] || !cleanBoard(p?.board) || !isObj(p.run?.out) || !isObj(p.run?.mem) || !isObj(p.push)
+      || (p.down && !(isFiniteVec3(p.down.p) && isFiniteVec3(p.down.facing)))
+      || !cleanPlan(p.tiles?.plan) || p.tiles.live?.length !== p.tiles.plan.length || !Array.isArray(p.tiles.touched) || !isObj(p.owed)
+      || (p.out && !(isFiniteVec3(p.out.pos) && isFiniteVec3(p.out.vel) && isFiniteVec3(p.out.ahead) && isFiniteVec3(p.out.from?.p)))) fail(`pack ${id}`)
+  }
+  if (!isObj(w.things)) fail('things')
+  for (const [id, x] of Object.entries(w.things as Record<string, Thing>)) if (x?.id !== id || !bodies![x.bodyId] || !isFiniteVec3(x.p)) fail(`thing ${id}`)
+  for (const key of ['structures', 'jobs', 'programmes', 'surveys', 'progress', 'knowledge']) {
     if (!isObj(w[key])) fail(key)
   }
   for (const [id, s] of Object.entries(w.structures as Record<string, Structure>)) {

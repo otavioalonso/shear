@@ -126,7 +126,8 @@ export function morphology(rng: () => number, imag: number, early: boolean): Pic
 const cache = new Map<string, SkyGalaxy[]>()
 const CACHE_LIMIT = 200
 
-function cellGalaxies(seed: string, cell: DeepCell): SkyGalaxy[] {
+/** All simulated galaxies of a cell. */
+export function galaxiesInCell(seed: string, cell: DeepCell): SkyGalaxy[] {
   const cacheKey = `${seed}|${cell.key}`
   const hit = cache.get(cacheKey)
   if (hit) return hit
@@ -161,7 +162,7 @@ export function galaxiesInCone(seed: string, centre: Vector3, radius: number, ma
   const out: SkyGalaxy[] = []
   const cosR = Math.cos(radius)
   for (const cell of cellsInCone(centre, radius)) {
-    for (const g of cellGalaxies(seed, cell)) {
+    for (const g of galaxiesInCell(seed, cell)) {
       const c = Math.cos(g.dec)
       if (galaxyMagnitude(g, filter) < magLimit && c * Math.cos(g.ra) * centre.x + c * Math.sin(g.ra) * centre.y + Math.sin(g.dec) * centre.z >= cosR) out.push(g)
     }

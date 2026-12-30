@@ -1,4 +1,5 @@
-import { NOBODY, atSite, atTelescope, bodyOf, isIndoors, structurePosition, worldTime } from '../sim/world'
+import { NOBODY, atSite, atTelescope, bodyOf, isIndoors, nearPack, structurePosition, worldTime } from '../sim/world'
+import { packPosition } from '../sim/pack'
 import { instruments } from '../content/registry'
 import { toInertial } from '../sim/body'
 import { MOSAIC_REQUIRES } from '../sim/derelict'
@@ -7,6 +8,7 @@ import { FIXTURE_REACH, toFixed, type Fixture } from '../sim/observatory'
 import { submit } from '../sim/runner'
 import { load } from '../sim/vec'
 import { game, toast, ui, uiChanged } from '../scene/game'
+import { click, clunk } from '../scene/sound'
 
 /**
  * The local player's telescope within reach, if any: next to it, or anywhere
@@ -112,9 +114,68 @@ export function nearestFixture(): { structureId: string, fixture: Fixture, power
   return best && { structureId: best.structureId, fixture: best.fixture, powered: best.powered }
 }
 
+/** Is your jetpack on the ground, within reach? */
+export const packNearby = (): boolean => !!game.runner && nearPack(game.runner.world, game.localId)
+
+/** G: put your jetpack down in front of you, or on your back again. */
+export function swapPack() {
+  const runner = game.runner, me = runner?.world.players[game.localId], pack = runner?.world.packs[game.localId]
+  if (!runner || !me || !pack) return
+  if ((pack.down || pack.out) && !packNearby()) {
+    const body = bodyOf(runner.world, me.bodyId), d = packPosition(pack, body, worldTime(runner.world))!.distanceTo(load(me.pos))
+    toast(`Your jetpack is ${d < 1000 ? `${d.toFixed(0)} m` : `${(d / 1000).toFixed(1)} km`} away. ${pack.out ? 'R calls it back.' : 'Look for its lamp.'}`, 'info')
+    return
+  }
+  const chip = pack.holds
+  submit(runner, { type: pack.down || pack.out ? 'take-pack' : 'drop-pack', player: game.localId }, r => (r.ok ? (clunk(), chip && toast('You have the chip.', 'good')) : toast(r.error === 'stand on the ground first' ? 'Stand still on the ground to take it off.' : `Cannot: ${r.error}`, 'bad')))
+}
+
+/** Kneel at your jetpack, to work on its board; or get up again. */
+export function kneel(on: boolean) {
+  ui.board = on
+  if (on && document.pointerLockElement) document.exitPointerLock()
+  uiChanged()
+}
+
+/** Off it goes, to do what its tiles say; you stand up to watch. */
+export function sendPack() {
+  if (!game.runner) return
+  submit(game.runner, { type: 'send-pack', player: game.localId }, r => {
+    if (!r.ok) { toast(`Cannot: ${r.error}`, 'bad'); return }
+    clunk()
+    play()
+    kneel(false)
+  })
+}
+
+/** R: back to where it set out; and if you are still there, you kneel at it again. */
+export function recallPack() {
+  const pack = game.runner?.world.packs[game.localId]
+  if (!pack?.out) return
+  const chip = pack.holds, near = packNearby()
+  submit(game.runner!, { type: 'return-pack', player: game.localId }, r => {
+    if (!r.ok) return
+    clunk()
+    if (chip) toast(near ? 'You have the chip.' : 'It is back. The chip slipped from its claw on the way.', near ? 'good' : 'info')
+    if (packNearby()) kneel(true)
+  })
+}
+
+/** T: a pulse for its TAP pad, by radio. */
+export function tap() {
+  if (!game.runner) return
+  submit(game.runner, { type: 'touch-pad', player: game.localId, pad: 'tap' }, r => {
+    if (r.ok) click(1500)
+    else toast(game.runner?.world.packs[game.localId]?.down ? 'Its tiles lie still until you kneel at it, or send it off.' : 'Its tiles lie still: B, the switch on your wrist, wakes them.', 'info')
+  })
+}
+
 /** What E would do here, for a prompt; null if nothing. */
 export function interactPrompt(): string | null {
   const near = nearestFixture()
+  const pack = game.runner?.world.packs[game.localId]
+  if (!near && pack?.out) return packNearby() ? (pack.holds ? 'G: take the chip, and the jetpack' : 'G: catch it   ·   R: call it back') : null
+  if (!near && packNearby()) return 'E: work on its board   ·   G: put it on'
   if (!near) {
     const other = otherCamera()
     const known = (game.runner?.world.knowledge[game.localId] ?? [])
